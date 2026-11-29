@@ -86,7 +86,7 @@ class DastQueueContractError(ValueError):
         super().__init__(f"{code}: {detail}" if detail else code)
 
 
-def validate_relative_href(value: str) -> str:
+def validate_relative_href(value: str, *, namespace: str = "runs", allow_collection: bool = False) -> str:
     """
     A gateway-issued address, proven to stay inside ``/integrations/v2/``.
 
@@ -106,7 +106,7 @@ def validate_relative_href(value: str) -> str:
     if any(segment in {"", ".", ".."} for segment in href.split("/")):
         msg = "href must not traverse or hold an empty segment"
         raise serializers.ValidationError(msg)
-    if any(character in href for character in "?#\n\r\t "):
+    if any(character in href for character in "?#\n\r\t \\"):
         msg = "href must be a plain path"
         raise serializers.ValidationError(msg)
     if "%" in href:
@@ -116,8 +116,18 @@ def validate_relative_href(value: str) -> str:
         # escape itself is the refusal rather than a decode-then-check dance.
         msg = "href must not contain percent-escapes"
         raise serializers.ValidationError(msg)
-    if not href.startswith("runs/"):
-        msg = "href must address a run"
+    if not ((allow_collection and href == namespace) or href.startswith(namespace + "/")):
+        msg = f"href must address {namespace}"
+        raise serializers.ValidationError(msg)
+    return href
+
+
+def validate_onboarding_href(value: str, *, task_id: str) -> str:
+    """Validate a provider address within the authorized conversation or creation collection."""
+    href = validate_relative_href(value, namespace="onboarding/tasks", allow_collection=True)
+    prefix = f"onboarding/tasks/{task_id}" if task_id else "onboarding/tasks"
+    if href != prefix and (not task_id or not href.startswith(prefix + "/")):
+        msg = "Action addresses a different onboarding task."
         raise serializers.ValidationError(msg)
     return href
 

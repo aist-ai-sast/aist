@@ -3,7 +3,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { fetchBlob, fetchJson, postFormData } from "./api";
 import { getRoute } from "./routes";
 import type { IntegrationType } from "./integrationTypes";
-
 export type FindingCloseReason = "mitigated" | "false_positive" | "out_of_scope" | "duplicate";
 export type FindingSeverity = "Critical" | "High" | "Medium" | "Low" | "Info";
 
@@ -371,40 +370,6 @@ export function useDeleteProjectIntegrationOverride(projectId: number) {
   });
 }
 
-export type DastBindingPayload = {
-  target_id: number;
-  capability_revision: string;
-  schema_digest: string;
-  source_repo_key: string;
-  enabled: boolean;
-  parameter_snapshot: Record<string, unknown>;
-};
-
-export function useUpsertDastProjectBinding(projectId: number) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: DastBindingPayload) =>
-      fetchJson(getRoute("project_dast_bindings_url", { project_id: projectId }), {
-        method: "POST",
-        body: JSON.stringify(payload),
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["dast-bindings", projectId] });
-    },
-  });
-}
-
-export function useDeleteDastProjectBinding(projectId: number) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (bindingId: number) =>
-      fetchJson(getRoute("dast_binding_detail_url", { binding_id: bindingId }), { method: "DELETE" }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["dast-bindings", projectId] });
-    },
-  });
-}
-
 // DAST launch configs are created in the AIST admin launch dashboard; client-ui has no surface that lists or starts them.
 
 // ---------------------------------------------------------------------------
@@ -529,20 +494,6 @@ export function useUpdateDastIntegrationOnboarding(orgId: number) {
         method: "PATCH",
         body: JSON.stringify(payload),
       }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["org-integrations", orgId] }),
-  });
-}
-
-export function useSyncDastCapabilities(orgId: number) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (integrationId: number) =>
-      fetchJson<{ task_id: string }>(
-        getRoute("dast_integration_sync_capabilities_url", { integration_id: integrationId }),
-        { method: "POST" },
-      ),
-    // The 202 only reserves the sync. Refetch so the list reports it in flight; the page refreshes
-    // the DAST data once the reported sync_status settles.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["org-integrations", orgId] }),
   });
 }

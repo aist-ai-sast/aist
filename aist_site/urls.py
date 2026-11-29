@@ -30,6 +30,7 @@ urlpatterns = [
         client_portal_index,
     ),
     path("aist-admin/aist/", include(("aist.urls", "aist"), namespace="aist")),
+    path("aist-admin/api/v2/aist/", include("aist.admin_api_urls")),
     path("aist/github_hook/", AsyncWebhookView.as_view(), name="aist_github_hook_public"),
     path("summary/products/", product_summary, name="client_product_summary"),
     path("summary/pipelines/", pipeline_summary, name="client_pipeline_summary"),

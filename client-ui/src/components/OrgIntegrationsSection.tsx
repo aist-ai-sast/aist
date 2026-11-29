@@ -5,7 +5,6 @@ import { toUserMessage } from "../lib/api";
 import {
   useDeleteOrgIntegration,
   useDisableDastIntegration,
-  useSyncDastCapabilities,
   useValidateOrgIntegration,
   invalidateDastLifecycleQueries,
 } from "../lib/mutations";
@@ -31,11 +30,10 @@ export default function OrgIntegrationsSection({ orgId }: { orgId: number }) {
   const deleteIntegration = useDeleteOrgIntegration(orgId);
   const disableDastIntegration = useDisableDastIntegration(orgId);
   const validateIntegration = useValidateOrgIntegration();
-  const syncCapabilities = useSyncDastCapabilities(orgId);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [validatingState, setValidatingState] = useState<{ integrationId: number; taskId: string } | null>(null);
-  // DAST integrations whose catalog sync the operator started here (directly or via Validate) and
+  // DAST integrations whose catalog sync the operator started here (via Validate) and
   // is waiting on; the result toast fires once the backend reports the sync settled.
   const [awaitingSyncIds, setAwaitingSyncIds] = useState<number[]>([]);
 
@@ -140,15 +138,6 @@ export default function OrgIntegrationsSection({ orgId }: { orgId: number }) {
     }
   }
 
-  async function handleSynchronize(integration: OrgIntegration) {
-    try {
-      await syncCapabilities.mutateAsync(integration.id);
-      awaitSync(integration.id);
-    } catch (error) {
-      toast.push(toUserMessage(error), "error");
-    }
-  }
-
   function handleDone() {
     setShowForm(false);
     setEditingId(null);
@@ -191,18 +180,12 @@ export default function OrgIntegrationsSection({ orgId }: { orgId: number }) {
                 : handleDelete(integration)
             }
             onValidate={() => handleValidate(integration)}
-            onSynchronize={
-              integration.integration_type === "DAST" && integration.dast_state?.validation_state === "READY"
-                ? () => handleSynchronize(integration)
-                : undefined
-            }
             isPendingDelete={deleteIntegration.isPending || disableDastIntegration.isPending}
             isPendingValidate={
               (validateIntegration.isPending && validateIntegration.variables === integration.id) ||
               validatingState?.integrationId === integration.id
             }
             isPendingSynchronize={
-              (syncCapabilities.isPending && syncCapabilities.variables === integration.id) ||
               isDastSyncInFlight(integration)
             }
             organizationId={orgId}

@@ -103,6 +103,7 @@ COPY \
 COPY wsgi.py manage.py ./
 COPY aist/ ./aist/
 COPY --from=client-build /app/aist/static/aist/js/csrf.js ./aist/static/aist/js/csrf.js
+COPY --from=client-build /app/aist/static/aist/js/dast-admin.* ./aist/static/aist/js/
 COPY aist_site/ ./aist_site/
 COPY .codex/ ./.codex/
 COPY vendor/defectdojo/ ./vendor/defectdojo/

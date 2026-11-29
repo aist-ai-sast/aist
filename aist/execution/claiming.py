@@ -4,18 +4,16 @@ from dataclasses import dataclass
 
 from django.db import transaction
 from django.utils import timezone
-from dojo.authorization.roles_permissions import Permissions
 
+from aist.authz.background import project_operation_actor
 from aist.execution.observability import observe_queue_claim, record_queue_event
 from aist.execution.retry import LAUNCH_MAX_AGE_EXCEEDED, LAUNCH_MAX_AGE_FAILURE_DETAIL
 from aist.models import (
-    ApiTokenScope,
     PipelineLaunchAuthorityKind,
     PipelineLaunchOrigin,
     PipelineLaunchRequest,
     PipelineLaunchRequestState,
 )
-from aist.queries import get_authorized_aist_projects
 
 AUTHORITY_REVOKED = "AUTHORITY_REVOKED"
 _AUTHORITY_FAILURE_DETAIL = "Launch authority is no longer valid for this project."
@@ -73,31 +71,13 @@ def claim_next_launch_request(*, claim_owner: str, now=None) -> ClaimResult | No
 
 
 def _user_can_operate_project(request: PipelineLaunchRequest) -> bool:
-    user = request.requester
-    return bool(
-        user is not None
-        and user.is_active
-        and get_authorized_aist_projects(Permissions.Product_Edit, user=user)
-        .filter(pk=request.project_id)
-        .exists(),
-    )
+    return project_operation_actor(project=request.project, requester=request.requester) is not None
 
 
 def _pat_can_operate_project(request: PipelineLaunchRequest) -> bool:
-    token = request.api_token
-    if (
-        token is None
-        or request.requester_id != token.user_id
-        or token.organization_id != request.project.organization_id
-        or token.scope != ApiTokenScope.READ_WRITE
-        or not token.is_usable
-        or not token.user.is_active
-    ):
-        return False
-    token.user._aist_token_organization_id = token.organization_id
-    return get_authorized_aist_projects(Permissions.Product_Edit, user=token.user).filter(
-        pk=request.project_id,
-    ).exists()
+    return project_operation_actor(
+        project=request.project, requester=request.requester, api_token=request.api_token, token_bound=True,
+    ) is not None
 
 
 def _stored_authority_is_valid(request: PipelineLaunchRequest) -> bool:

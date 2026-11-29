@@ -59,7 +59,7 @@ asks for it. Three things start one:
 - a successful validation, which reserves the synchronization in the same step
   that marks the integration ready, so a ready integration never exists without
   a synchronization completed or on its way;
-- an operator choosing **Synchronize** on the integration;
+- an administrative request to synchronize the integration;
 - a periodic refresh that keeps a ready catalog inside the freshness window that
   launch [readiness](#readiness) requires.
 
@@ -153,6 +153,137 @@ identity, an oversized report, or an unstorable value fails before findings are
 persisted.
 [Reported run metadata](#reported-run-metadata) covers how descriptive values
 are handled.
+
+## Target onboarding boundary
+
+Target onboarding is available only in the project editor at
+`/aist-admin/aist/projects/`, on the **DAST** tab. Conversations, attachments,
+proposal approval, catalog access and binding mutations use `/aist-admin/api/v2/aist/`
+behind the existing administrative guard. The client portal has no onboarding
+controls or mutation routes; its existing binding list remains read-only for scan
+selection.
+
+Target onboarding uses the existing Django → PostgreSQL → Celery → DAST gateway
+path. It does not create a pipeline or run an AI session inside AIST. All outbound
+calls use `scoped_dast_gateway_client`, including its integration credentials,
+TLS verification, endpoint policy and VPN routing.
+
+| Responsibility | Owner |
+|---|---|
+| Project/integration selection and user authority | AIST's registered scoped querysets and named actions |
+| Conversation, investigation, target policy, proposal and approval revision | DAST |
+| Local project-to-provider conversation link and last validated display document | `DastTargetOnboarding` |
+| An operator's delivery intent, exact request and delivery receipt | `DastTargetOnboardingCommand` |
+| Broker delivery and recovery wakeups | Existing Celery workers and Beat |
+| HTTP forms and presentation | Admin templates, Deep Chat, the shared RJSF schema form and the existing htmx polling runtime |
+| Target catalog and project bindings | Existing capability synchronization and `dast_targets` validation/save service |
+
+The browser renders provider fields and actions and sends operator input only to
+AIST. It does not decide permissions or contact DAST or a model directly. The
+server validates action availability, input schema, descriptor digest and approval
+context. Existing background authorization also checks that a queued operation's
+requester still has administrative authority; scoped personal tokens cannot enter
+this flow.
+
+The admin asset is built by the existing `client-ui` Vite pipeline in `admin-dast`
+mode and loaded only on the project administration page. It does not mount the
+React client portal. htmx refreshes conversations and delivery receipts while the
+editor is visible. Draft fields and chat input survive refreshes, and a changed
+proposal clears its confirmation. A lost submission response retains the same
+request identity for retry; the server outbox owns delivery and recovery.
+
+The local command record is an outbox, not a second investigation state machine.
+Enqueue validates the displayed provider action and freezes its method, address and
+body in that same outbox transaction. Delivery rechecks actor authority and sends
+that exact request, including on retries; a newer provider document cannot rewrite
+an operator's queued decision. DAST owns the final concurrency check and refuses
+stale approvals. Conversation appends and settings changes use the concurrency
+rules advertised by DAST, without AIST interpreting provider revision fields.
+It distinguishes pending delivery, acceptance and refusal. Provider state and
+documents are snapshots; AIST does not infer whether authentication, fixture
+coverage or floor checks are sufficient. DAST supplies the form, offered action,
+approval context and refresh cadence.
+
+The provider may make the hosted address optional for a desktop application or
+mobile artifact. AIST follows the supplied schema instead of requiring a URL itself.
+Missing source, artifact or runtime access is resolved in the same conversation.
+The provider also supplies an action for updating investigation settings, including
+account registration and whether to create a project binding. Changes travel through
+the same outbox as replies and invalidate any earlier DAST proposal approval.
+
+AWS is optional. AIST does not require a cloud profile at creation or infer a global
+failure from unavailable AWS context. The provider may offer approval with explicit
+coverage limitations; the operator still confirms that exact proposal. Independent
+investigation continues, while cloud-dependent requirements remain visible. This
+does not override an existing scan's AWS access policy.
+
+The provider can return build/provisioning receipts and exact proposed floor/exploration
+rows as ordinary descriptor tables. Optional `after_block` and `collapsed` presentation
+fields place a continuation beside its conversation and fold less frequent resource
+forms. File actions can declare a form field that receives the selected file's name.
+These remain generic presentation features; they do not encode DAST target policy.
+
+Attachments use the same scoped API and durable command outbox. Multipart input
+contains the command metadata and a separate file; delivery streams the file through
+the existing gateway client. Content hashes participate in retry identity. Private
+uploads are not registered as downloadable DefectDojo attachments and are removed
+after confirmed delivery or refusal. The existing reconciler retries cleanup if a
+worker stopped after recording delivery. A credential attachment is an opaque private
+resource to AIST: DAST imports it into the existing external credential file on its
+host and returns references. Existing host credentials need only a permitted reference;
+they do not need to be uploaded again.
+
+Kali Linux is the supported DAST scanner host. DAST owns deployment; AIST does not
+provide an operating-system selector. The deployment preflight checks the Debian OS
+family, and the gateway container uses a Debian base; these are not Kali-only enforcement. Target artifact platforms and isolated toolchain images are separate inputs.
+DAST owns
+recipes, execution profiles, artifact provenance, account/fixture preparation and
+readiness evidence. AIST renders their requirements, progress and offered actions
+through the same descriptor; it does not interpret SDKs, select a hypervisor or
+launch a second build scheduler. A successful build must remain distinguishable
+from installation, application launch and verified authenticated access.
+
+The existing SAST builder has a different trust boundary: it receives the worker's
+Docker socket, as documented in [pipeline execution runtime](../architecture/sast-pipeline-runtime.md).
+It is not implicitly reused as a DAST sandbox. A future resource intake may import
+an explicitly selected immutable build artifact with provenance. Project build
+environment secrets and source workspaces are not transferred wholesale. DAST's
+execution-network profile is also independent of the VPN carrying AIST's gateway
+requests. Full research, mailbox provisioning, device execution and scan-preparation
+handoff still require end-to-end verification.
+
+`PipelineLaunchRequest` remains the owner of **scan admission**: its dispatcher
+requires an execution driver, pipeline, capacity lease and launch configuration.
+An onboarding message has none of those resources. The run-queue proxy likewise
+addresses an existing run and retains command responses only temporarily. Neither
+is used as a substitute for durable onboarding delivery.
+
+Admission validates the displayed DAST affordance and freezes the method, address,
+body and request identity. Every transmission, including an ambiguous retry, uses
+that same request; DAST owns revision/conflict checks. The worker reloads current
+administrative actor and integration state after connection setup and revalidates authority
+immediately before sending through the shared project-operation helper. Browser
+retries retain the original decision across descriptor refreshes. New create/command
+writes use the configurable `DD_AIST_DAST_ONBOARDING_WRITE_THROTTLE_RATE` admission
+budget; task and receipt polling do not consume it.
+The browser never supplies a gateway address. Task and receipt reads pass through
+the central resource policy registry.
+
+Publication receipts identify the approving request, proposal digest, target
+revision and binding parameters shown during review. AIST accepts a receipt for
+binding recovery only when it matches an accepted command in that conversation
+and its operator still has the required project/integration authority. It refreshes
+the ordinary catalog through capability synchronization, then uses the same binding
+service as the administrative binding API. The service validates the current capability
+and parameter schema under the integration lock. Catalog refresh and integration
+retirement take locks in the same integration-before-state order.
+
+A catalog outage leaves a published target awaiting local binding recovery; it
+does not trigger another publication or a scan. Completion records prevent retries
+from recreating bindings an operator deliberately deleted. Existing binding settings
+are preserved, including a disabled binding. The UI refreshes its existing catalog
+and binding queries when recovery completes. A scan still needs its ordinary launch
+request and admission checks.
 
 ## The run's work queue
 

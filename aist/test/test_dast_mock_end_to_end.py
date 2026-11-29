@@ -243,6 +243,10 @@ class _DastContractGatewayFixture(AISTApiBase):
 
     def setUp(self):
         super().setUp()
+        self.user.is_superuser = True
+        self.user.save(update_fields=["is_superuser"])
+        self.client.force_authenticate(user=None)
+        self.client.force_login(self.user)
         self.organization = Organization.objects.create(name="DAST mock E2E", product_type=self.prod_type)
         self.repository = RepositoryInfo.objects.create(
             type=ScmType.GITHUB,
@@ -307,12 +311,12 @@ class _DastContractGatewayFixture(AISTApiBase):
             prepare_dast_capability_sync(integration),
             client_context_factory=self.gateway.context,
         )
-        self.assertEqual(sync["etag"], "catalog-e2e")
+        self.assertEqual(sync.etag, "catalog-e2e")
         return integration
 
     def _create_bindings(self):
         bindings_url = reverse(
-            "aist_api:project_dast_binding_list_create",
+            "aist_admin_api:project_dast_binding_list_create",
             kwargs={"project_id": self.project.pk},
         )
         bindings = {}

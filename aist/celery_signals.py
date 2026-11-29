@@ -19,6 +19,7 @@ from aist.models import (
     AISTProjectScript,
     AISTProjectVersion,
     AISTTestMeta,
+    DastTargetOnboardingCommand,
     PipelineLaunchRequest,
     ProcessedFinding,
     TestDeduplicationProgress,
@@ -27,6 +28,13 @@ from aist.models import (
 from aist.services.pipeline_lifecycle import lock_pipeline
 from aist.signals import finding_deduplicated, pipeline_status_changed
 from aist.utils.secrets import mask_sensitive_text
+
+
+@receiver(post_delete, sender=DastTargetOnboardingCommand)
+def delete_onboarding_attachment(sender, instance, **kwargs):
+    if instance.attachment:
+        storage, name = instance.attachment.storage, instance.attachment.name
+        transaction.on_commit(lambda: storage.delete(name))
 
 
 @receiver(post_save, sender=AISTProject, dispatch_uid="aistproject_autoversion_master")

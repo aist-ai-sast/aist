@@ -4,8 +4,29 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig(({ mode }) => {
+  if (mode === "admin-dast") {
+    return {
+      plugins: [react()],
+      define: { "process.env.NODE_ENV": JSON.stringify("production") },
+      publicDir: false,
+      build: {
+        outDir: "../aist/static/aist/js",
+        emptyOutDir: false,
+        lib: { entry: "src/admin/dast/index.ts", formats: ["iife"], name: "AistDast", fileName: () => "dast-admin.js" },
+        rollupOptions: { output: {
+          assetFileNames: "dast-admin.[ext]",
+          banner: "/*! Generated from client-ui/src/admin/dast by npm run build; do not edit.\n" +
+            readFileSync("node_modules/deep-chat/LICENSE", "utf8") + "\n" +
+            readFileSync("node_modules/react/LICENSE", "utf8") + "\n" +
+            readFileSync("node_modules/@rjsf/core/LICENSE.md", "utf8") + "\n" +
+            readFileSync("node_modules/fast-json-patch/LICENSE.txt", "utf8") + " */",
+        } },
+      },
+    };
+  }
   if (mode === "csrf-runtime") {
     return {
+      publicDir: false,
       build: {
         outDir: "../aist/static/aist/js",
         emptyOutDir: false,

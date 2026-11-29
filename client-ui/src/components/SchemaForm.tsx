@@ -1,25 +1,27 @@
 import Form, { type IChangeEvent } from "@rjsf/core";
+import { getDefaultFormState, TranslatableString } from "@rjsf/utils";
 import type {
   DescriptionFieldProps,
   FieldTemplateProps,
+  IconButtonProps,
   RJSFSchema,
   RegistryWidgetsType,
   TitleFieldProps,
+  UiSchema,
   WidgetProps,
 } from "@rjsf/utils";
-import validator from "@rjsf/validator-ajv8";
-import type { ReactNode } from "react";
+import validator, { customizeValidator } from "@rjsf/validator-ajv8";
+import Ajv2020 from "ajv/dist/2020";
+import { useId, type ReactNode } from "react";
 
 import Checkbox from "./Checkbox";
 import SelectField from "./SelectField";
 import TextInput from "./TextInput";
 
 /**
- * Renders a provider-supplied JSON Schema through the app's own field components.
- *
- * A schema field is indistinguishable from a hand-written one: same select, same input,
- * same label and description scale. Widgets carry their own labels, so a new field type
- * only has to be added here once to inherit all of it.
+ * Shared provider-schema rendering, defaults and validation.
+ * Portal fields use the application's widgets; the admin presentation uses RJSF's
+ * Bootstrap fields inside the existing Django dialog.
  */
 
 function humanize(value: string): string {
@@ -157,10 +159,26 @@ function SchemaTitleTemplate({ title }: TitleFieldProps) {
   return title ? <span className="text-xs font-medium text-slate-300">{humanize(title)}</span> : null;
 }
 
+function arrayButton(label: TranslatableString) {
+  return function SchemaArrayButton({ onClick, disabled, registry }: IconButtonProps) {
+    return <button type="button" onClick={onClick} disabled={disabled}
+      className="my-2 mr-2 rounded-lg border border-night-500 px-3 py-1.5 text-xs text-slate-200 hover:bg-night-500 disabled:opacity-40">
+      {registry.translateString(label)}
+    </button>;
+  };
+}
+
 const templates = {
   FieldTemplate: SchemaFieldTemplate,
   DescriptionFieldTemplate: SchemaDescriptionTemplate,
   TitleFieldTemplate: SchemaTitleTemplate,
+  ButtonTemplates: {
+    AddButton: arrayButton(TranslatableString.AddButton),
+    RemoveButton: arrayButton(TranslatableString.RemoveButton),
+    CopyButton: arrayButton(TranslatableString.CopyButton),
+    MoveUpButton: arrayButton(TranslatableString.MoveUpButton),
+    MoveDownButton: arrayButton(TranslatableString.MoveDownButton),
+  },
 };
 
 type SchemaFormProps = {
@@ -170,23 +188,46 @@ type SchemaFormProps = {
   onSubmit: (event: IChangeEvent<Record<string, unknown>>) => void;
   formKey?: string;
   children?: ReactNode;
+  uiSchema?: UiSchema;
+  disabled?: boolean;
+  liveValidate?: boolean;
+  presentation?: "portal" | "admin";
+  tagName?: "form" | "div";
 };
 
-export default function SchemaForm({ schema, formData, onChange, onSubmit, formKey, children }: SchemaFormProps) {
+const draft2020Validator = customizeValidator({ AjvClass: Ajv2020 });
+
+function schemaValidator(schema: RJSFSchema) {
+  return schema.$schema === "https://json-schema.org/draft/2020-12/schema" ? draft2020Validator : validator;
+}
+
+export function schemaFormDefaults(schema: RJSFSchema, formData = schema.default): Record<string, unknown> {
+  return (getDefaultFormState(schemaValidator(schema), schema, formData, schema) ?? {}) as Record<string, unknown>;
+}
+
+export function schemaFormErrors(schema: RJSFSchema, formData: Record<string, unknown>, uiSchema: UiSchema = {}) {
+  return schemaValidator(schema).validateFormData(formData, schema, undefined, undefined, uiSchema).errors;
+}
+
+export default function SchemaForm({ schema, formData, onChange, onSubmit, formKey, children, uiSchema, disabled, liveValidate = true, presentation = "portal", tagName }: SchemaFormProps) {
+  const idPrefix = useId();
   return (
     <Form
       key={formKey}
+      tagName={tagName}
+      idPrefix={idPrefix}
       schema={schema}
-      validator={validator}
+      validator={schemaValidator(schema)}
       formData={formData}
-      liveValidate
+      disabled={disabled}
+      liveValidate={liveValidate}
       showErrorList={false}
-      widgets={widgets}
-      templates={templates}
-      uiSchema={{ "ui:submitButtonOptions": { norender: true } }}
+      widgets={presentation === "portal" ? widgets : undefined}
+      templates={presentation === "portal" ? templates : undefined}
+      uiSchema={{ ...uiSchema, "ui:options": { label: presentation === "admin", ...uiSchema?.["ui:options"] }, "ui:submitButtonOptions": { norender: true } }}
       onChange={(event) => onChange(event as IChangeEvent<Record<string, unknown>>)}
       onSubmit={(event) => onSubmit(event as IChangeEvent<Record<string, unknown>>)}
-      className="space-y-3"
+      className={presentation === "admin" ? "aist-schema-form" : "space-y-3"}
     >
       {children}
     </Form>

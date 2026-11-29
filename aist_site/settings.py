@@ -216,8 +216,12 @@ AIST_FINDING_TAGS_THROTTLE_RATE = env("DD_AIST_FINDING_TAGS_THROTTLE_RATE", defa
 # organization, because that is what the cost falls on; sized for an operator working through
 # several organizations' repositories in one sitting.
 AIST_SCM_PROJECT_LISTING_THROTTLE_RATE = env("DD_AIST_SCM_PROJECT_LISTING_THROTTLE_RATE", default="60/hour")  # noqa: F405
+# Only command/create writes consume this budget; conversation and receipt polling do not.
+# Sized for interactive editing and uploads, configurable for automated onboarding clients.
+AIST_DAST_ONBOARDING_WRITE_THROTTLE_RATE = env("DD_AIST_DAST_ONBOARDING_WRITE_THROTTLE_RATE", default="240/hour")  # noqa: F405
 REST_FRAMEWORK.setdefault("DEFAULT_THROTTLE_RATES", {}).update({  # noqa: F405
     "aist_dast_gateway_probe": AIST_DAST_GATEWAY_PROBE_THROTTLE_RATE,
+    "aist_dast_onboarding_write": AIST_DAST_ONBOARDING_WRITE_THROTTLE_RATE,
     "aist_dast_queue": AIST_DAST_QUEUE_THROTTLE_RATE,
     "aist_dast_queue_poll": AIST_DAST_QUEUE_POLL_THROTTLE_RATE,
     "aist_auth_login": AIST_AUTH_LOGIN_THROTTLE_RATE,
@@ -296,8 +300,14 @@ AIST_VPN_ORPHAN_MAX_AGE_MINUTES = env.int(  # noqa: F405
 )
 
 # Add AIST Celery schedules.
+AIST_DAST_ONBOARDING_POLL_SECONDS = env.int("AIST_DAST_ONBOARDING_POLL_SECONDS", default=10)  # noqa: F405
+AIST_DAST_ONBOARDING_LEASE_SECONDS = env.int("AIST_DAST_ONBOARDING_LEASE_SECONDS", default=120)  # noqa: F405
 CELERY_BEAT_SCHEDULE.update(  # noqa: F405
     {
+        "aist-reconcile-dast-target-onboarding": {
+            "task": "aist.tasks.dast_target_onboarding.reconcile_dast_target_onboarding",
+            "schedule": timedelta(seconds=AIST_DAST_ONBOARDING_POLL_SECONDS),
+        },
         "reconcile-deduplication": {
             "task": "aist.reconcile_deduplication",
             "schedule": crontab(minute="*/2"),

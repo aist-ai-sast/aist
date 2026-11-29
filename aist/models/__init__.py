@@ -23,6 +23,11 @@ from aist.models.dast import (
     DastTarget,
     DastTestBinding,
 )
+from aist.models.dast_onboarding import (
+    DastOnboardingCommandState,
+    DastTargetOnboarding,
+    DastTargetOnboardingCommand,
+)
 from aist.models.launching import (
     AISTLaunchConfigAction,
     AISTProjectLaunchConfig,
@@ -121,11 +126,14 @@ __all__ = [
     "DastIntegrationValidationState",
     "DastLaunchViolation",
     "DastOnboardingBundleUse",
+    "DastOnboardingCommandState",
     "DastProjectBinding",
     "DastQueueSnapshot",
     "DastRunMetadata",
     "DastRunMetadataManager",
     "DastTarget",
+    "DastTargetOnboarding",
+    "DastTargetOnboardingCommand",
     "DastTestBinding",
     "LaunchSchedule",
     "LocalTriageBatch",

@@ -21,6 +21,8 @@ from aist.models import (
     AISTProjectLaunchConfig,
     AISTProjectVersion,
     DastProjectBinding,
+    DastTargetOnboarding,
+    DastTargetOnboardingCommand,
     LaunchSchedule,
     Organization,
     OrgIntegration,
@@ -308,6 +310,16 @@ def get_authorized_dast_project_bindings(permission, user=None):
         return DastProjectBinding.objects.none()
     products = get_authorized_aist_products(permission, user=user)
     return DastProjectBinding.objects.filter(project__product__in=products)
+
+
+def get_authorized_dast_target_onboarding(permission, user=None):
+    projects = get_authorized_aist_projects(permission, user=user)
+    return DastTargetOnboarding.objects.filter(project__in=projects)
+
+
+def get_authorized_dast_onboarding_commands(permission, user=None):
+    tasks = get_authorized_dast_target_onboarding(permission, user=user)
+    return DastTargetOnboardingCommand.objects.filter(task__in=tasks)
 
 
 def get_authorized_aist_organizations(permission, user=None):

@@ -168,3 +168,8 @@ client-ui/test-results
 
 # Review-process working files (one uncommitted diff each)
 .sdlc/work/
+
+# Public branding is emitted by the UI build, not the standalone CSRF library.
+/aist/static/aist/js/favicon.ico
+/aist/static/aist/js/logo.jpg
+/aist/static/aist/js/logo.svg

@@ -1,7 +1,7 @@
 """
 Structural guard — no AIST endpoint may skip the central authorization layer.
 
-Walks the AIST URLconf (`aist/api_urls.py`) and asserts every routed view is an
+Walks the public and administrative AIST URLconfs and asserts every routed view is an
 ``AISTAPIView`` subclass carrying a valid ``authz`` declaration. Together with the
 import-time ``__init_subclass__`` check, this makes "add a new endpoint without an
 explicit access decision" impossible to merge.
@@ -14,7 +14,7 @@ from __future__ import annotations
 from django.test import SimpleTestCase
 from django.urls import URLResolver
 
-from aist import api_urls
+from aist import admin_api_urls, api_urls
 from aist.authz import AISTAuthzMixin, ResourcePolicy, is_valid_authz
 
 _DAST_TENANT_ROUTE_NAMES = frozenset({
@@ -26,6 +26,9 @@ _DAST_TENANT_ROUTE_NAMES = frozenset({
     "dast_integration_sync_capabilities",
     "project_dast_binding_list_create",
     "project_dast_binding_detail",
+    "project_dast_target_onboarding",
+    "dast_target_onboarding",
+    "dast_target_onboarding_command",
     "pipeline_start",
     "pipeline_stop",
     "project_launch_config_start",
@@ -47,7 +50,7 @@ def _iter_view_classes(patterns):
 
 def _nonconforming_views():
     bad = []
-    for pattern, view_class in _iter_view_classes(api_urls.urlpatterns):
+    for pattern, view_class in _iter_view_classes([*api_urls.urlpatterns, *admin_api_urls.urlpatterns]):
         conforms = (
             isinstance(view_class, type)
             and issubclass(view_class, AISTAuthzMixin)
@@ -75,7 +78,7 @@ class AuthzConformanceTests(SimpleTestCase):
     def test_dast_tenant_endpoints_cannot_use_public_authz(self):
         routed = {
             pattern.name: view_class
-            for pattern, view_class in _iter_view_classes(api_urls.urlpatterns)
+            for pattern, view_class in _iter_view_classes([*api_urls.urlpatterns, *admin_api_urls.urlpatterns])
             if pattern.name in _DAST_TENANT_ROUTE_NAMES
         }
         self.assertEqual(

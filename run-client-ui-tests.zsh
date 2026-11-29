@@ -12,6 +12,7 @@ run_e2e=1
 clean=0
 show_logs=0
 base_url=""
+test_args=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -46,9 +47,14 @@ while [[ $# -gt 0 ]]; do
       show_logs=1
       shift
       ;;
+    --)
+      shift
+      test_args=("$@")
+      break
+      ;;
     -h|--help)
       cat <<'USAGE'
-Usage: ./run-client-ui-tests.zsh [--unit|--e2e|--all] [--base-url URL] [--clean] [--logs]
+Usage: ./run-client-ui-tests.zsh [--unit|--e2e|--all] [--base-url URL] [--clean] [--logs] [-- test arguments]
 
 Default mode: --all (unit + e2e)
 
@@ -61,6 +67,11 @@ Options:
   --base-url  Existing app URL for e2e (skip compose bootstrap).
   --clean     For e2e bootstrap mode: docker compose down -v before run.
   --logs      Print compose logs after e2e run.
+  --          Pass remaining arguments to Vitest/Playwright.
+
+PLAYWRIGHT_DOCKER_NETWORK selects a Docker network when using --base-url.
+PLAYWRIGHT_DAST_PROJECT selects an isolated project for real DAST onboarding tests.
+PLAYWRIGHT_DAST_LIVE_MODEL enables proposal/publication acceptance with a real DAST model worker.
 USAGE
       exit 0
       ;;
@@ -95,14 +106,14 @@ compose_args=( -p "$compose_project_name" -f docker-compose.yml -f docker-compos
 run_unit_tests() {
   echo "==> Client UI unit tests (Docker: ${NODE_IMAGE})"
   docker run --rm \
-    -v "$CLIENT_UI_DIR:/workspace/client-ui" \
+    -v "$ROOT_DIR:/workspace" \
     -w /workspace/client-ui \
     "$NODE_IMAGE" \
     bash -lc '
       set -euo pipefail
       npm ci --no-audit --no-fund
-      npm run test
-    '
+      npm run test -- "$@"
+    ' client-ui-tests "${test_args[@]}"
 }
 
 run_e2e_tests() {
@@ -174,8 +185,8 @@ run_e2e_tests() {
     docker compose "${compose_args[@]}" up --no-deps --exit-code-from initializer initializer
 
     echo "==> Seeding demo access/business data"
-    docker compose "${compose_args[@]}" run --rm --no-deps --entrypoint /bin/bash uwsgi -lc \
-      "cd /app && python3 manage.py bootstrap_demo_access --demo --password '${DD_ADMIN_PASSWORD}'"
+    docker compose "${compose_args[@]}" run --rm --no-deps --env DD_ADMIN_PASSWORD --entrypoint /bin/bash uwsgi -lc \
+      'cd /app && python3 manage.py bootstrap_demo_access --demo --password "$DD_ADMIN_PASSWORD"'
 
     echo "==> Starting uwsgi/nginx"
     docker compose "${compose_args[@]}" up --no-deps -d uwsgi nginx
@@ -201,15 +212,19 @@ run_e2e_tests() {
   local docker_network_args=()
   if [[ ${CLIENT_UI_STARTED_STACK:-0} -eq 1 ]]; then
     docker_network_args=(--network "$compose_network")
+  elif [[ -n "${PLAYWRIGHT_DOCKER_NETWORK:-}" ]]; then
+    docker_network_args=(--network "$PLAYWRIGHT_DOCKER_NETWORK")
   fi
 
   docker run --rm \
     "${docker_network_args[@]}" \
-    -v "$CLIENT_UI_DIR:/workspace/client-ui" \
+    -v "$ROOT_DIR:/workspace" \
     -w /workspace/client-ui \
     -e PLAYWRIGHT_BASE_URL="$base_url" \
     -e PLAYWRIGHT_USERNAME="$DD_ADMIN_USER" \
     -e PLAYWRIGHT_PASSWORD="$DD_ADMIN_PASSWORD" \
+    -e PLAYWRIGHT_DAST_PROJECT="${PLAYWRIGHT_DAST_PROJECT:-}" \
+    -e PLAYWRIGHT_DAST_LIVE_MODEL="${PLAYWRIGHT_DAST_LIVE_MODEL:-}" \
     -e PLAYWRIGHT_ORG_READER_PASSWORD="${PLAYWRIGHT_ORG_READER_PASSWORD:-$DD_ADMIN_PASSWORD}" \
     -e PLAYWRIGHT_ORG_WRITER_PASSWORD="${PLAYWRIGHT_ORG_WRITER_PASSWORD:-$DD_ADMIN_PASSWORD}" \
     -e PLAYWRIGHT_ORG_OWNER_PASSWORD="${PLAYWRIGHT_ORG_OWNER_PASSWORD:-$DD_ADMIN_PASSWORD}" \
@@ -219,8 +234,8 @@ run_e2e_tests() {
       set -euo pipefail
       npm ci --no-audit --no-fund
       npx playwright install chromium
-      npm run test:e2e
-    '
+      npm run test:e2e -- "$@"
+    ' client-ui-tests "${test_args[@]}"
 
   trap - EXIT
   cleanup_stack

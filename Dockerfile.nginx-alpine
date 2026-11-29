@@ -73,6 +73,7 @@ COPY --from=client-build /app/client-ui/dist/ ./client-ui/dist/
 COPY manage.py ./
 COPY aist/ ./aist/
 COPY --from=client-build /app/aist/static/aist/js/csrf.js ./aist/static/aist/js/csrf.js
+COPY --from=client-build /app/aist/static/aist/js/dast-admin.* ./aist/static/aist/js/
 COPY aist_site/ ./aist_site/
 # The platform compiles its stylesheet from its own templates only, so a class used in an
 # AIST template would have no CSS. Rebuild it from our entry file, which adds our sources.

@@ -1,6 +1,7 @@
 from aist.tasks.ai import push_request_to_ai
 from aist.tasks.claude import analyze_project_after_import
 from aist.tasks.dast_queue import apply_dast_queue_command, refresh_dast_queue
+from aist.tasks.dast_target_onboarding import process_dast_target_onboarding, reconcile_dast_target_onboarding
 from aist.tasks.dedup import reconcile_deduplication, watch_deduplication
 from aist.tasks.egress import prewarm_egress, reap_egress
 from aist.tasks.enrich import (
@@ -33,10 +34,12 @@ __all__ = [
     "finish_local_triage",
     "flush_logs_once",
     "prewarm_egress",
+    "process_dast_target_onboarding",
     "process_launch_schedules",
     "push_request_to_ai",
     "push_request_to_local_triage",
     "reap_egress",
+    "reconcile_dast_target_onboarding",
     "reconcile_deduplication",
     "reconcile_pipeline_orphans_task",
     "reconcile_recent_orphans_task",

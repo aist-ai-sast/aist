@@ -161,4 +161,6 @@ def sync_dast_capabilities(
         generation=generation,
         task_id=self.request.id,
     )
-    return run_dast_capability_sync(ticket)
+    result = run_dast_capability_sync(ticket)
+    return {"_integration_id": result.integration_id, "generation": result.generation,
+            "etag": result.etag, "error_code": result.error_code, "stale": result.stale}

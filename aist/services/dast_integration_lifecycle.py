@@ -15,10 +15,12 @@ from aist.models import (
     DastOnboardingBundleUse,
     DastProjectBinding,
     DastTarget,
+    DastTargetOnboarding,
     LaunchSchedule,
     OrgIntegration,
     OrgIntegrationType,
     PipelineExecutionLease,
+    PipelineExecutionType,
     PipelineLaunchRequest,
     PipelineLaunchRequestState,
 )
@@ -94,7 +96,7 @@ def disable_dast_integration(integration_id: int) -> DastDisableResult:
             "updated",
         ])
         disabled_schedule_count = LaunchSchedule.objects.filter(
-            launch_config__execution_type="DAST",
+            launch_config__execution_type=PipelineExecutionType.DAST,
             launch_config__dast_binding__target__integration=integration,
             enabled=True,
         ).update(enabled=False, next_run_at=None)
@@ -132,7 +134,7 @@ def delete_dast_integration(integration_id: int) -> DastDeleteResult:
         list(AISTProject.objects.select_for_update().filter(pk__in=project_ids).order_by("pk").values_list("pk"))
 
         requests = PipelineLaunchRequest.objects.select_for_update().filter(
-            execution_type="DAST",
+            execution_type=PipelineExecutionType.DAST,
             dast_binding_id__in=binding_ids,
         )
         active_requests = requests.exclude(
@@ -164,7 +166,7 @@ def delete_dast_integration(integration_id: int) -> DastDeleteResult:
         PipelineExecutionLease.objects.filter(request__in=requests).delete()
         requests.delete()
         configs = AISTProjectLaunchConfig.objects.filter(
-            execution_type="DAST",
+            execution_type=PipelineExecutionType.DAST,
             dast_binding_id__in=binding_ids,
         )
         config_count = configs.count()
@@ -175,6 +177,7 @@ def delete_dast_integration(integration_id: int) -> DastDeleteResult:
         DastTarget.objects.filter(pk__in=target_ids).delete()
         DastOnboardingBundleUse.objects.filter(org_integration=integration).update(org_integration=None)
         DastIntegrationState.objects.filter(integration=integration).delete()
+        DastTargetOnboarding.objects.filter(integration=integration).delete()
         integration.delete()
         return DastDeleteResult(
             integration_id=integration_id,

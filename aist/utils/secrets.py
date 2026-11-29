@@ -135,6 +135,12 @@ _NON_SENSITIVE_KEYS: frozenset[str] = frozenset(
         "has_client_key",
         "can_create_write_token",
         "source_repo_key",
+        # Provider document field references, never credential values. Masking these disconnects
+        # displayed blocks from their data and changes how a declared command carries its values.
+        "data_key",
+        "input_key",
+        # Message/source attribution, not authentication material.
+        "author",
         # An opaque scenario-defined resource name on a DAST queue row (which jobs may not overlap),
         # not a credential. Masking it would corrupt the operator's view of why work is waiting.
         "concurrency_key",

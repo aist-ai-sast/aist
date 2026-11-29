@@ -4,7 +4,9 @@ from django.urls import reverse
 from django.utils import timezone
 from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product_Type, Product_Type_Member, Role
+from rest_framework.exceptions import ValidationError
 
+from aist.api.dast_targets import DastProjectBindingSerializer
 from aist.integrations.dast_config import DastTargetSnapshot
 from aist.models import (
     AISTProjectLaunchConfig,
@@ -56,6 +58,10 @@ class DastTargetBindingAPITests(AISTApiBase):
 
     def setUp(self):
         super().setUp()
+        self.user.is_superuser = True
+        self.user.save(update_fields=["is_superuser"])
+        self.client.force_authenticate(user=None)
+        self.client.force_login(self.user)
         self.organization = Organization.objects.create(name="DAST binding API org", product_type=self.prod_type)
         self.project.refresh_from_db()
         self.integration = OrgIntegration.objects.create(
@@ -72,11 +78,11 @@ class DastTargetBindingAPITests(AISTApiBase):
         )
         self.target = refresh_dast_targets(self.integration, (_target(),))[0]
         self.catalog_url = reverse(
-            "aist_api:organization_dast_target_catalog",
+            "aist_admin_api:organization_dast_target_catalog",
             kwargs={"org_id": self.organization.pk},
         )
         self.bindings_url = reverse(
-            "aist_api:project_dast_binding_list_create",
+            "aist_admin_api:project_dast_binding_list_create",
             kwargs={"project_id": self.project.pk},
         )
 
@@ -164,6 +170,34 @@ class DastTargetBindingAPITests(AISTApiBase):
         self.assertEqual(bad_repository.status_code, 400)
         self.assertEqual(invalid_target_pk.status_code, 400)
         self.assertIn("target_id", invalid_target_pk.data)
+
+    def test_catalog_change_after_validation_cannot_save_a_stale_binding(self):
+        serializer = DastProjectBindingSerializer(data=self._binding_payload(), context={"project": self.project})
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        changed = _target().to_snapshot()
+        changed["capability_revision"] = "sha256:updated-capability"
+        refresh_dast_targets(self.integration, (DastTargetSnapshot.from_snapshot(changed),))
+
+        with self.assertRaises(ValidationError) as error:
+            serializer.save()
+
+        self.assertIn("capability_revision", error.exception.detail)
+        self.assertFalse(DastProjectBinding.objects.filter(project=self.project).exists())
+
+    def test_delisting_after_validation_preserves_the_previous_binding(self):
+        response = self.client.post(self.bindings_url, self._binding_payload(), format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        serializer = DastProjectBindingSerializer(
+            data=self._binding_payload(enabled=False), context={"project": self.project},
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        refresh_dast_targets(self.integration, ())
+
+        with self.assertRaises(ValidationError) as error:
+            serializer.save()
+
+        self.assertIn("target_id", error.exception.detail)
+        self.assertTrue(DastProjectBinding.objects.get(project=self.project).enabled)
 
     def test_binding_rejects_mass_assignment_of_server_owned_fields(self):
         payload = {
@@ -374,16 +408,21 @@ class DastTargetBindingAPITests(AISTApiBase):
         self.assertNotIn("project_version", launch_request.params_snapshot)
 
     def test_reader_can_list_but_writer_cannot_mutate_binding(self):
+        self.user.is_superuser = False
+        self.user.save(update_fields=["is_superuser"])
+        self.client.force_login(self.user)
+        public_url = reverse("aist_api:project_dast_binding_list_create", kwargs={"project_id": self.project.pk})
         reader, _created = Role.objects.get_or_create(id=Roles.Reader, defaults={"name": "Reader"})
         membership = Product_Type_Member.objects.get(product_type=self.prod_type, user=self.user)
         membership.role = reader
         membership.save(update_fields=["role"])
-        self.assertEqual(self.client.get(self.bindings_url).status_code, 200)
+        self.assertEqual(self.client.get(public_url).status_code, 200)
 
         writer, _created = Role.objects.get_or_create(id=Roles.Writer, defaults={"name": "Writer"})
         membership.role = writer
         membership.save(update_fields=["role"])
-        self.assertEqual(self.client.post(self.bindings_url, self._binding_payload(), format="json").status_code, 404)
+        self.assertEqual(self.client.post(self.bindings_url, self._binding_payload(), format="json").status_code, 403)
+        self.assertEqual(self.client.post(public_url, self._binding_payload(), format="json").status_code, 405)
         self.assertEqual(
             self.client.post(
                 self._launch_configs_url(),
@@ -401,7 +440,7 @@ class DastTargetBindingAPITests(AISTApiBase):
     @patch("aist.integrations.dast_capability_sync.current_app.send_task")
     def test_manual_capability_sync_is_queued_only_for_ready_integration(self, mock_send_task):
         sync_url = reverse(
-            "aist_api:dast_integration_sync_capabilities",
+            "aist_admin_api:dast_integration_sync_capabilities",
             kwargs={"integration_id": self.integration.pk},
         )
         with self.captureOnCommitCallbacks(execute=True):
@@ -417,7 +456,7 @@ class DastTargetBindingAPITests(AISTApiBase):
     @patch("aist.integrations.dast_capability_sync.current_app.send_task")
     def test_integration_list_reports_sync_progress_the_ui_waits_on(self, mock_send_task):
         sync_url = reverse(
-            "aist_api:dast_integration_sync_capabilities",
+            "aist_admin_api:dast_integration_sync_capabilities",
             kwargs={"integration_id": self.integration.pk},
         )
         list_url = reverse("aist_api:org_integration_list_create", kwargs={"org_id": self.organization.pk})
@@ -437,7 +476,7 @@ class DastTargetBindingAPITests(AISTApiBase):
         self.assertEqual(created.status_code, 200, created.data)
         binding = DastProjectBinding.objects.get(project=self.project)
         detail_url = reverse(
-            "aist_api:project_dast_binding_detail",
+            "aist_admin_api:project_dast_binding_detail",
             kwargs={"binding_id": binding.pk},
         )
 

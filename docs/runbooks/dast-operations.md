@@ -299,6 +299,42 @@ both reviewed sides to staging, and complete the
 [DAST staging compatibility canary](dast-staging-canary.md) before production
 promotion.
 
+## Check the target onboarding dialog locally
+
+Use a disposable AIST project whose DAST integration is validated and grants
+`targets:onboard`. Run AIST's Celery worker and beat alongside its web application
+and the real DAST gateway. Use an operator account with both project-operation
+authority and organization-management authority for the integration;
+the check creates and cancels a conversation and uploads a test document.
+
+The existing UI runner accepts a connected local stack and a Playwright spec:
+
+```sh
+export PLAYWRIGHT_DAST_PROJECT='Your isolated project'
+export PLAYWRIGHT_DOCKER_NETWORK='your-test-compose_default'
+export DD_ADMIN_USER='your-test-operator'
+# Set DD_ADMIN_PASSWORD to that disposable account's password in the environment.
+./run-client-ui-tests.zsh --e2e --base-url https://your-test-web-service \
+  -- e2e/dast-onboarding.spec.ts --workers=1
+```
+
+Omit `PLAYWRIGHT_DOCKER_NETWORK` when the supplied URL is reachable without joining
+the test stack's Docker network. This mode leaves the supplied stack running.
+The spec exercises create, reply, provider-defined settings, upload, refresh and
+cancellation over the actual delivery path. It saves a dialog screenshot under
+`client-ui/test-results/`. Without `PLAYWRIGHT_DAST_PROJECT` it reports a skip.
+This dialog check does not qualify model research, approval or target execution;
+those require the DAST worker and the separate full onboarding acceptance.
+
+With the real DAST onboarding worker and its configured model running, enable the
+publication case using `PLAYWRIGHT_DAST_LIVE_MODEL=1` and pass
+`--grep 'reviews a real model'` after the runner's `--`. It asks for a missing
+address, replies in the same conversation, reviews descriptions and checks,
+approves the exact proposal and waits for the ordinary project binding to appear.
+The integration must have passed its normal validation; creating its database row
+alone does not make it ready for catalog synchronization. The case keeps runtime
+verification pending and execution disabled, so it does not qualify an actual scan.
+
 ## Common failure conditions
 
 | Symptom | Check |

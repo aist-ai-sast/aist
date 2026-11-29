@@ -7,6 +7,14 @@ operator's step.
 The author is whoever wrote the change. The dispatcher is whoever runs this process; in a single session
 they are the same agent.
 
+For a change spanning AIST and DAST, each repository keeps its own fixed diff, routing,
+reviewers and records. The AIST brief names the exact DAST engine and enterprise-corpus
+revisions used for integration evidence and links the corresponding review records.
+Review AIST's API/client/transport behavior here; DAST's own process reviews its target,
+execution and storage owners. Do not copy the DAST router or runtime validation rules
+into AIST. A successful review in either repository does not cover changes in the other.
+Private instance targets and engagement evidence stay outside public review artifacts.
+
 ## 1. Fix the change and write the brief
 
 Run this once the author believes the change is complete and has run the tests the change owes.

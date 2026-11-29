@@ -15,6 +15,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import requests
 from django.conf import settings
 from requests.adapters import HTTPAdapter
+from rest_framework.exceptions import ValidationError
 from urllib3.util.retry import Retry
 
 from aist.execution.observability import observe_provider_call
@@ -30,7 +31,8 @@ from aist.integrations.dast_endpoint_policy import (
     DastEndpointPolicyError,
 )
 from aist.integrations.dast_http_adapter import PinnedGatewayAdapter
-from aist.integrations.dast_queue_contract import GATEWAY_API_PREFIX
+from aist.integrations.dast_queue_contract import GATEWAY_API_PREFIX, validate_onboarding_href
+from aist.integrations.dast_target_onboarding_contract import OnboardingMethod
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -115,6 +117,16 @@ class DastQueueCommandResult:
     accepted: bool
     payload: dict[str, Any]
     revision: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayResponsePolicy:
+    allow_not_modified: bool = False
+    capture_refusal: bool = False
+    success_statuses: tuple[int, ...] = (200,)
+
+
+DEFAULT_RESPONSE_POLICY = GatewayResponsePolicy()
 
 
 class DastGatewayClient:
@@ -255,6 +267,32 @@ class DastGatewayClient:
             etag=etag,
         )
 
+    def onboarding_read(self, task_id: str = "") -> dict[str, Any]:
+        path = (f"onboarding/tasks/{self._path_segment(task_id)}" if task_id else "onboarding/descriptor")
+        payload, _headers = self._get_json(f"{GATEWAY_API_PREFIX}{path}")
+        return payload
+
+    def onboarding_command(self, *, task_id: str, method: str, href: str, body: Mapping[str, Any],
+                           attachment=None) -> dict[str, Any]:
+        """Relay an action from a validated descriptor, restricted to its own conversation."""
+        try:
+            validate_onboarding_href(href, task_id=self._path_segment(task_id) if task_id else "")
+            OnboardingMethod(method)
+        except (ValidationError, ValueError) as error:
+            raise _client_error(DastGatewayErrorCode.ENDPOINT_POLICY_REJECTED) from error
+        if attachment is not None:
+            query = urlencode({"command": json.dumps(body)})
+            with attachment.open("rb") as source:
+                payload, _headers = self._request_json(
+                    method, f"{GATEWAY_API_PREFIX}{href}?{query}", raw_body=source,
+                    headers={"Content-Type": "application/octet-stream"}, policy=GatewayResponsePolicy(capture_refusal=True, success_statuses=(200, 202)),
+                )
+            return payload
+        payload, _headers = self._request_json(
+            method, f"{GATEWAY_API_PREFIX}{href}", json_body=dict(body), policy=GatewayResponsePolicy(capture_refusal=True, success_statuses=(200, 202)),
+        )
+        return payload
+
     def queue_page(
         self,
         run_id: str,
@@ -305,7 +343,7 @@ class DastGatewayClient:
             raise _client_error(DastGatewayErrorCode.ENDPOINT_POLICY_REJECTED)
         try:
             answer = self._request_json(
-                method.upper(), path, json_body=dict(body), capture_refusal=True,
+                method.upper(), path, json_body=dict(body), policy=GatewayResponsePolicy(capture_refusal=True),
             )
         except DastGatewayClientError as exc:
             observe_provider_call(
@@ -363,7 +401,8 @@ class DastGatewayClient:
         headers: Mapping[str, str] | None = None,
         allow_not_modified: bool = False,
     ) -> tuple[dict[str, Any], Mapping[str, str]] | None:
-        return self._request_json("GET", path, headers=headers, allow_not_modified=allow_not_modified)
+        return self._request_json("GET", path, headers=headers,
+                                  policy=GatewayResponsePolicy(allow_not_modified=allow_not_modified))
 
     def _request_json(
         self,
@@ -372,8 +411,8 @@ class DastGatewayClient:
         *,
         headers: Mapping[str, str] | None = None,
         json_body: Any = None,
-        allow_not_modified: bool = False,
-        capture_refusal: bool = False,
+        raw_body: Any = None,
+        policy: GatewayResponsePolicy = DEFAULT_RESPONSE_POLICY,
     ) -> tuple[dict[str, Any], Mapping[str, str]] | None:
         """
         One transport for every gateway call: same TLS, redirect, size and content-type rules.
@@ -397,13 +436,11 @@ class DastGatewayClient:
             "stream": True,
         }
         try:
-            # A read goes through `session.get` so the read path -- ping, catalog, every queue read
-            # -- keeps exactly the call it had before the queue surface was added. Only a mutation,
-            # which this client never used to send, needs the generic verb.
             if method == "GET":
                 response = self._session.get(url, **arguments)
             else:
-                response = self._session.request(method, url, json=json_body, **arguments)
+                body = {"data": raw_body} if raw_body is not None else {"json": json_body}
+                response = self._session.request(method, url, **body, **arguments)
         except requests.exceptions.SSLError as exc:
             # SSLError subclasses ConnectionError, so it has to be caught first or a certificate
             # problem reports as "unreachable" and sends the operator looking at the network.
@@ -414,36 +451,35 @@ class DastGatewayClient:
             raise _client_error(DastGatewayErrorCode.GATEWAY_REQUEST_FAILED) from exc
 
         try:
-            if allow_not_modified and response.status_code == 304:
-                return None
-            try:
-                self._endpoint_policy.reject_redirect(response.status_code)
-            except DastEndpointPolicyError as exc:
-                raise _client_error(DastGatewayErrorCode.REDIRECT_REJECTED) from exc
-            if response.status_code in {401, 403} and not capture_refusal:
-                raise _client_error(DastGatewayErrorCode.TOKEN_REJECTED)
-            if response.status_code != 200:
-                retryable = response.status_code in {429, 502, 503, 504}
-                # A refusal the operator must read is carried back with its body; a transport
-                # failure still raises, so a 502 never reads as "the gateway said no".
-                if capture_refusal and 400 <= response.status_code < 500 and response.status_code != 429:
-                    content_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
-                    if content_type != "application/json":
-                        raise _client_error(DastGatewayErrorCode.RESPONSE_CONTENT_TYPE_INVALID)
-                    refusal = self._read_bounded_json(response)
-                    if not isinstance(refusal, dict):
-                        raise _client_error(DastGatewayErrorCode.RESPONSE_SCHEMA_INVALID)
-                    return refusal, response.headers
-                raise _client_error(DastGatewayErrorCode.GATEWAY_HTTP_ERROR, retryable=retryable)
-            content_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
-            if content_type != "application/json":
-                raise _client_error(DastGatewayErrorCode.RESPONSE_CONTENT_TYPE_INVALID)
-            payload = self._read_bounded_json(response)
-            if not isinstance(payload, dict):
-                raise _client_error(DastGatewayErrorCode.RESPONSE_SCHEMA_INVALID)
-            return payload, response.headers
+            if self._accept_response(response, policy):
+                return self._decode_object(response), response.headers
+            return None
         finally:
             response.close()
+
+    def _accept_response(self, response, policy: GatewayResponsePolicy) -> bool:
+        if policy.allow_not_modified and response.status_code == 304:
+            return False
+        try:
+            self._endpoint_policy.reject_redirect(response.status_code)
+        except DastEndpointPolicyError as error:
+            raise _client_error(DastGatewayErrorCode.REDIRECT_REJECTED) from error
+        if response.status_code in {401, 403} and not policy.capture_refusal:
+            raise _client_error(DastGatewayErrorCode.TOKEN_REJECTED)
+        refusal = policy.capture_refusal and 400 <= response.status_code < 500 and response.status_code != 429
+        if response.status_code not in policy.success_statuses and not refusal:
+            raise _client_error(DastGatewayErrorCode.GATEWAY_HTTP_ERROR,
+                                retryable=response.status_code in {429, 502, 503, 504})
+        return True
+
+    def _decode_object(self, response) -> dict[str, Any]:
+        content_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+        if content_type != "application/json":
+            raise _client_error(DastGatewayErrorCode.RESPONSE_CONTENT_TYPE_INVALID)
+        payload = self._read_bounded_json(response)
+        if not isinstance(payload, dict):
+            raise _client_error(DastGatewayErrorCode.RESPONSE_SCHEMA_INVALID)
+        return payload
 
     def _read_bounded_json(self, response) -> Any:
         content_length = response.headers.get("Content-Length")

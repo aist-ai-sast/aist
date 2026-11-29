@@ -39,6 +39,15 @@ class DastCapabilitySyncTicket:
     task_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class DastCapabilitySyncResult:
+    integration_id: int
+    generation: int
+    etag: str
+    error_code: str
+    stale: bool = False
+
+
 ClientContextFactory = Callable[..., object]
 
 
@@ -97,9 +106,11 @@ def run_dast_capability_sync(
     ticket: DastCapabilitySyncTicket,
     *,
     client_context_factory: ClientContextFactory = scoped_dast_gateway_client,
-) -> dict:
+) -> DastCapabilitySyncResult:
     with transaction.atomic():
-        state = DastIntegrationState.objects.select_for_update().get(integration_id=ticket.integration_id)
+        state = DastIntegrationState.objects.select_for_update().filter(integration_id=ticket.integration_id).first()
+        if state is None:
+            return _retired_sync(ticket)
         if not _ticket_matches(state, ticket) or state.sync_claimed_at is not None:
             return _sync_result(state, stale=True)
         if state.validation_state != DastIntegrationValidationState.READY:
@@ -112,7 +123,9 @@ def run_dast_capability_sync(
     integration = OrgIntegration.objects.select_related(
         "vpn_integration",
         "vpn_integration__vpn_secret",
-    ).get(pk=ticket.integration_id)
+    ).filter(pk=ticket.integration_id).first()
+    if integration is None:
+        return _retired_sync(ticket)
     try:
         with client_context_factory(
             integration,
@@ -126,7 +139,14 @@ def run_dast_capability_sync(
         return _finish_sync_error(ticket, "INTERNAL_SYNC_ERROR")
 
     with transaction.atomic():
-        state = DastIntegrationState.objects.select_for_update().get(integration_id=ticket.integration_id)
+        # Refresh takes the integration lock too. Match disable/delete ordering before
+        # taking its state row, so a concurrent retirement cannot deadlock with catalog refresh.
+        integration = OrgIntegration.objects.select_for_update().filter(pk=ticket.integration_id).first()
+        if integration is None:
+            return _retired_sync(ticket)
+        state = DastIntegrationState.objects.select_for_update().filter(integration_id=ticket.integration_id).first()
+        if state is None:
+            return _retired_sync(ticket)
         if not _ticket_matches(state, ticket):
             return _sync_result(state, stale=True)
         synced_at = timezone.now()
@@ -150,9 +170,16 @@ def run_dast_capability_sync(
         return _sync_result(state)
 
 
-def _finish_sync_error(ticket: DastCapabilitySyncTicket, error_code: str) -> dict:
+def _retired_sync(ticket: DastCapabilitySyncTicket) -> DastCapabilitySyncResult:
+    logger.info("DAST capability sync skipped: integration %s was removed", ticket.integration_id)
+    return DastCapabilitySyncResult(ticket.integration_id, ticket.generation, "", "INTEGRATION_UNAVAILABLE", stale=True)
+
+
+def _finish_sync_error(ticket: DastCapabilitySyncTicket, error_code: str) -> DastCapabilitySyncResult:
     with transaction.atomic():
-        state = DastIntegrationState.objects.select_for_update().get(integration_id=ticket.integration_id)
+        state = DastIntegrationState.objects.select_for_update().filter(integration_id=ticket.integration_id).first()
+        if state is None:
+            return _retired_sync(ticket)
         if not _ticket_matches(state, ticket):
             return _sync_result(state, stale=True)
         state.sync_error_code = error_code
@@ -175,11 +202,11 @@ def _ticket_matches(state: DastIntegrationState, ticket: DastCapabilitySyncTicke
     return state.sync_generation == ticket.generation and state.sync_task_id == ticket.task_id
 
 
-def _sync_result(state: DastIntegrationState, *, stale: bool = False) -> dict:
-    return {
-        "_integration_id": state.integration_id,
-        "generation": state.sync_generation,
-        "etag": state.capabilities_etag,
-        "error_code": state.sync_error_code,
-        "stale": stale,
-    }
+def _sync_result(state: DastIntegrationState, *, stale: bool = False) -> DastCapabilitySyncResult:
+    return DastCapabilitySyncResult(
+        integration_id=state.integration_id,
+        generation=state.sync_generation,
+        etag=state.capabilities_etag,
+        error_code=state.sync_error_code,
+        stale=stale,
+    )

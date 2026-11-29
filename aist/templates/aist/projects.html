@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load aist_extras %}
+{% load aist_extras static %}
 
 {% block breadcrumbs %}
     <li class="active" aria-current="page">
@@ -246,6 +246,10 @@
     {# Modal for editing a single project #}
     <dialog class="modal" id="aistProjectModal" tabindex="-1"
          aria-labelledby="aistProjectModalLabel">
+                <nav class="aist-project-editor-tabs" aria-label="Project settings">
+                    <button type="button" class="btn btn-default active" data-project-tab="general"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Project settings</button>
+                    <button type="button" class="btn btn-default" data-project-tab="dast"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> DAST</button>
+                </nav>
                 <form id="aist-project-edit-form">
                     {% csrf_token %}
                     <div class="modal-header">
@@ -417,6 +421,7 @@
                         </button>
                     </div>
                 </form>
+                {% include "aist/_project_dast.html" %}
     </dialog>
 
     <dialog class="modal modal-lg" id="modalCreateLaunchPreset" tabindex="-1">
@@ -440,6 +445,8 @@
 
                 </div>
     </dialog>
+<link rel="stylesheet" href="{% static 'aist/js/dast-admin.css' %}">
+<script src="{% static 'aist/js/dast-admin.js' %}" defer></script>
 {# Keep shared dialogs outside the project editor. #}
 {% include "aist/_pipeline_run_modals.html" %}
     <script>

@@ -1257,20 +1257,6 @@ export type DastProjectBinding = {
   updated: string;
 };
 
-export function useOrganizationDastTargets(orgId?: number) {
-  return useQuery({
-    queryKey: ["dast-targets", orgId],
-    queryFn: async () => {
-      if (!orgId) return [] as DastTarget[];
-      const payload = await fetchJson<DastTarget[] | { results?: DastTarget[] }>(
-        getRoute("organization_dast_target_catalog_url", { org_id: orgId }),
-      );
-      return Array.isArray(payload) ? payload : (payload.results ?? []);
-    },
-    enabled: Boolean(orgId),
-  });
-}
-
 export function useProjectDastBindings(projectId?: number) {
   return useQuery({
     queryKey: ["dast-bindings", projectId],

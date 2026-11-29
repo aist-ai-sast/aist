@@ -13,13 +13,13 @@ from aist.integrations.dast_capability_sync import schedule_dast_capability_sync
 from aist.integrations.dast_readiness import check_dast_binding_readiness
 from aist.models import (
     AISTProject,
-    DastIntegrationValidationState,
     DastProjectBinding,
     DastTarget,
     Organization,
     OrgIntegration,
     OrgIntegrationType,
 )
+from aist.services.dast_targets import save_dast_binding, validate_dast_binding
 
 
 class DastTargetSerializer(serializers.ModelSerializer):
@@ -109,31 +109,20 @@ class DastProjectBindingSerializer(serializers.ModelSerializer):
         return super().to_internal_value(data)
 
     def validate(self, attrs):
-        project = self.context["project"]
-        target = attrs["target"]
-        state = getattr(target.integration, "dast_state", None)
-        if state is None or state.validation_state != DastIntegrationValidationState.READY:
-            raise serializers.ValidationError({"target_id": "DAST integration is not ready."})
-        if attrs.pop("capability_revision") != target.capability_revision:
-            raise serializers.ValidationError({"capability_revision": "Target capability changed; reload the catalog."})
-        if attrs.pop("schema_digest") != target.schema_digest:
-            raise serializers.ValidationError({"schema_digest": "Target schema changed; reload the catalog."})
-        candidate = DastProjectBinding(project=project, **attrs)
+        fields = {key: value for key, value in attrs.items() if key not in {"capability_revision", "schema_digest"}}
+        candidate = DastProjectBinding(project=self.context["project"], **fields)
         try:
-            candidate.full_clean(exclude=["id"], validate_unique=False, validate_constraints=False)
+            validate_dast_binding(candidate, capability_revision=attrs["capability_revision"],
+                                  schema_digest=attrs["schema_digest"])
         except DjangoValidationError as exc:
             raise serializers.ValidationError(exc.message_dict) from exc
         return attrs
 
     def create(self, validated_data):
-        project = self.context["project"]
-        target = validated_data.pop("target")
-        binding, _created = DastProjectBinding.objects.update_or_create(
-            project=project,
-            target=target,
-            defaults=validated_data,
-        )
-        return binding
+        try:
+            return save_dast_binding(project=self.context["project"], **validated_data)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.message_dict) from exc
 
 
 class OrganizationDastTargetCatalogAPI(AISTAPIView):

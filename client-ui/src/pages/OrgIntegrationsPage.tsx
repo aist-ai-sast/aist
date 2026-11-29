@@ -2,7 +2,6 @@ import { useManageableOrgs } from "../lib/queries";
 import OrgIntegrationsSection from "../components/OrgIntegrationsSection";
 import WorkItemProvidersSection from "../components/WorkItemProvidersSection";
 import ProjectOverridesSection from "../components/ProjectOverridesSection";
-import DastBindingsSection from "../components/DastBindingsSection";
 
 export default function OrgIntegrationsPage() {
   const manageableOrgsQuery = useManageableOrgs();
@@ -44,7 +43,6 @@ export default function OrgIntegrationsPage() {
           <OrgIntegrationsSection orgId={org.id} />
           <WorkItemProvidersSection orgId={org.id} />
           <ProjectOverridesSection orgId={org.id} />
-          <DastBindingsSection orgId={org.id} />
         </div>
       ))}
     </div>

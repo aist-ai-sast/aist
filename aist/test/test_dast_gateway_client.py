@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import requests
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 
 from aist.integrations.dast_config import DastIntegrationConfig
@@ -73,6 +74,29 @@ class FakeResponse:
 
 class DastGatewayClientTests(SimpleTestCase):
 
+    def test_onboarding_upload_streams_bytes_through_the_same_authenticated_transport(self):
+        session = MagicMock(spec=requests.Session)
+        content = b"source archive bytes"
+
+        def receive(method, url, **kwargs):
+            self.assertEqual(method, "POST")
+            self.assertIn("onboarding/tasks/task-a/resources?command=", url)
+            self.assertEqual(kwargs["data"].read(), content)
+            self.assertNotIn("json", kwargs)
+            self.assertEqual(kwargs["headers"]["Content-Type"], "application/octet-stream")
+            self.assertFalse(kwargs["allow_redirects"])
+            self.assertTrue(kwargs["verify"])
+            return FakeResponse(202, {"task_id": "task-a"}, headers={"Content-Type": "application/json"})
+
+        session.request.side_effect = receive
+        client = self._client(session)
+        result = client.onboarding_command(
+            task_id="task-a", method="POST", href="onboarding/tasks/task-a/resources",
+            body={"request_id": "upload", "values": {"name": "source.zip"}},
+            attachment=SimpleUploadedFile("source.zip", content),
+        )
+        self.assertEqual(result["task_id"], "task-a")
+
     def _client(self, session):
         return DastGatewayClient(
             session=session,
@@ -82,6 +106,25 @@ class DastGatewayClientTests(SimpleTestCase):
             trusted_vpn=False,
             resolver=lambda _host, _port: ("93.184.216.34",),
         )
+
+    def test_onboarding_transport_preserves_the_existing_gateway_security_boundary(self):
+        session = MagicMock(spec=requests.Session)
+        session.request.return_value = FakeResponse(202, {"task_id": "task-a"},
+                                                   headers={"Content-Type": "application/json"})
+        client = self._client(session)
+        result = client.onboarding_command(
+            task_id="task-a", method="POST", href="onboarding/tasks/task-a/messages",
+            body={"request_id": "one", "values": {"body": "More context"}},
+        )
+        self.assertEqual(result["task_id"], "task-a")
+        call = session.request.call_args
+        self.assertFalse(call.kwargs["allow_redirects"])
+        self.assertTrue(call.kwargs["verify"])
+        self.assertEqual(call.kwargs["timeout"], client.TIMEOUT)
+        session.request.reset_mock()
+        with self.assertRaises(DastGatewayClientError):
+            client.onboarding_command(task_id="task-a", method="POST", href="onboarding/tasks/task-b/messages", body={})
+        session.request.assert_not_called()
 
     def test_ping_uses_v2_fixed_path_tls_verification_timeouts_and_no_redirects(self):
         session = MagicMock(spec=requests.Session)

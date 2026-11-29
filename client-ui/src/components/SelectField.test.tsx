@@ -63,6 +63,27 @@ beforeAll(installPopoverTestEnv);
 afterEach(cleanup);
 
 describe("SelectField", () => {
+  it.each([false, true])("selects an explicit empty option without confusing a provider value (searchable=%s)", (searchable) => {
+    const onChange = vi.fn();
+    render(<Harness searchable={searchable} clearable onChange={onChange} options={[
+      { value: "", label: "Add a new attachment" },
+      { value: "__none__", label: "Existing attachment" },
+    ]} />);
+    const trigger = () => screen.getByRole(searchable ? "button" : "combobox", { name: "Project" });
+    const open = () => {
+      if (searchable) fireEvent.click(trigger());
+      else fireEvent.keyDown(trigger(), { key: "ArrowDown" });
+    };
+    open();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("option", { name: /Existing attachment/ }));
+    expect(onChange).toHaveBeenLastCalledWith("__none__");
+    expect(trigger()).toHaveTextContent("Existing attachment");
+    open();
+    fireEvent.click(screen.getByRole("option", { name: /Add a new attachment/ }));
+    expect(onChange).toHaveBeenLastCalledWith("");
+    expect(trigger()).toHaveTextContent("Add a new attachment");
+  });
   // The plain branch is a Radix Select, whose trigger carries role="combobox"; the
   // searchable branch opens from a plain button and only exposes a combobox once its
   // search box is on screen. That difference is what these two assert on.
@@ -152,4 +173,17 @@ describe("SelectField", () => {
     expect(screen.getByPlaceholderText("Search project…")).toHaveValue("");
     expect(screen.getByRole("option", { name: "Ledger Worker" })).toBeInTheDocument();
   });
+});
+
+it("preserves searchable labels for case-distinct provider identities", () => {
+  const onChange = vi.fn();
+  render(<Harness searchable onChange={onChange} options={[
+    { value: "A", label: "Production account" },
+    { value: "a", label: "Sandbox account" },
+  ]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Project" }));
+  fireEvent.change(screen.getByPlaceholderText("Search project…"), { target: { value: "production" } });
+  fireEvent.click(screen.getByRole("option", { name: "Production account" }));
+  expect(onChange).toHaveBeenCalledWith("A");
+  expect(screen.getByRole("button", { name: "Project" })).toHaveTextContent("Production account");
 });

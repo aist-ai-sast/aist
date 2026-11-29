@@ -165,6 +165,7 @@ rules:
       - aist/queries.py
       - aist/roles.py
       - aist/api_urls.py
+      - aist/admin_api_urls.py
     note: >
       Every endpoint and every access decision. CLAUDE.md additionally asks for `/aist-security-check` on a
       change to authentication or authorization logic.

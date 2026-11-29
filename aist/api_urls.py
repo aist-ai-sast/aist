@@ -33,7 +33,6 @@ from aist.api import (
     AISTProjectRegenerateAnalysisAPI,
     AISTSetPasswordAPI,
     AISTTestDetailAPI,
-    DastIntegrationCapabilitySyncAPI,
     DastIntegrationDisableAPI,
     DastIntegrationOnboardingDetailAPI,
     DastIntegrationTokenRotateAPI,
@@ -57,7 +56,6 @@ from aist.api import (
     LaunchScheduleRunOnceAPI,
     OrganizationCreateAPI,
     OrganizationDastIntegrationImportAPI,
-    OrganizationDastTargetCatalogAPI,
     OrgIntegrationDetailAPI,
     OrgIntegrationListCreateAPI,
     OrgIntegrationValidateAPI,
@@ -73,7 +71,6 @@ from aist.api import (
     PipelineLaunchRequestListAPI,
     PipelineListAPI,
     PipelineStartAPI,
-    ProjectDastBindingDetailAPI,
     ProjectDastBindingListCreateAPI,
     ProjectIntegrationOverrideAPI,
     ProjectIntegrationOverrideDetailAPI,
@@ -369,26 +366,14 @@ urlpatterns = [
         DastIntegrationTokenRotateAPI.as_view(),
         name="dast_integration_rotate_token",
     ),
-    path(
-        "organizations/<int:org_id>/dast-targets/",
-        OrganizationDastTargetCatalogAPI.as_view(),
-        name="organization_dast_target_catalog",
-    ),
-    path(
-        "dast-integrations/<int:integration_id>/sync-capabilities/",
-        DastIntegrationCapabilitySyncAPI.as_view(),
-        name="dast_integration_sync_capabilities",
-    ),
+
+
     path(
         "projects/<int:project_id>/dast-bindings/",
-        ProjectDastBindingListCreateAPI.as_view(),
+        ProjectDastBindingListCreateAPI.as_view(http_method_names=["get", "head", "options"]),
         name="project_dast_binding_list_create",
     ),
-    path(
-        "dast-bindings/<int:binding_id>/",
-        ProjectDastBindingDetailAPI.as_view(),
-        name="project_dast_binding_detail",
-    ),
+
     path(
         "integrations/<int:integration_id>/",
         OrgIntegrationDetailAPI.as_view(),

@@ -1,0 +1,35 @@
+<section id="aist-project-dast" hidden
+         data-project-url="{% url 'aist_admin_api:project_dast_target_onboarding' project_id=0 %}"
+         data-task-url="{% url 'aist_admin_api:dast_target_onboarding' task_id='00000000-0000-0000-0000-000000000001' %}"
+         data-receipt-url="{% url 'aist_admin_api:dast_target_onboarding_command' task_id='00000000-0000-0000-0000-000000000001' request_id='00000000-0000-0000-0000-000000000002' %}"
+         data-integrations-url="{% url 'aist_admin_api:org_integrations' org_id=0 %}"
+         data-bindings-url="{% url 'aist_admin_api:project_dast_binding_list_create' project_id=0 %}"
+         data-catalog-url="{% url 'aist_admin_api:organization_dast_target_catalog' org_id=0 %}"
+         data-binding-detail-url="{% url 'aist_admin_api:project_dast_binding_detail' binding_id=0 %}">
+    <header class="dast-project-heading">
+        <div><span class="text-muted small">TARGET ONBOARDING</span><h3 data-dast="project-name"></h3></div>
+        <button type="button" class="close" data-dast="close" aria-label="Close project"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    </header>
+    <div data-dast="error" class="alert alert-warning" role="alert" hidden></div>
+    <div data-dast="delivery" class="alert alert-info" role="status" hidden></div>
+    <div class="dast-workspace">
+        <aside class="dast-sessions">
+            <label for="dast-instance">DAST instance</label><select id="dast-instance" class="form-control" data-dast="instance"></select>
+            <button type="button" class="btn btn-primary" data-dast="create"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add a new target</button>
+            <nav data-dast="sessions" aria-label="Onboarding conversations"></nav>
+            <button type="button" class="btn btn-default" data-dast="bindings-button"><i class="fa-solid fa-link" aria-hidden="true"></i> Project bindings</button>
+        </aside>
+        <main class="dast-main">
+            <header class="dast-conversation-heading"><div><h4 data-dast="title">Target onboarding</h4><span data-dast="state" class="text-muted"></span></div><div class="dast-freshness" role="status"><span data-dast="connection">Loading…</span><small data-dast="fetched"></small></div></header>
+            <div data-dast="binding-results" class="dast-binding-results" aria-live="polite"></div>
+            <div class="dast-conversation" data-dast="conversation">
+                <div class="dast-chat-column"><div data-dast="chat-host" class="dast-chat-host"></div><p class="text-muted small" data-dast="chat-status">Open a conversation or add a new target.</p></div>
+                <aside class="dast-document" aria-label="Target proposal and actions"><div data-dast="document"></div></aside>
+            </div>
+            <section data-dast="bindings" hidden><h4>Project DAST bindings</h4><div data-dast="binding-list"></div><button type="button" class="btn btn-default" data-dast="add-binding"><i class="fa-solid fa-plus" aria-hidden="true"></i> Bind existing target</button><div data-dast="binding-editor"></div></section>
+        </main>
+    </div>
+    <footer class="dast-project-footer"><span><i class="fa-solid fa-lock" aria-hidden="true"></i> Administrative operation · credentials remain in DAST</span><button type="button" class="btn btn-default" data-dast="close">Close</button></footer>
+    <div data-dast="poll" hidden hx-trigger="dast-refresh, every 3s [document.visibilityState === 'visible' &amp;&amp; document.getElementById('aistProjectModal').open &amp;&amp; !document.getElementById('aist-project-dast').hidden], visibilitychange[document.visibilityState === 'visible'] from:document" hx-swap="none" hx-sync="this:replace"></div>
+    <div data-dast="receipt" hidden hx-trigger="dast-receipt, every 2s [document.visibilityState === 'visible' &amp;&amp; document.getElementById('aistProjectModal').open &amp;&amp; !document.getElementById('aist-project-dast').hidden]" hx-swap="none" hx-sync="this:replace"></div>
+</section>

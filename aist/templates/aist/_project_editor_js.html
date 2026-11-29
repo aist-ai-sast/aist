@@ -289,6 +289,9 @@ function initProjectEditor() {
         populateRegenerateVersions(row);
         loadScriptForCurrentSelection(id);
         modal.showModal();
+        modal.dispatchEvent(new CustomEvent("aist:project-open", { detail: {
+            projectId: Number(id), organizationId: Number(row.getAttribute("data-project-org-id")), name: name
+        }}));
     }
     function applyRowUpdate(row, payload) {
         if (!row || !payload)

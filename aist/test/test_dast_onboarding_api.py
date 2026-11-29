@@ -9,6 +9,7 @@ from aist.models import (
     AISTApiToken,
     ApiTokenScope,
     DastIntegrationValidationState,
+    DastTargetOnboarding,
     Organization,
     OrgIntegration,
     OrgIntegrationType,
@@ -335,6 +336,7 @@ class DastOnboardingAPITests(AISTApiBase):
     def test_delete_requires_disable_and_preserves_onboarding_anti_replay(self):
         imported = self._import()
         integration_id = imported.data["id"]
+        conversation = DastTargetOnboarding.objects.create(project=self.project, integration_id=integration_id)
         delete_url = reverse(
             "aist_api:org_integration_detail",
             kwargs={"integration_id": integration_id},
@@ -351,6 +353,7 @@ class DastOnboardingAPITests(AISTApiBase):
         self.assertEqual(self.client.post(disable_url, format="json").status_code, 200)
         self.assertEqual(self.client.delete(delete_url).status_code, 204)
         self.assertFalse(OrgIntegration.objects.filter(pk=integration_id).exists())
+        self.assertFalse(DastTargetOnboarding.objects.filter(pk=conversation.pk).exists())
         self.assertEqual(self._import(name="Replay after teardown").status_code, 409)
 
     def test_second_active_import_returns_controlled_conflict(self):
@@ -449,7 +452,6 @@ class DastOnboardingAPITests(AISTApiBase):
             ("patch", "dast_integration_onboarding_detail", {"bundle": _bundle()}),
             ("post", "dast_integration_disable", None),
             ("post", "dast_integration_rotate_token", {"token": ROTATED_TOKEN}),
-            ("post", "dast_integration_sync_capabilities", None),
         )
         for method, route_name, payload in denied_requests:
             with self.subTest(route=route_name, method=method):
@@ -461,10 +463,10 @@ class DastOnboardingAPITests(AISTApiBase):
                 self.assertEqual(response.status_code, 404)
 
         foreign_catalog_url = reverse(
-            "aist_api:organization_dast_target_catalog",
+            "aist_admin_api:organization_dast_target_catalog",
             kwargs={"org_id": other_organization.pk},
         )
-        self.assertEqual(self.client.get(foreign_catalog_url).status_code, 404)
+        self.assertEqual(self.client.get(foreign_catalog_url).status_code, 403)
 
         rotate_url = reverse(
             "aist_api:dast_integration_rotate_token",

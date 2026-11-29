@@ -1,8 +1,9 @@
 from contextlib import contextmanager
 from datetime import timedelta
+from threading import Event, Thread
 from unittest.mock import MagicMock, patch
 
-from django.db import connection
+from django.db import close_old_connections, connection, connections, transaction
 from django.test import TransactionTestCase
 from django.utils import timezone
 from dojo.models import Product_Type
@@ -28,7 +29,7 @@ from aist.models import (
     OrgIntegration,
     OrgIntegrationType,
 )
-from aist.services.dast_integration_lifecycle import disable_dast_integration
+from aist.services.dast_integration_lifecycle import delete_dast_integration, disable_dast_integration
 from aist.services.dast_targets import refresh_dast_targets
 
 
@@ -107,7 +108,7 @@ class DastCapabilitySyncTests(TransactionTestCase):
         old.refresh_from_db()
         removed.refresh_from_db()
         self.state.refresh_from_db()
-        self.assertEqual(result["etag"], "catalog-2")
+        self.assertEqual(result.etag, "catalog-2")
         self.assertEqual(old.display_name, "New name")
         self.assertFalse(removed.is_available)
         self.assertTrue(DastTarget.objects.get(integration=self.integration, provider_id="added").is_available)
@@ -143,7 +144,7 @@ class DastCapabilitySyncTests(TransactionTestCase):
 
         self.state.refresh_from_db()
         target.refresh_from_db()
-        self.assertEqual(result["error_code"], "CATALOG_INVALID")
+        self.assertEqual(result.error_code, "CATALOG_INVALID")
         self.assertEqual(self.state.capabilities_etag, "last-known-good")
         self.assertTrue(target.is_available)
 
@@ -160,7 +161,7 @@ class DastCapabilitySyncTests(TransactionTestCase):
         result = run_dast_capability_sync(ticket, client_context_factory=self._client_context(client))
 
         self.state.refresh_from_db()
-        self.assertTrue(result["stale"])
+        self.assertTrue(result.stale)
         self.assertEqual(self.state.capabilities_etag, "")
         self.assertFalse(DastTarget.objects.filter(integration=self.integration).exists())
 
@@ -269,3 +270,74 @@ class DastCapabilitySyncTests(TransactionTestCase):
         disable_dast_integration(self.integration.pk)
 
         self.assertEqual(self._sync_status(), DastCapabilitySyncStatus.IDLE)
+
+    def _refresh_while_retiring(self, *, delete):
+        ticket = prepare_dast_capability_sync(self.integration)
+        fetched, integration_locked, refresh_waiting = Event(), Event(), Event()
+        failures = []
+        results = []
+        integration_id = self.integration.pk
+
+        @contextmanager
+        def client_context(*_args, **_kwargs):
+            client = MagicMock()
+
+            def catalog(**_options):
+                fetched.set()
+                self.assertTrue(integration_locked.wait(5), "retirement did not acquire the integration")
+                return DastTargetCatalog(contract_version="2.0", etag="concurrent", targets=(_target(),))
+
+            client.catalog.side_effect = catalog
+            yield client
+
+        def observe_integration_lock(execute, sql, params, many, context):
+            if fetched.is_set() and OrgIntegration._meta.db_table in sql and "FOR UPDATE" in sql:
+                refresh_waiting.set()
+            return execute(sql, params, many, context)
+
+        def refresh():
+            with connection.execute_wrapper(observe_integration_lock):
+                results.append(run_dast_capability_sync(ticket, client_context_factory=client_context))
+
+        def retire():
+            self.assertTrue(fetched.wait(5), "refresh did not fetch its catalog")
+            with transaction.atomic():
+                OrgIntegration.objects.select_for_update().get(pk=integration_id)
+                integration_locked.set()
+                self.assertTrue(refresh_waiting.wait(5), "refresh did not reach catalog commit")
+                disable_dast_integration(integration_id)
+                if delete:
+                    delete_dast_integration(integration_id)
+
+        def run(operation):
+            close_old_connections()
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET lock_timeout = '5s'")
+                operation()
+            except Exception as error:
+                failures.append(error)
+            finally:
+                connections.close_all()
+
+        workers = [Thread(target=run, args=(operation,), daemon=True) for operation in (refresh, retire)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=15)
+        self.assertFalse(any(worker.is_alive() for worker in workers), "catalog/retirement deadlocked")
+        self.assertEqual(failures, [])
+        self.assertTrue(results[0].stale)
+        self.assertFalse(DastTarget.objects.filter(integration_id=integration_id).exists())
+        if delete:
+            self.assertFalse(OrgIntegration.objects.filter(pk=integration_id).exists())
+        else:
+            self.integration.refresh_from_db()
+            self.assertFalse(self.integration.is_active)
+            self.assertEqual(self._sync_status(), DastCapabilitySyncStatus.IDLE)
+
+    def test_catalog_commit_and_disable_finish_without_deadlock_or_stale_targets(self):
+        self._refresh_while_retiring(delete=False)
+
+    def test_catalog_commit_and_delete_finish_without_deadlock_or_resurrection(self):
+        self._refresh_while_retiring(delete=True)
