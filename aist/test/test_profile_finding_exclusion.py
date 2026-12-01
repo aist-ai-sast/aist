@@ -15,7 +15,7 @@ from django.test import SimpleTestCase
 from dojo.middleware import watson_search_context_for_task
 from dojo.models import DojoMeta, Finding
 
-from aist.internal_upload import FindingExclusion
+from aist.internal_upload import NO_CHECKOUT, ScanCheckout
 from aist.link_builder import SOURCEFILE_LINK_META_NAME, store_source_link
 from aist.models import AISTPipeline, AISTProjectVersion, AISTStatus, VersionType
 from aist.profile import ProjectProfile
@@ -81,11 +81,11 @@ class ProfileFindingExclusionTests(AISTApiBase):
         super().setUp()
         self.engagement = upload_engagement(self.product, "semgrep main")
 
-    def _import(self, exclusion: FindingExclusion):
-        return import_generic_report(self.engagement, REPORT_FINDINGS, lead=self.user, exclusion=exclusion)
+    def _import(self, checkout: ScanCheckout):
+        return import_generic_report(self.engagement, REPORT_FINDINGS, lead=self.user, checkout=checkout)
 
     def test_findings_the_profile_excludes_by_path_or_severity_are_never_saved(self):
-        test, findings = self._import(FindingExclusion(ProjectProfile.from_dict(PROFILE), CHECKOUT_ROOT))
+        test, findings = self._import(ScanCheckout(profile=ProjectProfile.from_dict(PROFILE), root=CHECKOUT_ROOT))
 
         self.assertEqual([f.title for f in findings], [KEPT_TITLE])
         self.assertEqual(list(Finding.objects.filter(test=test).values_list("title", flat=True)), [KEPT_TITLE])
@@ -93,22 +93,19 @@ class ProfileFindingExclusionTests(AISTApiBase):
     def test_a_pattern_written_from_the_checkout_root_excludes_a_top_level_directory(self):
         profile = ProjectProfile.from_dict({"paths": {"exclude": ["/tests/"]}})
 
-        _test, findings = self._import(FindingExclusion(profile, CHECKOUT_ROOT))
+        _test, findings = self._import(ScanCheckout(profile=profile, root=CHECKOUT_ROOT))
 
-        self.assertEqual(
-            sorted(f.file_path for f in findings),
-            [f"{CHECKOUT_ROOT}/src/orders/db.py", f"{CHECKOUT_ROOT}/src/orders/log.py"],
-        )
+        self.assertEqual(sorted(f.file_path for f in findings), ["src/orders/db.py", "src/orders/log.py"])
 
     def test_a_report_imported_without_a_profile_keeps_every_finding(self):
-        test, _findings = self._import(FindingExclusion())
+        test, _findings = self._import(NO_CHECKOUT)
 
         self.assertEqual(Finding.objects.filter(test=test).count(), len(REPORT_FINDINGS))
 
-    def test_enrichment_in_the_task_search_context_deletes_no_finding_the_profile_would_exclude(self):
+    def test_enriching_in_the_task_search_context_deletes_no_finding_the_profile_would_exclude(self):
         self.project.profile = PROFILE
         self.project.save(update_fields=["profile"])
-        test, findings = self._import(FindingExclusion())
+        test, findings = self._import(ScanCheckout(root=CHECKOUT_ROOT))
 
         with patch("dojo.celery_dispatch.dojo_dispatch_task"), watson_search_context_for_task():
             enriched = enrich_finding_batch.run([f.id for f in findings], CHECKOUT_ROOT, self.pv.id)
@@ -120,7 +117,7 @@ class ProfileFindingExclusionTests(AISTApiBase):
         self.assertTrue(DojoMeta.objects.filter(finding=kept, name=SOURCEFILE_LINK_META_NAME).exists())
 
     def test_enriching_a_finding_again_replaces_its_source_link(self):
-        _test, findings = self._import(FindingExclusion())
+        _test, findings = self._import(NO_CHECKOUT)
         finding = next(f for f in findings if f.title == KEPT_TITLE)
         store_source_link(finding.id, "https://aist.example/stale-link")
 

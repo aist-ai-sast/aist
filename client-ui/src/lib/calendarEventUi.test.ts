@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it } from "vitest";
 
 import type { CalendarEvent } from "../types";
 import {
@@ -44,6 +45,15 @@ describe("formatCalendarDateTime", () => {
 });
 
 describe("buildCalendarActionLinks", () => {
+  beforeEach(() => {
+    window.__AIST_ROUTES__ = {
+      ui_findings_path: "/app/findings",
+      ui_finding_detail_path: "/app/findings/:id",
+      ui_pipelines_path: "/app/pipelines",
+      ui_products_path: "/app/products",
+    } as NonNullable<Window["__AIST_ROUTES__"]>;
+  });
+
   it("builds date and project aware links for finding processed", () => {
     const event: CalendarEvent = {
       id: "finding_processed:2026-02-24",
@@ -65,12 +75,12 @@ describe("buildCalendarActionLinks", () => {
     expect(links).toEqual([
       {
         label: "Open processed findings for this date",
-        to: "/findings?project=17&processed_gte=2026-02-24T00%3A00%3A00Z&processed_lte=2026-02-24T23%3A59%3A59.999Z",
+        to: "/app/findings?project_id=17&processed_gte=2026-02-24T00%3A00%3A00Z&processed_lte=2026-02-24T23%3A59%3A59.999Z",
       },
     ]);
   });
 
-  it("uses plural findings route for single finding links", () => {
+  it("links a single finding to the finding page route", () => {
     const event: CalendarEvent = {
       id: "finding_created:232896",
       eventType: "finding_created",
@@ -87,8 +97,31 @@ describe("buildCalendarActionLinks", () => {
     };
 
     const links = buildCalendarActionLinks(event);
-    expect(links.some((item) => item.to === "/findings/232896")).toBe(true);
-    expect(links.some((item) => item.to === "/finding/232896")).toBe(false);
+    expect(links).toContainEqual({ label: "Open finding", to: "/app/findings/232896" });
+  });
+
+  it("links a finding-created day to the project's findings created that day", () => {
+    const event: CalendarEvent = {
+      id: "finding_created:2026-02-24",
+      eventType: "finding_created",
+      title: "Findings created: 3",
+      start: "2026-02-24T00:00:00Z",
+      end: null,
+      isAllDay: true,
+      isAggregated: true,
+      count: 3,
+      isFuture: false,
+      colorVariant: "past_aggregate",
+      summary: { project_id: 17 },
+      link: null,
+    };
+
+    expect(buildCalendarActionLinks(event)).toEqual([
+      {
+        label: "Open findings for this date",
+        to: "/app/findings?project_id=17&created_gte=2026-02-24&created_lte=2026-02-24",
+      },
+    ]);
   });
 });
 

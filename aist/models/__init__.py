@@ -87,6 +87,7 @@ from aist.models.scm import (
 )
 from aist.models.work_items import (
     AISTFindingAnnotation,
+    TicketCreationSettings,
     WorkItemLink,
     WorkItemProvider,
     WorkItemProviderType,
@@ -163,6 +164,7 @@ __all__ = [
     "ScmGitlabBinding",
     "ScmType",
     "TestDeduplicationProgress",
+    "TicketCreationSettings",
     "VersionType",
     "WorkItemLink",
     "WorkItemProvider",

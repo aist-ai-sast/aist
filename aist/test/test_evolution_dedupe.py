@@ -2,10 +2,10 @@
 Tests for evolution deduplication.
 
 Covers two units independently (no shared state):
-  1. annotate_line_hash_batch — reads source files, writes DojoMeta aist:lhash
-  2. run_evolution_dedup     — matches findings across pipelines by lhash
+  1. annotate_line_fingerprints — reads source files, writes DojoMeta aist:lhash
+  2. run_evolution_dedup        — matches findings across pipelines by lhash
 
-No database is required: the ORM is stubbed. annotate_line_hash_batch reads real files under a temporary
+No database is required: the ORM is stubbed. annotate_line_fingerprints reads real files under a temporary
 directory.
 """
 from __future__ import annotations
@@ -25,9 +25,9 @@ from aist.dedupe.evolution import (
     AIST_EVOLUTION_TAG,
     AIST_LHASH_META_NAME,
     _normalize_vuln_id,
+    annotate_line_fingerprints,
     run_evolution_dedup,
 )
-from aist.tasks.enrich import annotate_line_hash_batch
 
 # ---------------------------------------------------------------------------
 # Shared stubs
@@ -111,12 +111,12 @@ class NormalizeVulnIdTests(SimpleTestCase):
 
 
 # ---------------------------------------------------------------------------
-# annotate_line_hash_batch
+# annotate_line_fingerprints
 # ---------------------------------------------------------------------------
 
-class AnnotateLineHashBatchTests(SimpleTestCase):
+class AnnotateLineFingerprintsTests(SimpleTestCase):
 
-    """The task reads real files under a temporary checkout; only the ORM is stubbed."""
+    """Fingerprinting reads real files under a temporary checkout; only the ORM is stubbed."""
 
     def setUp(self):
         super().setUp()
@@ -131,16 +131,16 @@ class AnnotateLineHashBatchTests(SimpleTestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
-    def _run(self, findings, *, trim_path=""):
-        """Run the task over ``findings``; return the (finding_id, value) pairs it stored."""
-        mock_qs = MagicMock()
-        mock_qs.__iter__ = lambda _: iter(findings)
+    def _run(self, findings):
+        """Fingerprint ``findings``; return the (finding_id, value) pairs stored."""
         with (
-            patch("aist.tasks.enrich.Finding") as mock_finding,
-            patch("aist.tasks.enrich.DojoMeta", side_effect=SimpleNamespace) as mock_dojometa,
+            patch("aist.dedupe.evolution.Finding") as mock_finding,
+            patch("aist.dedupe.evolution.DojoMeta", side_effect=SimpleNamespace) as mock_dojometa,
         ):
-            mock_finding.objects.filter.return_value.only.return_value = mock_qs
-            result = annotate_line_hash_batch([f.id for f in findings], str(self.source_root), trim_path)
+            mock_finding.objects.filter.return_value.values_list.return_value = [
+                (finding.id, finding.file_path, finding.line) for finding in findings
+            ]
+            result = annotate_line_fingerprints([f.id for f in findings], str(self.source_root))
         created = mock_dojometa.objects.bulk_create.call_args[0][0] if mock_dojometa.objects.bulk_create.called else []
         self.assertEqual(result, len(created))
         for entry in created:
@@ -152,7 +152,7 @@ class AnnotateLineHashBatchTests(SimpleTestCase):
         return hashlib.sha256(line.strip().encode()).hexdigest()[:16]
 
     def test_empty_source_root_returns_zero(self):
-        result = annotate_line_hash_batch([1, 2], "")
+        result = annotate_line_fingerprints([1, 2], "")
         self.assertEqual(result, 0)
 
     def test_each_finding_gets_the_fingerprint_of_its_line(self):
@@ -187,24 +187,16 @@ class AnnotateLineHashBatchTests(SimpleTestCase):
         path = self._write(self.source_root, "src/b.py", "vulnerable_line\n")
         self.assertEqual(self._run([_Finding(id=20, file_path=str(path), line=1)]), [(20, self._expected("vulnerable_line"))])
 
-    def test_an_absolute_container_path_under_the_checkout_root_is_read_from_the_source_root(self):
-        self._write(self.source_root, "src/b.py", "vulnerable_line\n")
-        stored = self._run(
-            [_Finding(id=21, file_path="/workspace/shop/src/b.py", line=1)], trim_path="/workspace/shop",
-        )
-        self.assertEqual(stored, [(21, self._expected("vulnerable_line"))])
-
     def test_a_path_outside_the_source_root_is_not_read(self):
         outside = self._write(self.outside, "secret.txt", "worker secret\n")
         cases = {
             "absolute path": str(outside),
             "file URI": outside.as_uri(),
             "traversal": f"../{self.outside.name}/secret.txt",
-            "encoded traversal": f"file:///workspace/shop/%2e%2e/{self.outside.name}/secret.txt",
         }
         for label, file_path in cases.items():
             with self.subTest(label):
-                self.assertEqual(self._run([_Finding(id=30, file_path=file_path, line=1)], trim_path="/workspace/shop"), [])
+                self.assertEqual(self._run([_Finding(id=30, file_path=file_path, line=1)]), [])
 
     def test_a_symlink_out_of_the_source_root_is_not_followed(self):
         outside = self._write(self.outside, "secret.txt", "worker secret\n")

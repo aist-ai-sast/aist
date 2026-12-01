@@ -16,8 +16,8 @@ from unittest.mock import MagicMock, patch
 from django.urls import reverse
 from dojo.models import Product_Type
 
-from aist.api.org_integrations import _split_ovpn_pem_blocks
 from aist.integrations import egress
+from aist.integrations.vpn import split_ovpn_pem_blocks
 from aist.models import (
     AISTPipeline,
     AISTStatus,
@@ -56,20 +56,20 @@ _FULL_OVPN_WITH_CERTS = (
 
 
 # ---------------------------------------------------------------------------
-# Unit tests: _split_ovpn_pem_blocks
+# Unit tests: split_ovpn_pem_blocks
 # ---------------------------------------------------------------------------
 
 
 class SplitOvpnPemBlocksTests(AISTApiBase):
     def test_extracts_ca_cert_block(self):
-        cleaned, extracted = _split_ovpn_pem_blocks(f"client\nremote host\n<ca>\n{_FAKE_CA}\n</ca>\n")
+        cleaned, extracted = split_ovpn_pem_blocks(f"client\nremote host\n<ca>\n{_FAKE_CA}\n</ca>\n")
         self.assertEqual(extracted["ca_cert"], _FAKE_CA)
         self.assertNotIn("<ca>", cleaned)
         self.assertNotIn("FAKECA", cleaned)
 
     def test_extracts_client_cert_and_key(self):
         ovpn = f"client\n<cert>\n{_FAKE_CERT}\n</cert>\n<key>\n{_FAKE_KEY}\n</key>\n"
-        cleaned, extracted = _split_ovpn_pem_blocks(ovpn)
+        cleaned, extracted = split_ovpn_pem_blocks(ovpn)
         self.assertEqual(extracted["client_cert"], _FAKE_CERT)
         self.assertEqual(extracted["client_key"], _FAKE_KEY)
         self.assertNotIn("<cert>", cleaned)
@@ -77,20 +77,20 @@ class SplitOvpnPemBlocksTests(AISTApiBase):
 
     def test_extracts_tls_auth_block(self):
         ovpn = f"client\n<tls-auth>\n{_FAKE_TLS_AUTH}\n</tls-auth>\n"
-        cleaned, extracted = _split_ovpn_pem_blocks(ovpn)
+        cleaned, extracted = split_ovpn_pem_blocks(ovpn)
         self.assertEqual(extracted["tls_auth_key"], _FAKE_TLS_AUTH)
         self.assertNotIn("<tls-auth>", cleaned)
 
     def test_tls_crypt_maps_to_tls_auth_key_field(self):
         ovpn = f"client\n<tls-crypt>\n{_FAKE_TLS_AUTH}\n</tls-crypt>\n"
-        cleaned, extracted = _split_ovpn_pem_blocks(ovpn)
+        cleaned, extracted = split_ovpn_pem_blocks(ovpn)
         self.assertIn("tls_auth_key", extracted)
         self.assertNotIn("<tls-crypt>", cleaned)
 
     def test_tls_crypt_v2_extracted(self):
         """tls-crypt-v2 (OpenVPN 2.5+) must be extracted and recorded correctly."""
         ovpn = f"client\n<tls-crypt-v2>\n{_FAKE_TLS_AUTH}\n</tls-crypt-v2>\n"
-        cleaned, extracted = _split_ovpn_pem_blocks(ovpn)
+        cleaned, extracted = split_ovpn_pem_blocks(ovpn)
         self.assertIn("tls_auth_key", extracted)
         self.assertEqual(extracted.get("tls_key_type"), "tls-crypt-v2")
         self.assertNotIn("<tls-crypt-v2>", cleaned)
@@ -98,28 +98,28 @@ class SplitOvpnPemBlocksTests(AISTApiBase):
     def test_tls_crypt_v2_key_direction_removed_from_config(self):
         """tls-crypt-v2 does not use key-direction; it must be removed from the cleaned config."""
         ovpn = f"client\nkey-direction 1\n<tls-crypt-v2>\n{_FAKE_TLS_AUTH}\n</tls-crypt-v2>\n"
-        cleaned, _ = _split_ovpn_pem_blocks(ovpn)
+        cleaned, _ = split_ovpn_pem_blocks(ovpn)
         self.assertNotIn("key-direction", cleaned)
 
     def test_key_direction_preserved_in_extracted_when_tls_auth(self):
         """tls-auth keeps key-direction in the cleaned config for later extraction."""
         ovpn = f"client\nkey-direction 0\n<tls-auth>\n{_FAKE_TLS_AUTH}\n</tls-auth>\n"
-        cleaned, _ = _split_ovpn_pem_blocks(ovpn)
+        cleaned, _ = split_ovpn_pem_blocks(ovpn)
         self.assertIn("key-direction 0", cleaned)
 
     def test_config_directives_preserved(self):
         ovpn = f"client\nremote vpn.example.com 1194\n<ca>\n{_FAKE_CA}\n</ca>\n"
-        cleaned, _ = _split_ovpn_pem_blocks(ovpn)
+        cleaned, _ = split_ovpn_pem_blocks(ovpn)
         self.assertIn("remote vpn.example.com 1194", cleaned)
         self.assertIn("client", cleaned)
 
     def test_no_blocks_returns_original(self):
-        cleaned, extracted = _split_ovpn_pem_blocks(_BASE_OVPN)
+        cleaned, extracted = split_ovpn_pem_blocks(_BASE_OVPN)
         self.assertEqual(extracted, {})
         self.assertIn("remote vpn.example.com 1194", cleaned)
 
     def test_full_ovpn_all_blocks_extracted(self):
-        cleaned, extracted = _split_ovpn_pem_blocks(_FULL_OVPN_WITH_CERTS)
+        cleaned, extracted = split_ovpn_pem_blocks(_FULL_OVPN_WITH_CERTS)
         self.assertIn("ca_cert", extracted)
         self.assertIn("client_cert", extracted)
         self.assertIn("client_key", extracted)
@@ -129,7 +129,7 @@ class SplitOvpnPemBlocksTests(AISTApiBase):
 
     def test_excessive_blank_lines_collapsed(self):
         ovpn = f"client\n\n\n\n<ca>\n{_FAKE_CA}\n</ca>\n\n\n"
-        cleaned, _ = _split_ovpn_pem_blocks(ovpn)
+        cleaned, _ = split_ovpn_pem_blocks(ovpn)
         self.assertNotIn("\n\n\n", cleaned)
 
 

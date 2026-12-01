@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import secrets
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
@@ -9,10 +11,14 @@ from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product_Type, Product_Type_Member, Role
 from rest_framework.test import APIClient
 
-from aist.models import Organization, OrgIntegration, OrgIntegrationType, ProjectIntegrationOverride
+from aist.models import Organization, OrgIntegration, OrgIntegrationType, ProjectIntegrationOverride, WorkItemProvider
+from aist.tasks.validate import list_work_item_provider_ticket_options
 from aist.tasks.validate import validate_integration as validate_integration_task
+from aist.tasks.validate import validate_work_item_provider as validate_work_item_provider_task
 from aist.test.test_api import AISTApiBase
 from aist.test.vpn_fixtures import refused_vpn_routes
+from aist.work_items.creation import TicketOptions
+from aist.work_items.validation import validate_provider
 
 
 def _dast_config(**overrides):
@@ -314,55 +320,59 @@ class OrgIntegrationValidateAPITests(AISTApiBase):
         self.assertEqual(resp.status_code, 202)
         self.assertIn("task_id", resp.data)
 
+    def _status(self, integration, task_result):
+        """The validate-status response for ``integration`` while its task is in the state of ``task_result``."""
+        url = reverse(
+            "aist_api:org_integration_validate_status",
+            kwargs={"integration_id": integration.pk, "task_id": task_result.id},
+        )
+        with patch("aist.task_reports.AsyncResult", return_value=task_result):
+            return self.client.get(url)
+
+    def _validated(self, integration):
+        """The finished validation task of ``integration``."""
+        return validate_integration_task.apply(args=[integration.pk], throw=False)
+
     def test_validate_status_pending(self):
         integration = OrgIntegration.objects.create(
             organization=self.org, integration_type="GITHUB", name="GitHub", config={},
         )
-        url = reverse(
-            "aist_api:org_integration_validate_status",
-            kwargs={"integration_id": integration.pk, "task_id": "some-task"},
-        )
-        fake_ar = MagicMock()
-        fake_ar.state = "PENDING"
-        with patch("celery.result.AsyncResult", return_value=fake_ar):
-            resp = self.client.get(url)
+        running = MagicMock(id="some-task", state="PENDING")
+
+        resp = self._status(integration, running)
+
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data["state"], "PENDING")
-        self.assertIsNone(resp.data["valid"])
+        self.assertEqual(resp.data, {"state": "PENDING", "done": False, "valid": None, "detail": ""})
 
     def test_validate_status_success(self):
         integration = OrgIntegration.objects.create(
             organization=self.org, integration_type="GITHUB", name="GitHub", config={},
         )
-        url = reverse(
-            "aist_api:org_integration_validate_status",
-            kwargs={"integration_id": integration.pk, "task_id": "some-task"},
-        )
-        fake_ar = MagicMock()
-        fake_ar.state = "SUCCESS"
-        fake_ar.result = {"valid": True, "detail": "", "_integration_id": integration.pk}
-        with patch("celery.result.AsyncResult", return_value=fake_ar):
-            resp = self.client.get(url)
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data["state"], "SUCCESS")
-        self.assertTrue(resp.data["valid"])
+        with patch("aist.integrations.validation.validate_integration", return_value=(True, "")):
+            finished = self._validated(integration)
 
-    def test_validate_status_failure(self):
+        resp = self._status(integration, finished)
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data, {"state": "SUCCESS", "done": True, "valid": True, "detail": ""})
+
+    def test_a_validation_that_crashes_is_reported_failed_instead_of_pending_forever(self):
         integration = OrgIntegration.objects.create(
             organization=self.org, integration_type="GITHUB", name="GitHub", config={},
         )
-        url = reverse(
-            "aist_api:org_integration_validate_status",
-            kwargs={"integration_id": integration.pk, "task_id": "some-task"},
-        )
-        fake_ar = MagicMock()
-        fake_ar.state = "FAILURE"
-        fake_ar.result = {"_integration_id": integration.pk}
-        with patch("celery.result.AsyncResult", return_value=fake_ar):
-            resp = self.client.get(url)
+        with patch(
+            "aist.integrations.validation.validate_integration",
+            side_effect=RuntimeError("connection refused to 10.0.0.1"),
+        ):
+            finished = self._validated(integration)
+
+        resp = self._status(integration, finished)
+
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data["state"], "FAILURE")
-        self.assertFalse(resp.data["valid"])
+        self.assertEqual(
+            resp.data,
+            {"state": "FAILURE", "done": True, "valid": False, "detail": "The task failed — see server logs."},
+        )
 
     def test_validate_status_cross_org_rejected(self):
         """Cannot poll status for an integration from another org."""
@@ -389,14 +399,15 @@ class OrgIntegrationValidateAPITests(AISTApiBase):
             organization=self.org, integration_type=OrgIntegrationType.EMAIL, name="Mail", config={},
         )
 
-        result = validate_integration_task.apply(args=[integration.pk]).get()
+        resp = self._status(integration, self._validated(integration))
 
         self.assertEqual(
-            result,
+            resp.data,
             {
+                "state": "SUCCESS",
+                "done": True,
                 "valid": True,
                 "detail": "Email configuration is not automatically validated.",
-                "_integration_id": integration.pk,
             },
         )
 
@@ -405,15 +416,11 @@ class OrgIntegrationValidateAPITests(AISTApiBase):
             organization=self.org, integration_type="RETIRED", name="Retired", config={},
         )
 
-        result = validate_integration_task.apply(args=[integration.pk]).get()
+        resp = self._status(integration, self._validated(integration))
 
         self.assertEqual(
-            result,
-            {
-                "valid": False,
-                "detail": "No validator for integration type RETIRED",
-                "_integration_id": integration.pk,
-            },
+            resp.data,
+            {"state": "SUCCESS", "done": True, "valid": False, "detail": "No validator for integration type RETIRED"},
         )
 
 
@@ -1124,16 +1131,10 @@ class ResolverCrossOrgDefenseTests(AISTApiBase):
 
 class ValidateStatusTaskBindingTests(AISTApiBase):
 
-    """
-    M-4: validate status endpoint must verify task_id → integration_id binding
-    in FAILURE state, just as it does in SUCCESS state.
-    """
+    """The validate status endpoint reveals a task's outcome only to the integration the task was dispatched for."""
 
     def setUp(self):
         super().setUp()
-
-        from aist.models import Organization  # noqa: PLC0415
-
         self.org = Organization.objects.create(
             name="Binding Test Org",
             product_type=self.prod_type,
@@ -1144,41 +1145,22 @@ class ValidateStatusTaskBindingTests(AISTApiBase):
             organization=self.org, integration_type="GITHUB", name="My GitHub",
         )
 
-    def _status_url(self, integration_id, task_id):
-        return reverse(
+    def _status(self, integration_id, task_result):
+        url = reverse(
             "aist_api:org_integration_validate_status",
-            kwargs={"integration_id": integration_id, "task_id": task_id},
+            kwargs={"integration_id": integration_id, "task_id": task_result.id},
         )
+        with patch("aist.task_reports.AsyncResult", return_value=task_result):
+            return self.client.get(url)
 
-    def test_failure_with_matching_integration_id_returned(self):
-        """FAILURE result for the correct integration must be returned."""
-        fake_ar = MagicMock()
-        fake_ar.state = "FAILURE"
-        fake_ar.result = {"_integration_id": self.my_integration.pk}
-        with patch("celery.result.AsyncResult", return_value=fake_ar):
-            resp = self.client.get(self._status_url(self.my_integration.pk, "task-mine"))
-        self.assertEqual(resp.data["state"], "FAILURE")
-        self.assertFalse(resp.data["valid"])
+    def test_the_outcome_of_another_integrations_validation_is_not_revealed(self):
+        other = OrgIntegration.objects.create(organization=self.org, integration_type="GITHUB", name="Other GitHub")
+        with patch("aist.integrations.validation.validate_integration", return_value=(False, "bad creds")):
+            finished = validate_integration_task.apply(args=[other.pk])
 
-    def test_failure_with_wrong_integration_id_returns_pending(self):
-        """FAILURE of task_id belonging to integration 999 must not be exposed for another."""
-        fake_ar = MagicMock()
-        fake_ar.state = "FAILURE"
-        fake_ar.result = {"_integration_id": 999999}  # different integration
-        with patch("celery.result.AsyncResult", return_value=fake_ar):
-            resp = self.client.get(self._status_url(self.my_integration.pk, "task-other"))
-        self.assertEqual(resp.data["state"], "PENDING")
-        self.assertIsNone(resp.data["valid"])
+        resp = self._status(self.my_integration.pk, finished)
 
-    def test_failure_with_non_dict_result_returns_pending(self):
-        """If task meta is a plain exception (old task format), treat as PENDING."""
-        fake_ar = MagicMock()
-        fake_ar.state = "FAILURE"
-        fake_ar.result = Exception("something went wrong")
-        with patch("celery.result.AsyncResult", return_value=fake_ar):
-            resp = self.client.get(self._status_url(self.my_integration.pk, "task-exc"))
-        self.assertEqual(resp.data["state"], "PENDING")
-        self.assertIsNone(resp.data["valid"])
+        self.assertEqual(resp.data, {"state": "PENDING", "done": False, "valid": None, "detail": ""})
 
 
 # ---------------------------------------------------------------------------
@@ -1215,11 +1197,17 @@ class WorkItemProviderValidateAPITests(AISTApiBase):
     def _validate_url(self, provider_id: int) -> str:
         return reverse("aist_api:work_item_provider_validate", kwargs={"provider_id": provider_id})
 
-    def _status_url(self, provider_id: int, task_id: str) -> str:
-        return reverse(
+    def _status(self, provider_id: int, task_result):
+        url = reverse(
             "aist_api:work_item_provider_validate_status",
-            kwargs={"provider_id": provider_id, "task_id": task_id},
+            kwargs={"provider_id": provider_id, "task_id": task_result.id},
         )
+        with patch("aist.task_reports.AsyncResult", return_value=task_result):
+            return self.client.get(url)
+
+    def _validated(self, provider, *, outcome=None, crash=None):
+        with patch("aist.tasks.validate.validate_provider", return_value=outcome, side_effect=crash):
+            return validate_work_item_provider_task.apply(args=[provider.pk], throw=False)
 
     @patch("aist.tasks.validate.validate_work_item_provider.delay")
     def test_post_returns_202_with_task_id(self, mock_delay):
@@ -1230,138 +1218,109 @@ class WorkItemProviderValidateAPITests(AISTApiBase):
         mock_delay.assert_called_once_with(self.provider.pk)
 
     def test_status_success_matching_provider_id(self):
-        fake_ar = MagicMock()
-        fake_ar.state = "SUCCESS"
-        fake_ar.result = {"valid": True, "detail": "", "_provider_id": self.provider.pk}
-        with patch("aist.api.work_items.AsyncResult", return_value=fake_ar):
-            resp = self.client.get(self._status_url(self.provider.pk, "task-ok"))
-        self.assertEqual(resp.data["state"], "SUCCESS")
-        self.assertTrue(resp.data["valid"])
+        resp = self._status(self.provider.pk, self._validated(self.provider, outcome=(True, "")))
 
-    def test_status_success_wrong_provider_id_returns_pending(self):
-        """A task_id belonging to a different provider must not reveal its result."""
-        fake_ar = MagicMock()
-        fake_ar.state = "SUCCESS"
-        fake_ar.result = {"valid": False, "detail": "bad creds", "_provider_id": 999999}
-        with patch("aist.api.work_items.AsyncResult", return_value=fake_ar):
-            resp = self.client.get(self._status_url(self.provider.pk, "task-other"))
-        self.assertEqual(resp.data["state"], "PENDING")
-        self.assertIsNone(resp.data["valid"])
+        self.assertEqual(resp.data, {"state": "SUCCESS", "done": True, "valid": True, "detail": ""})
 
-    def test_status_failure_matching_provider_id(self):
-        fake_ar = MagicMock()
-        fake_ar.state = "FAILURE"
-        fake_ar.result = {"_provider_id": self.provider.pk}
-        with patch("aist.api.work_items.AsyncResult", return_value=fake_ar):
-            resp = self.client.get(self._status_url(self.provider.pk, "task-fail"))
-        self.assertEqual(resp.data["state"], "FAILURE")
-        self.assertFalse(resp.data["valid"])
+    def test_the_outcome_of_another_providers_validation_is_not_revealed(self):
+        other = WorkItemProvider.objects.create(
+            organization=self.org, provider_type="JIRA", name="Other Jira", base_url="https://other.example.test",
+        )
+        finished = self._validated(other, outcome=(False, "bad creds"))
 
-    def test_status_failure_wrong_provider_id_returns_pending(self):
-        fake_ar = MagicMock()
-        fake_ar.state = "FAILURE"
-        fake_ar.result = {"_provider_id": 999999}
-        with patch("aist.api.work_items.AsyncResult", return_value=fake_ar):
-            resp = self.client.get(self._status_url(self.provider.pk, "task-other-fail"))
-        self.assertEqual(resp.data["state"], "PENDING")
-        self.assertIsNone(resp.data["valid"])
+        resp = self._status(self.provider.pk, finished)
+
+        self.assertEqual(resp.data, {"state": "PENDING", "done": False, "valid": None, "detail": ""})
+
+    def test_a_validation_that_crashes_is_reported_failed_without_its_error(self):
+        finished = self._validated(self.provider, crash=RuntimeError("connection refused to 10.0.0.1"))
+
+        resp = self._status(self.provider.pk, finished)
+
+        self.assertEqual(
+            resp.data,
+            {"state": "FAILURE", "done": True, "valid": False, "detail": "The task failed — see server logs."},
+        )
+
+    def test_the_providers_ticket_options_listing_is_not_read_as_its_validation(self):
+        with patch("aist.tasks.validate.ticket_options", return_value=TicketOptions(issue_types=["Bug"])):
+            listing = list_work_item_provider_ticket_options.apply(args=[self.provider.pk, "APPSEC"])
+
+        resp = self._status(self.provider.pk, listing)
+
+        self.assertEqual(resp.data, {"state": "PENDING", "done": False, "valid": None, "detail": ""})
 
     def test_status_pending(self):
-        fake_ar = MagicMock()
-        fake_ar.state = "PENDING"
-        fake_ar.result = None
-        with patch("aist.api.work_items.AsyncResult", return_value=fake_ar):
-            resp = self.client.get(self._status_url(self.provider.pk, "task-pending"))
-        self.assertEqual(resp.data["state"], "PENDING")
-        self.assertIsNone(resp.data["valid"])
+        resp = self._status(self.provider.pk, MagicMock(id="task-pending", state="PENDING"))
+
+        self.assertEqual(resp.data, {"state": "PENDING", "done": False, "valid": None, "detail": ""})
 
 
 class ValidateWorkItemProviderHelperTests(AISTApiBase):
 
     """
-    _validate_work_item_provider helper: VPN sidecar started when vpn_integration
-    is configured; sanitized error on exception; NotImplementedError handled cleanly.
+    validate_provider reaches the tracker through the provider's VPN sidecar when one is bound, directly otherwise,
+    and reports a failure without its raw error.
     """
 
-    def _make_provider(self, vpn_integration=None):
-        from types import SimpleNamespace  # noqa: PLC0415
-        return SimpleNamespace(
-            pk=42,
-            provider_type="JIRA",
+    SIDECAR_PROXY = "http://vpn-sidecar.test:1080"
+
+    def setUp(self):
+        super().setUp()
+        self.org = Organization.objects.create(name="Provider Validation Org", product_type=self.prod_type)
+        self.sidecar_routes = []
+
+    def _provider(self, provider_type="JIRA", vpn_integration=None):
+        return WorkItemProvider.objects.create(
+            organization=self.org,
+            provider_type=provider_type,
+            name="Tracker",
+            base_url="https://tracker.example.test",
+            api_token=secrets.token_urlsafe(),
+            provider_config={"jira_email": "bot@example.test"},
             vpn_integration=vpn_integration,
         )
 
-    @patch("aist.api.work_items.get_backend")
-    def test_no_vpn_backend_validate_credentials_called(self, mock_get_backend):
-        """When no VPN is configured, validate_credentials() is called via scoped_context."""
-        from contextlib import contextmanager  # noqa: PLC0415
-        mock_backend = MagicMock()
-        mock_backend.validate_credentials.return_value = True
+    @contextmanager
+    def _sidecar(self, resolved, *, execution_id):
+        """Stands in for the VPN sidecar: records what it was asked to route, and proxies only a bound VPN."""
+        self.sidecar_routes.append(resolved.integration.pk if resolved else None)
+        yield ("sidecar", self.SIDECAR_PROXY) if resolved else (None, None)
 
-        @contextmanager
-        def _scoped_ctx(execution_id):
-            mock_backend.proxy_url = None
-            yield mock_backend
+    def _validate(self, provider):
+        with (
+            patch("aist.utils.vpn.vpn_sidecar_context", side_effect=self._sidecar),
+            patch("aist.work_items.backends.jira.JIRA") as jira,
+        ):
+            return validate_provider(provider), jira
 
-        mock_backend.scoped_context.side_effect = _scoped_ctx
-        mock_get_backend.return_value = mock_backend
+    def test_a_provider_without_a_vpn_reaches_jira_directly(self):
+        (valid, detail), jira = self._validate(self._provider())
 
-        from aist.api.work_items import _validate_work_item_provider  # noqa: PLC0415
-        valid, detail = _validate_work_item_provider(self._make_provider())
+        self.assertEqual((valid, detail), (True, ""))
+        self.assertEqual(self.sidecar_routes, [None])
+        self.assertIsNone(jira.call_args.kwargs["proxies"])
+
+    def test_a_provider_behind_a_vpn_reaches_jira_through_its_sidecar(self):
+        vpn = OrgIntegration.objects.create(organization=self.org, integration_type=OrgIntegrationType.VPN, name="Office VPN")
+
+        (valid, _detail), jira = self._validate(self._provider(vpn_integration=vpn))
+
         self.assertTrue(valid)
-        self.assertEqual(detail, "")
-        mock_backend.validate_credentials.assert_called_once()
-        # get_backend must NOT receive proxy_url — proxy is set via scoped_context
-        _, kwargs = mock_get_backend.call_args
-        self.assertNotIn("proxy_url", kwargs)
+        self.assertEqual(self.sidecar_routes, [vpn.pk])
+        self.assertEqual(jira.call_args.kwargs["proxies"], {"http": self.SIDECAR_PROXY, "https": self.SIDECAR_PROXY})
 
-    @patch("aist.api.work_items.get_backend")
-    def test_vpn_proxy_url_set_on_backend_via_scoped_context(self, mock_get_backend):
-        """When VPN is configured, scoped_context sets proxy_url on the backend."""
-        from contextlib import contextmanager  # noqa: PLC0415
-        mock_backend = MagicMock()
-        mock_backend.validate_credentials.return_value = True
+    def test_a_provider_type_without_a_tracker_backend_is_reported_unsupported(self):
+        valid, detail = validate_provider(self._provider(provider_type="GENERIC"))
 
-        @contextmanager
-        def _scoped_ctx(execution_id):
-            mock_backend.proxy_url = "http://172.19.0.11:1080"
-            yield mock_backend
-
-        mock_backend.scoped_context.side_effect = _scoped_ctx
-        mock_get_backend.return_value = mock_backend
-
-        from aist.api.work_items import _validate_work_item_provider  # noqa: PLC0415
-        valid, _ = _validate_work_item_provider(self._make_provider())
-        self.assertTrue(valid)
-        mock_backend.validate_credentials.assert_called_once()
-
-    @patch("aist.api.work_items.get_backend")
-    def test_not_implemented_error_returns_false_with_message(self, mock_get_backend):
-        mock_get_backend.side_effect = NotImplementedError
-
-        from aist.api.work_items import _validate_work_item_provider  # noqa: PLC0415
-        valid, detail = _validate_work_item_provider(self._make_provider())
         self.assertFalse(valid)
         self.assertIn("not support", detail)
 
-    @patch("aist.api.work_items.get_backend")
-    def test_generic_exception_returns_sanitized_message(self, mock_get_backend):
-        """Exceptions must not leak raw exception details to the caller."""
-        from contextlib import contextmanager  # noqa: PLC0415
-        mock_backend = MagicMock()
-        mock_backend.validate_credentials.side_effect = RuntimeError("connection refused to 10.0.0.1")
+    def test_a_failure_to_reach_the_tracker_is_reported_without_its_raw_error(self):
+        provider = self._provider()
+        with patch("aist.utils.vpn.vpn_sidecar_context", side_effect=RuntimeError("connection refused to 10.0.0.1")):
+            valid, detail = validate_provider(provider)
 
-        @contextmanager
-        def _scoped_ctx(execution_id):
-            mock_backend.proxy_url = None
-            yield mock_backend
-
-        mock_backend.scoped_context.side_effect = _scoped_ctx
-        mock_get_backend.return_value = mock_backend
-
-        from aist.api.work_items import _validate_work_item_provider  # noqa: PLC0415
-        valid, detail = _validate_work_item_provider(self._make_provider())
         self.assertFalse(valid)
-        # Must NOT expose raw exception message with internal IP
         self.assertNotIn("10.0.0.1", detail)
         self.assertIn("see server logs", detail)

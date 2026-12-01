@@ -25,7 +25,7 @@ from aist.ai_filter import (
     validate_and_normalize_filter,
 )
 from aist.execution.enqueue import LaunchEnqueueError, LaunchPrincipal, enqueue_pipeline_launch
-from aist.forms import AISTPipelineRunForm, DastPipelineRunForm
+from aist.forms import AISTPipelineRunForm, DastPipelineRunForm, PipelineActionRunForm
 from aist.launch_data import PipelineLaunchData
 from aist.models import AISTLaunchConfigAction, AISTPipeline, AISTStatus, PipelineExecutionType
 from aist.queries import (
@@ -35,7 +35,9 @@ from aist.queries import (
 )
 from aist.services.ai_triage import resolve_triage_type
 from aist.services.dast_queue import queue_is_addressable
+from aist.services.pipeline_actions import ActionRunRefusedError, request_action_run
 from aist.services.pipeline_lifecycle import PipelineTransitionError, delete_released_pipeline, transition_allowed
+from aist.tasks.actions import run_pipeline_action
 from aist.utils.http import _qs_without, page_of
 from aist.utils.pipeline import (
     get_terminal_pipeline_statuses,
@@ -461,6 +463,28 @@ def stop_pipeline_view(request, pipeline_id: str):
     )
     require_product_permission(pipeline.project.product, Permissions.Product_Edit, user=request.user)
     stop_pipeline(pipeline)
+    return redirect("aist:pipeline_detail", pipeline_id=pipeline.id)
+
+
+@login_required
+@require_http_methods(["POST"])
+def pipeline_action_run_view(request, pipeline_id: str):
+    """POST-only: run one of the pipeline's actions again, on behalf of the requesting operator."""
+    pipeline = get_object_or_404(
+        get_authorized_aist_pipelines(Permissions.Product_Edit, user=request.user),
+        id=pipeline_id,
+    )
+    require_product_permission(pipeline.project.product, Permissions.Product_Edit, user=request.user)
+    form = PipelineActionRunForm(request.POST)
+    if not form.is_valid():
+        return HttpResponseBadRequest("An action key is required.")
+    try:
+        key = request_action_run(pipeline.id, form.cleaned_data["key"], request.user)
+    except ActionRunRefusedError as exc:
+        messages.error(request, str(exc))
+    else:
+        transaction.on_commit(lambda: run_pipeline_action.delay(pipeline.id, key))
+        messages.success(request, "The action was queued to run again.")
     return redirect("aist:pipeline_detail", pipeline_id=pipeline.id)
 
 

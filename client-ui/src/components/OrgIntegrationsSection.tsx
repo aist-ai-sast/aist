@@ -10,10 +10,12 @@ import {
 } from "../lib/mutations";
 import {
   useOrgIntegrations,
-  useValidationStatus,
   isDastSyncInFlight,
   type OrgIntegration,
+  type ValidationTaskStatus,
 } from "../lib/queries";
+import { getRoute } from "../lib/routes";
+import { useTaskOutcome } from "../lib/useTaskOutcome";
 import { useToast } from "./ToastProvider";
 import PermissionGate from "./PermissionGate";
 import { SectionCard, AddButton, ResourceRow } from "./OrgIntegrationUI";
@@ -40,32 +42,35 @@ export default function OrgIntegrationsSection({ orgId }: { orgId: number }) {
   const integrations = integrationsQuery.data ?? [];
   const editingIntegration = integrations.find((i) => i.id === editingId) ?? null;
 
-  const validationStatus = useValidationStatus(
-    validatingState?.integrationId ?? null,
-    validatingState?.taskId ?? null,
+  useTaskOutcome<ValidationTaskStatus>(
+    validatingState
+      ? getRoute("org_integration_validate_status_url", {
+          integration_id: validatingState.integrationId,
+          task_id: validatingState.taskId,
+        })
+      : null,
+    {
+      onDone: (data) => {
+        toast.push(
+          data.valid
+            ? "Credentials are valid."
+            : `Validation failed: ${data.detail || "Check integration configuration."}`,
+          data.valid ? "success" : "error",
+        );
+        const integrationId = validatingState!.integrationId;
+        const isDast = integrations.find((i) => i.id === integrationId)?.integration_type === "DAST";
+        setValidatingState(null);
+        // A successful DAST validation reserves a catalog sync in the same commit; wait on it too.
+        queryClient
+          .invalidateQueries({ queryKey: ["org-integrations", orgId] })
+          .then(() => { if (isDast && data.valid) awaitSync(integrationId); });
+      },
+      onTimeout: () => {
+        toast.push("Validation did not finish. Try again.", "error");
+        setValidatingState(null);
+      },
+    },
   );
-
-  // Resolve validation result when task completes
-  useEffect(() => {
-    if (!validatingState) return;
-    const s = validationStatus.data?.state;
-    if (s === "SUCCESS" || s === "FAILURE" || s === "READY" || s === "INVALID") {
-      const data = validationStatus.data!;
-      toast.push(
-        data.valid
-          ? "Credentials are valid."
-          : `Validation failed: ${data.detail || "Check integration configuration."}`,
-        data.valid ? "success" : "error",
-      );
-      const { integrationId } = validatingState;
-      const isDast = integrations.find((i) => i.id === integrationId)?.integration_type === "DAST";
-      setValidatingState(null);
-      // A successful DAST validation reserves a catalog sync in the same commit; wait on it too.
-      queryClient
-        .invalidateQueries({ queryKey: ["org-integrations", orgId] })
-        .then(() => { if (isDast && data.valid) awaitSync(integrationId); });
-    }
-  }, [validationStatus.data?.state]);
 
   // Resolve awaited DAST catalog syncs once the backend reports them settled
   useEffect(() => {

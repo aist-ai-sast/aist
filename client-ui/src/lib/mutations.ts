@@ -3,8 +3,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { fetchBlob, fetchJson, postFormData } from "./api";
 import { getRoute } from "./routes";
 import type { IntegrationType } from "./integrationTypes";
+import type { Severity, TicketCreation, WorkItemProviderType } from "../types";
 export type FindingCloseReason = "mitigated" | "false_positive" | "out_of_scope" | "duplicate";
-export type FindingSeverity = "Critical" | "High" | "Medium" | "Low" | "Info";
 
 export function useUpdateFindingStatus() {
   const queryClient = useQueryClient();
@@ -149,7 +149,7 @@ export function useUpdateFindingSeverity() {
       severity,
     }: {
       id: number;
-      severity: FindingSeverity;
+      severity: Severity;
     }) => fetchJson(getRoute("finding_detail_url", { id }), {
       method: "PATCH",
       body: JSON.stringify({ severity }),
@@ -246,7 +246,7 @@ export function useExportAiResults() {
 // ---------------------------------------------------------------------------
 
 export type WorkItemProviderPayload = {
-  provider_type: string;
+  provider_type: WorkItemProviderType;
   name: string;
   base_url?: string;
   api_token?: string;
@@ -254,6 +254,7 @@ export type WorkItemProviderPayload = {
   sync_enabled?: boolean;
   is_active?: boolean;
   vpn_integration?: number | null;
+  ticket_creation?: TicketCreation;
 };
 
 export function useCreateWorkItemProvider(orgId: number) {
@@ -301,6 +302,16 @@ export function useValidateWorkItemProvider() {
       fetchJson<{ task_id: string }>(
         getRoute("work_item_provider_validate_url", { provider_id: providerId }),
         { method: "POST" },
+      ),
+  });
+}
+
+export function useListWorkItemProviderTicketOptions() {
+  return useMutation({
+    mutationFn: ({ providerId, projectKey, issueType }: { providerId: number; projectKey: string; issueType: string }) =>
+      fetchJson<{ task_id: string }>(
+        getRoute("work_item_provider_ticket_options_url", { provider_id: providerId }),
+        { method: "POST", body: JSON.stringify({ project_key: projectKey, issue_type: issueType }) },
       ),
   });
 }

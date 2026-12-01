@@ -19,7 +19,7 @@ Forbidden forms in ``aist/api/*.py``:
 Checks 1-2 keep an empty allowlist — a new hit there is always a fresh regression. Checks
 3-4 retain a narrow allowlist for deliberate public/self-service endpoints and remaining
 direct tenant lookups. Direct ``Permissions.*`` use has no allowlist and is forbidden for
-the entire package. ``dast_targets.py`` and ``org_integrations.py`` must stay fully clean:
+the entire package. ``dast_integrations.py``, ``dast_targets.py`` and ``org_integrations.py`` must stay fully clean:
 they hold tenant credentials and gateway configuration.
 """
 from __future__ import annotations
@@ -37,11 +37,12 @@ _ORG_OWNED_MODELS = (
     "AISTLaunchConfigAction", "DastIntegrationState", "DastProjectBinding", "DastTarget",
     "LaunchSchedule", "PipelineLaunchRequest", "Finding", "OrgIntegration",
     "WorkItemProvider", "ProjectIntegrationOverride", "AISTProjectScript", "WorkItemLink",
+    "TicketCreationSettings",
 )
 
 # Tenant credential/gateway-config surface: must never regain a tenant-authz violation,
 # known or otherwise. Enforced separately from KNOWN_TENANT_AUTHZ_CONSTRUCTS below.
-_MUST_STAY_CLEAN = frozenset({"dast_targets.py", "org_integrations.py"})
+_MUST_STAY_CLEAN = frozenset({"dast_integrations.py", "dast_targets.py", "org_integrations.py"})
 
 _RAW_REQUEST_DATA = re.compile(
     r"\bdict\(\s*request\.data\s*\)|request\.data\.(?:get|copy)\s*\(|"
@@ -191,6 +192,6 @@ class AuthzLintTests(SimpleTestCase):
         )
         self.assertFalse(
             {f for f, _ in KNOWN_TENANT_AUTHZ_CONSTRUCTS} & _MUST_STAY_CLEAN,
-            "dast_targets.py/org_integrations.py must never be allowlisted for a tenant-authz "
+            "dast_integrations.py/dast_targets.py/org_integrations.py must never be allowlisted for a tenant-authz "
             "bypass — they hold tenant credentials and gateway configuration.",
         )

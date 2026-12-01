@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -7,12 +8,14 @@ from typing import TYPE_CHECKING
 from django.db import transaction
 from django.utils import timezone
 
+from aist.launch_data import PipelineLaunchData
 from aist.models import AISTPipeline, AISTStatus, LocalTriageBatch, LocalTriageBatchState, PipelineExecutionLease
 from aist.signals import pipeline_status_changed
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import datetime
+    from types import TracebackType
 
     from django.db.models import QuerySet
 
@@ -143,6 +146,27 @@ def lock_existing_pipeline(pipeline_id: str, *, related: Sequence[str] = ()) -> 
     if pipeline is None:
         raise AISTPipeline.DoesNotExist(pipeline_id)
     return pipeline
+
+
+class LaunchDataEdit:
+
+    """
+    An edit of the launch data of a pipeline the caller holds locked: entering yields the launch data, and leaving
+    saves a change made to it. Nothing is saved when the block raises or changes nothing.
+    """
+
+    def __init__(self, pipeline: AISTPipeline) -> None:
+        self._pipeline = pipeline
+        self._before = deepcopy(pipeline.launch_data)
+        self._launch_data = PipelineLaunchData(pipeline.launch_data)
+
+    def __enter__(self) -> PipelineLaunchData:
+        return self._launch_data
+
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
+        if exc_type is None and self._launch_data.as_dict() != self._before:
+            self._pipeline.launch_data = self._launch_data.as_dict()
+            self._pipeline.save(update_fields=["launch_data", "updated"])
 
 
 def cancel_local_triage_batches(pipeline_id: str) -> None:

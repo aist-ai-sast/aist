@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from django.db import transaction
 from dojo.models import Finding, Test
 
-from aist.celery_signals import ActionRunSource, ActionRunStatus, record_action_run
+from aist.action_runs import ActionRun, ActionRunSource, ActionRunStatus
 from aist.integrations.build_env import BuildEnvironment, build_environment
 from aist.integrations.claude import claude_subprocess_env
 from aist.integrations.egress import resolve_source_vpn
@@ -22,6 +22,7 @@ from aist.models import (
 )
 from aist.pipeline_args import PipelineArguments
 from aist.profile import ProjectProfile
+from aist.services.pipeline_actions import record_action_run
 from aist.services.pipeline_lifecycle import lock_existing_pipeline
 from aist.services.pipeline_results import attach_findings_and_finish, record_imported_tests
 from aist.utils.agent_runtime import build_agent_runtime_env
@@ -45,7 +46,7 @@ from pipeline.config_utils import AnalyzersConfigHelper  # type: ignore[import-n
 from pipeline.execution import execute_pipeline  # type: ignore[import-not-found]  # noqa: E402
 from pipeline.sast_execution import SastExecutionInput  # type: ignore[import-not-found]  # noqa: E402
 
-from aist.internal_upload import FindingExclusion, upload_results_internal  # noqa: E402
+from aist.internal_upload import ScanCheckout, upload_results_internal  # noqa: E402
 
 if TYPE_CHECKING:
     from aist.integrations.resolver import ResolvedIntegration
@@ -155,14 +156,13 @@ def _run_sast(run: _SastRun, sast, runtime: _SastRuntime) -> PipelineLaunchData:
     run.logger.info("Starting configure_project_run_analyses")
     with vpn_sidecar_context(runtime.vpn, execution_id=pipeline_id) as (vpn_container, _vpn_proxy):
         if vpn_container:
-            record_action_run(
-                pipeline_id,
-                key="vpn_start",
+            record_action_run(pipeline_id, ActionRun(
+                base_key="vpn_start",
                 action_type="vpn",
                 trigger_status="active",
                 source=ActionRunSource.RUNNER,
                 status=ActionRunStatus.STARTED,
-            )
+            ))
         with sast.build_configuration_context() as configuration:
             execution_result = execute_pipeline(
                 PipelineExecutionType.SAST,
@@ -228,7 +228,7 @@ def _import_sast_results(run: _SastRun, sast, ld: PipelineLaunchData, runtime: _
         analyzers_cfg_path=ld.tmp_analyzer_config_path,
         product=sast.project.product,
         repo_path=ld.project_path or runtime.project_build_path,
-        exclusion=FindingExclusion(ProjectProfile.from_dict(sast.project.profile), ld.trim_path),
+        checkout=ScanCheckout(ProjectProfile.from_dict(sast.project.profile), ld.trim_path),
         logger=logger,
     )
 

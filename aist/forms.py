@@ -537,3 +537,10 @@ class AISTLaunchConfigForm(_AISTPipelineArgsBaseForm):
             "is_default": bool(self.cleaned_data.get("is_default") or False),
             "params": params,
         }
+
+
+class PipelineActionRunForm(forms.Form):
+
+    """An operator's request to run one of a pipeline's actions again, named by its run key."""
+
+    key = forms.CharField(max_length=255)

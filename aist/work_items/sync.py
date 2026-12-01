@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import logging
-import uuid
 from dataclasses import dataclass, field
 
 from django.utils import timezone
 
 from aist.models import WorkItemLink, WorkItemProvider
 from aist.work_items.backends.base import WorkItemSyncError
-from aist.work_items.backends.registry import get_backend, has_backend
+from aist.work_items.backends.registry import get_backend, has_backend, tracker_session
 
 logger = logging.getLogger("aist.work_items")
 
@@ -81,9 +80,7 @@ def sync_link(link: WorkItemLink) -> LinkSyncResult:
         # Manual links have no provider to sync from
         return LinkSyncResult(link_id=link.pk, success=False, error="manual link — no provider")
 
-    execution_id = f"wipl-{link.pk}-{uuid.uuid4().hex[:8]}"
-    backend = get_backend(provider)
-    with backend.scoped_context(execution_id=execution_id) as b:
+    with tracker_session(provider, f"wipl-{link.pk}") as b:
         return _sync_link_with_proxy(link, b.proxy_url)
 
 
@@ -108,9 +105,7 @@ def sync_provider(provider: WorkItemProvider) -> ProviderSyncResult:
         result.skipped = WorkItemLink.objects.filter(provider=provider).count()
         return result
 
-    execution_id = f"wip-{provider.pk}-{uuid.uuid4().hex[:8]}"
-    backend = get_backend(provider)
-    with backend.scoped_context(execution_id=execution_id) as b:
+    with tracker_session(provider, f"wip-{provider.pk}") as b:
         links = WorkItemLink.objects.filter(provider=provider).select_related("provider")
         for link in links:
             link_result = _sync_link_with_proxy(link, b.proxy_url)

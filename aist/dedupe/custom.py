@@ -22,10 +22,10 @@ from aist.dedupe.canonical import (
     DastIdentityKey,
     LocationStrength,
     MatchVerdict,
-    _is_dast_finding,
     dast_identity_keys,
     dynamic_semantic_group_keys,
     finding_signature,
+    is_dast_finding,
     location_strength,
     score_signatures,
 )
@@ -313,14 +313,14 @@ def _static_merge_blocker(finding: Finding, root: Finding) -> str | None:
 
 def _automatic_merge_blocker(finding: Finding, root: Finding) -> str | None:
     """Return why a duplicate match is unsafe to apply without human review."""
-    if _is_dast_finding(finding):
+    if is_dast_finding(finding):
         return _dynamic_merge_blocker(finding, root)
     return _static_merge_blocker(finding, root)
 
 
 def _carry_severity_to_active_root(finding: Finding, root: Finding) -> None:
     """Keep the root (and its triage history) but never let the merge hide a higher severity."""
-    if _is_dast_finding(finding) or not root.active or not _raises_severity(finding, root):
+    if is_dast_finding(finding) or not root.active or not _raises_severity(finding, root):
         return
     root.severity = finding.severity
     root.save(dedupe_option=False, issue_updater_option=False, push_to_jira=False)
@@ -845,7 +845,7 @@ def _apply_duplicate_decision(
             blocker = None
             if root.duplicate_finding_id is not None:
                 blocker = "canonical_root_changed_before_apply"
-            elif exact_decision or dynamic_decision or not _is_dast_finding(finding):
+            elif exact_decision or dynamic_decision or not is_dast_finding(finding):
                 blocker = _automatic_merge_blocker(finding, root)
             if blocker is not None:
                 _downgrade_duplicate_at_apply(

@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type {
   AIResponse,
@@ -16,7 +16,9 @@ import type {
   Project,
   ProjectVersionType,
   Severity,
+  TicketCreation,
   WorkItemLink,
+  WorkItemProviderType,
   WorkItemStatusCategory,
 } from "../types";
 import { fetchJson, normalizeList } from "./api";
@@ -789,12 +791,14 @@ export function useFindingTagsByProject(projectId?: number) {
 export type WorkItemProviderSummary = {
   id: number;
   name: string;
-  providerType: string;
+  providerType: WorkItemProviderType;
   providerTypeDisplay: string;
   baseUrl: string;
   syncEnabled: boolean;
   hasToken: boolean;
   vpnIntegrationId: number | null;
+  canCreateTickets: boolean;
+  ticketCreation: TicketCreation;
 };
 
 export function useWorkItems(findingId?: number) {
@@ -824,12 +828,14 @@ export function useWorkItems(findingId?: number) {
 type WorkItemProviderApi = {
   id: number;
   name: string;
-  provider_type: string;
+  provider_type: WorkItemProviderType;
   provider_type_display: string;
   base_url?: string;
   sync_enabled: boolean;
   has_token: boolean;
   vpn_integration?: number | null;
+  can_create_tickets: boolean;
+  ticket_creation: TicketCreation;
 };
 
 export function useWorkItemProviders(orgId?: number) {
@@ -839,8 +845,7 @@ export function useWorkItemProviders(orgId?: number) {
       if (!orgId) return [] as WorkItemProviderSummary[];
       const resolved = getRoute("work_item_providers_url", { org_id: orgId });
       const payload = await fetchJson<{ results?: WorkItemProviderApi[] } | WorkItemProviderApi[]>(resolved);
-      const items = Array.isArray(payload) ? payload : (payload.results ?? []);
-      return items.map((p): WorkItemProviderSummary => ({
+      return normalizeList(payload).map((p): WorkItemProviderSummary => ({
         id: p.id,
         name: p.name,
         providerType: p.provider_type,
@@ -849,6 +854,8 @@ export function useWorkItemProviders(orgId?: number) {
         syncEnabled: p.sync_enabled,
         hasToken: p.has_token,
         vpnIntegrationId: p.vpn_integration ?? null,
+        canCreateTickets: p.can_create_tickets,
+        ticketCreation: p.ticket_creation,
       }));
     },
     enabled: Boolean(orgId),
@@ -1271,29 +1278,53 @@ export function useProjectDastBindings(projectId?: number) {
   });
 }
 
-export type ValidationTaskStatus = {
-  state: "PENDING" | "STARTED" | "VALIDATING" | "READY" | "INVALID" | "SUCCESS" | "FAILURE";
+/** A dispatched task's status as a status endpoint reports it; ``done`` once its outcome is final. */
+export type TaskStatus = {
+  state: string;
+  done: boolean;
+};
+
+export type ValidationTaskStatus = TaskStatus & {
   valid: boolean | null;
   detail: string;
 };
 
-export function useValidationStatus(integrationId: number | null, taskId: string | null) {
-  return useQuery({
-    queryKey: ["validate-status", integrationId, taskId],
-    queryFn: () =>
-      fetchJson<ValidationTaskStatus>(
-        getRoute("org_integration_validate_status_url", {
-          integration_id: integrationId!,
-          task_id: taskId!,
-        }),
-      ),
-    enabled: Boolean(integrationId && taskId),
-    refetchInterval: (query) => {
-      const s = query.state.data?.state;
-      if (s === "SUCCESS" || s === "FAILURE" || s === "READY" || s === "INVALID") return false;
-      return 2000;
-    },
+export type TicketOptionsTaskStatus = TaskStatus & {
+  issue_types: string[];
+  priorities_for: string;
+  priorities: string[];
+  priority_settable: boolean;
+  detail: string;
+};
+
+const TASK_POLL_INTERVAL_MS = 2000;
+/** Polls of a task that never reports done before it is given up on: five minutes. */
+const TASK_POLL_LIMIT = 150;
+
+/** How many times a status query has been answered, with a status or with an error. */
+function pollCount(state: { dataUpdateCount: number; errorUpdateCount: number }) {
+  return state.dataUpdateCount + state.errorUpdateCount;
+}
+
+/**
+ * Polls a dispatched task's status URL until the backend reports it done, at most ``TASK_POLL_LIMIT`` times
+ * whether a poll is answered or fails; ``timedOut`` once the limit passed without it.
+ */
+export function useTaskStatus<T extends TaskStatus>(statusUrl: string | null): { data?: T; timedOut: boolean } {
+  const queryKey = ["task-status", statusUrl];
+  const query = useQuery({
+    queryKey,
+    queryFn: () => fetchJson<T>(statusUrl!),
+    enabled: Boolean(statusUrl),
+    retry: false,
+    // Every answer re-renders, an unchanged pending status included.
+    notifyOnChangeProps: ["data", "dataUpdatedAt", "errorUpdatedAt"],
+    refetchInterval: (current) =>
+      current.state.data?.done || pollCount(current.state) >= TASK_POLL_LIMIT ? false : TASK_POLL_INTERVAL_MS,
   });
+  const state = useQueryClient().getQueryState(queryKey);
+  const polls = state ? pollCount(state) : 0;
+  return { data: query.data, timedOut: Boolean(statusUrl) && !query.data?.done && polls >= TASK_POLL_LIMIT };
 }
 
 const PIPELINE_TERMINAL_STATUSES = new Set(["FINISHED", "FINISHED_WITH_WARNINGS"]);
@@ -1307,25 +1338,6 @@ export function usePipelineStatus(pipelineId: string | null) {
     refetchInterval: (query) => {
       const s = query.state.data?.status;
       if (s && PIPELINE_TERMINAL_STATUSES.has(s) && !query.state.data?.run_task_id) return false;
-      return 2000;
-    },
-  });
-}
-
-export function useWorkItemProviderValidationStatus(providerId: number | null, taskId: string | null) {
-  return useQuery({
-    queryKey: ["wip-validate-status", providerId, taskId],
-    queryFn: () =>
-      fetchJson<ValidationTaskStatus>(
-        getRoute("work_item_provider_validate_status_url", {
-          provider_id: providerId!,
-          task_id: taskId!,
-        }),
-      ),
-    enabled: Boolean(providerId && taskId),
-    refetchInterval: (query) => {
-      const s = query.state.data?.state;
-      if (s === "SUCCESS" || s === "FAILURE") return false;
       return 2000;
     },
   });

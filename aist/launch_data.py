@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from django.db import models
 
+from aist.action_runs import ActionRun
 from aist.ai_filter import AIFilterError, validate_and_normalize_filter
 from aist.integrations.dast_config import DastExecutionSnapshot
 
@@ -223,12 +224,12 @@ class PipelineLaunchData:
         self.analyzer_degraded_reasons = [*self.analyzer_degraded_reasons, *reasons]
 
     @property
-    def action_runs(self) -> list[dict]:
-        return self._data.get("action_runs") or []
+    def action_runs(self) -> list[ActionRun]:
+        return [ActionRun.model_validate(run) for run in self._data.get("action_runs") or []]
 
     @action_runs.setter
-    def action_runs(self, value: list[dict]) -> None:
-        self._data["action_runs"] = value
+    def action_runs(self, value: list[ActionRun]) -> None:
+        self._data["action_runs"] = [run.model_dump(mode="json") for run in value]
 
     @property
     def launch_config_actions(self) -> list[dict] | None:

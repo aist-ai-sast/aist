@@ -112,6 +112,7 @@ def mask_sensitive_text(text: str) -> str:
 # not a token or any part of one.
 # "source_repo_key" — a DastProjectBinding's plain repository slug (DastProjectBindingSerializer),
 # not a credential; matches only because it contains the substring "key".
+# "project_key" — the tracker project a work-item provider files tickets into (e.g. SI), not a credential.
 # The "*_tokens" / "token_*" group below is DAST agent token *accounting* — model-usage counts and
 # their per-phase / per-agent breakdowns from a report's dast_run_metadata (DastRunMetadata). They
 # are integers and bucket lists, never credentials, and match only on the substring "token".
@@ -135,6 +136,7 @@ _NON_SENSITIVE_KEYS: frozenset[str] = frozenset(
         "has_client_key",
         "can_create_write_token",
         "source_repo_key",
+        "project_key",
         # Provider document field references, never credential values. Masking these disconnects
         # displayed blocks from their data and changes how a declared command carries its values.
         "data_key",

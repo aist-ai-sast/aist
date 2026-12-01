@@ -9,9 +9,10 @@ from django.urls import reverse
 from django.utils import timezone
 from dojo.models import Engagement, Finding, Test, Test_Type
 
-from aist.celery_signals import record_action_run
+from aist.action_runs import ActionRun, ActionRunSource, ActionRunStatus
 from aist.logging_transport import get_pipeline_log_path, scoped_pipeline_logging
 from aist.models import AISTPipeline, AISTStatus, Organization, OrgIntegration, OrgIntegrationType
+from aist.services.pipeline_actions import record_action_run
 from aist.test.test_api import AISTApiBase
 from aist.utils.secrets import MASKED_VALUE, mask_sensitive_data, mask_sensitive_text
 from aist_site.middleware import AistResponseMaskingMiddleware
@@ -253,15 +254,14 @@ class ActionRunMaskingTests(AISTApiBase):
             status=AISTStatus.EXECUTING,
         )
 
-        record_action_run(
-            pipeline.id,
-            key="k1",
+        record_action_run(pipeline.id, ActionRun(
+            base_key="k1",
             action_type="WRITE_LOG",
             trigger_status=AISTStatus.FINISHED,
-            source="one_off",
-            status="failed",
+            source=ActionRunSource.ONE_OFF,
+            status=ActionRunStatus.FAILED,
             error="failed with PRIVATE-TOKEN: glpat-abcdef12345678",
-        )
+        ))
 
         pipeline.refresh_from_db()
         runs = (pipeline.launch_data or {}).get("action_runs") or []

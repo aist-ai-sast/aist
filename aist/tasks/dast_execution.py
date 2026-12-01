@@ -45,7 +45,7 @@ from aist.services.dast_outcomes import (
     classify_dast_execution_result,
     record_dast_pipeline_outcome,
 )
-from aist.services.pipeline_lifecycle import lock_existing_pipeline
+from aist.services.pipeline_lifecycle import LaunchDataEdit, lock_existing_pipeline
 from aist.utils.pipeline import (
     finish_pipeline,
 )
@@ -249,10 +249,8 @@ def _persist_dast_execution_result(pipeline_id: str, result) -> None:
         execution_state.save(update_fields=update_fields)
         report_path = getattr(result, "report_path", None)
         if report_path is not None:
-            launch_data = PipelineLaunchData(pipeline.launch_data)
-            launch_data.merge({"output_dir": str(report_path.parent)})
-            pipeline.launch_data = launch_data.as_dict()
-            pipeline.save(update_fields=["launch_data", "updated"])
+            with LaunchDataEdit(pipeline) as launch_data:
+                launch_data.merge({"output_dir": str(report_path.parent)})
 
 
 def _execute_dast_pipeline(pipeline_id: str, logger=None):

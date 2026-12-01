@@ -1,3 +1,4 @@
+from aist.tasks.actions import run_pipeline_action
 from aist.tasks.ai import push_request_to_ai
 from aist.tasks.claude import analyze_project_after_import
 from aist.tasks.dast_queue import apply_dast_queue_command, refresh_dast_queue
@@ -46,6 +47,7 @@ __all__ = [
     "refresh_dast_capability_catalogs",
     "refresh_dast_queue",
     "report_enrich_done",
+    "run_pipeline_action",
     "run_pipeline_execution",
     "stop_pipeline_execution",
     "sync_all_work_item_providers",

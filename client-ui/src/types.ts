@@ -1,5 +1,17 @@
 export type RiskState = "risk_accepted" | "under_review" | "mitigated";
 export type Severity = "Critical" | "High" | "Medium" | "Low" | "Info";
+
+export const WORK_ITEM_PROVIDER_TYPES = ["JIRA", "YOUTRACK", "GITHUB", "GITLAB", "LINEAR", "AZURE_DEVOPS", "GENERIC"] as const;
+export type WorkItemProviderType = (typeof WORK_ITEM_PROVIDER_TYPES)[number];
+
+/** A work-item provider's ticket creation settings, as the API reads and writes them. */
+export type TicketCreation = {
+  enabled: boolean;
+  project_key: string;
+  issue_type: string;
+  priority_by_severity: Partial<Record<Severity, string>>;
+  link_created_tickets: boolean;
+};
 export type AIVerdict = "true_positive" | "false_positive" | "uncertain";
 /**
  * DAST_TARGET stands for a scan target rather than a revision: it is created by the import that

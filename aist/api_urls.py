@@ -86,6 +86,8 @@ from aist.api import (
     WorkItemProviderDetailAPI,
     WorkItemProviderListCreateAPI,
     WorkItemProviderSyncAPI,
+    WorkItemProviderTicketOptionsAPI,
+    WorkItemProviderTicketOptionsStatusAPI,
     WorkItemProviderValidateAPI,
     WorkItemProviderValidateStatusAPI,
 )
@@ -418,6 +420,16 @@ urlpatterns = [
         "work-item-providers/<int:provider_id>/validate/<str:task_id>/",
         WorkItemProviderValidateStatusAPI.as_view(),
         name="work_item_provider_validate_status",
+    ),
+    path(
+        "work-item-providers/<int:provider_id>/ticket-options/",
+        WorkItemProviderTicketOptionsAPI.as_view(),
+        name="work_item_provider_ticket_options",
+    ),
+    path(
+        "work-item-providers/<int:provider_id>/ticket-options/<str:task_id>/",
+        WorkItemProviderTicketOptionsStatusAPI.as_view(),
+        name="work_item_provider_ticket_options_status",
     ),
     path(
         "work-item-providers/<int:provider_id>/sync/",

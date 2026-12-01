@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
-import uuid
-from urllib.parse import urlencode, urljoin
+from enum import StrEnum
+from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 from django.core.mail import EmailMessage
 from django.db.models import Count
@@ -16,12 +17,29 @@ from aist.integrations.resolver import resolve_integration
 from aist.logging_transport import install_pipeline_logging
 from aist.models import AISTLaunchConfigAction, AISTPipeline, OrgIntegrationType
 from aist.notifications import AISTSlackNotificationManager
+from aist.services.ai_triage import pipeline_findings
 from aist.services.pipeline_lifecycle import pipeline_elapsed
 from aist.utils.export import build_ai_export_csv_text
 from aist.utils.project_version_refs import resolve_project_version_git_refs
-from aist.utils.urls import get_public_base_url
+from aist.utils.urls import public_url
+from aist.work_items.creation import FilingPolicy, file_tickets, filing_candidates, ticket_filing_providers
+
+if TYPE_CHECKING:
+    from aist.action_runs import ActionSpec
 
 logger = logging.getLogger("aist")
+
+
+class ActionSkippedError(Exception):
+
+    """The action has nothing it may do on this run; the message says why."""
+
+
+class IntegrationActionType(StrEnum):
+
+    """Actions an organization integration runs when a pipeline finishes, as opposed to a launch configuration's."""
+
+    CREATE_WORK_ITEMS = "CREATE_WORK_ITEMS"
 
 
 def escape_slack_text(value: str) -> str:
@@ -38,9 +56,9 @@ def escape_slack_text(value: str) -> str:
 class BaseAction:
     action_type: str
 
-    def __init__(self, action: AISTLaunchConfigAction) -> None:
+    def __init__(self, action: ActionSpec) -> None:
         self.action = action
-        self.config = action.config or {}
+        self.config = action.config
 
     def _build_simple_message(self, *, pipeline: AISTPipeline, new_status: str) -> str:
         project_name = self._get_project_name(pipeline)
@@ -115,13 +133,8 @@ class BaseAction:
 
     @staticmethod
     def _build_pipeline_findings_url(pipeline: AISTPipeline) -> str:
-        base_path = reverse("findings")
         query = urlencode({"product": pipeline.project.product_id, "pipeline": pipeline.id})
-        path = f"{base_path}?{query}"
-        base_url = get_public_base_url()
-        if not base_url:
-            return path
-        return urljoin(base_url.rstrip("/") + "/", path.lstrip("/"))
+        return public_url(f"{reverse('findings')}?{query}")
 
     @staticmethod
     def _pipeline_duration(pipeline: AISTPipeline) -> str:
@@ -169,7 +182,13 @@ class BaseAction:
             raise RuntimeError(msg)
         return include_ai_csv, include_common_summary
 
-    def run(self, *, pipeline: AISTPipeline, new_status: str) -> None:  # pragma: no cover - interface
+    def run(self, *, pipeline: AISTPipeline, new_status: str, requested_by=None) -> str | None:  # pragma: no cover - interface
+        """
+        Perform the action and return a short account of what it did, if any.
+
+        ``requested_by`` is the operator who asked for this run, None when the status change triggered it. Raises
+        ``ActionSkippedError`` when the action has nothing it may do now.
+        """
         raise NotImplementedError
 
 
@@ -251,7 +270,7 @@ class SlackAction(BaseAction):
             )
             logger.info("Slack message sent (no AI CSV) for %s (pipeline %s)", channel, pipeline_id)
 
-    def run(self, *, pipeline: AISTPipeline, new_status: str) -> None:
+    def run(self, *, pipeline: AISTPipeline, new_status: str, requested_by=None) -> None:
         channels = self._get_channels()
         if not channels:
             return
@@ -308,7 +327,7 @@ class EmailAction(BaseAction):
             emails = [emails]
         return [e for e in emails if e]
 
-    def run(self, *, pipeline: AISTPipeline, new_status: str) -> None:
+    def run(self, *, pipeline: AISTPipeline, new_status: str, requested_by=None) -> None:
         emails = self._get_emails(pipeline)
         if not emails:
             return
@@ -368,7 +387,7 @@ class EmailAction(BaseAction):
 class WriteLogAction(BaseAction):
     action_type = AISTLaunchConfigAction.ActionType.WRITE_LOG
 
-    def run(self, *, pipeline: AISTPipeline, new_status: str) -> None:
+    def run(self, *, pipeline: AISTPipeline, new_status: str, requested_by=None) -> None:
         level = str(self.config.get("level") or "INFO").upper()
 
         description = self.config.get("description") or self._build_simple_message(
@@ -381,32 +400,48 @@ class WriteLogAction(BaseAction):
         log_fn(description)
 
 
-class OneOffAction:
-    def __init__(self, *, action_id: str, action_type: str, config: dict) -> None:
-        self.id = action_id
-        self.action_type = action_type
-        self.config = config or {}
+class CreateWorkItemsAction(BaseAction):
 
+    """
+    File a ticket for each eligible finding of the pipeline through the provider named in ``config``.
 
-def build_one_off_action(action_payload: dict) -> OneOffAction | None:
-    if not action_payload:
-        return None
-    action_id = str(action_payload.get("id") or uuid.uuid4().hex)
-    action_type = action_payload.get("action_type")
-    if not action_type:
-        return None
-    config = action_payload.get("config") or {}
-    return OneOffAction(action_id=action_id, action_type=action_type, config=config)
+    A run the status change triggered files a SAST finding only once it has an AI verdict, and reports how many
+    it left; it is skipped when it left every finding. A run an operator requested files the eligible findings
+    as they are.
+    """
+
+    action_type = IntegrationActionType.CREATE_WORK_ITEMS
+
+    def run(self, *, pipeline: AISTPipeline, new_status: str, requested_by=None) -> str:
+        provider = (
+            ticket_filing_providers()
+            .filter(pk=self.config.get("provider_id"), organization_id=pipeline.project.organization_id)
+            .first()
+        )
+        if provider is None:
+            msg = "The provider no longer creates tickets for this organization."
+            raise ActionSkippedError(msg)
+
+        policy = FilingPolicy.AS_IS if requested_by is not None else FilingPolicy.VERDICT_REQUIRED
+        candidates = filing_candidates(pipeline_findings(pipeline), policy)
+        if not candidates.to_file and candidates.awaiting_verdict:
+            msg = f"None of the {candidates.awaiting_verdict} eligible findings has an AI verdict yet."
+            raise ActionSkippedError(msg)
+        result = file_tickets(provider, candidates)
+        if result.failed:
+            raise RuntimeError(result.describe())
+        return result.describe()
 
 
 _ACTION_HANDLERS = {
     AISTLaunchConfigAction.ActionType.PUSH_TO_SLACK: SlackAction,
     AISTLaunchConfigAction.ActionType.SEND_EMAIL: EmailAction,
     AISTLaunchConfigAction.ActionType.WRITE_LOG: WriteLogAction,
+    IntegrationActionType.CREATE_WORK_ITEMS: CreateWorkItemsAction,
 }
 
 
-def get_action_handler(action: AISTLaunchConfigAction | OneOffAction) -> BaseAction | None:
+def get_action_handler(action: ActionSpec) -> BaseAction | None:
     handler_cls = _ACTION_HANDLERS.get(action.action_type)
     if not handler_cls:
         return None

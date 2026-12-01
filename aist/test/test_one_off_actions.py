@@ -23,6 +23,7 @@ from aist.models import (
     PipelineLaunchRequest,
     VersionType,
 )
+from aist.tasks.actions import run_pipeline_action
 from aist.test.analyzer_catalog import SyntheticAnalyzerCatalogMixin
 
 
@@ -190,8 +191,9 @@ class OneOffActionsTests(SyntheticAnalyzerCatalogMixin, TestCase):
         form = AISTPipelineRunForm(query_data)
         self.assertEqual(form.data.getlist("analyzers"), ["semgrep", "snyk", "bearer", "gosec"])
 
-    @patch("aist.celery_signals.get_action_handler")
-    def test_one_off_action_runs_once(self, mock_get_handler):
+    @patch("aist.celery_signals.run_pipeline_action.delay", side_effect=run_pipeline_action.run)
+    @patch("aist.services.pipeline_actions.get_action_handler")
+    def test_one_off_action_runs_once(self, mock_get_handler, run_in_worker):
         class DummyHandler:
             def __init__(self):
                 self.calls = 0
@@ -238,8 +240,9 @@ class OneOffActionsTests(SyntheticAnalyzerCatalogMixin, TestCase):
         self.assertEqual(done_ids, {"a1"})
         self.assertEqual(handler.calls, 1)
 
-    @patch("aist.celery_signals.get_action_handler")
-    def test_launch_config_action_uses_snapshot_and_runs_once(self, mock_get_handler):
+    @patch("aist.celery_signals.run_pipeline_action.delay", side_effect=run_pipeline_action.run)
+    @patch("aist.services.pipeline_actions.get_action_handler")
+    def test_launch_config_action_uses_snapshot_and_runs_once(self, mock_get_handler, run_in_worker):
         class DummyHandler:
             def __init__(self):
                 self.calls = 0

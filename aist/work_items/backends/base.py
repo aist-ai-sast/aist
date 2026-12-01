@@ -10,7 +10,39 @@ import requests
 from aist.models.organizations import resolve_bound_vpn
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from aist.models import WorkItemLink, WorkItemProvider
+
+
+@dataclass(frozen=True)
+class IssueDraft:
+
+    """A ticket to file; ``priority`` is the name of one of the tracker's priorities, or None for its default."""
+
+    summary: str
+    description: str
+    priority: str | None
+    labels: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class IssueTypeFields:
+
+    """What a new issue of one type may set: the tracker ids of its settable fields, and its priorities or None."""
+
+    settable: frozenset[str]
+    priorities: tuple[str, ...] | None
+
+
+@dataclass(frozen=True)
+class RemoteIssueRef:
+
+    """Identity of an issue in the tracker."""
+
+    external_id: str
+    external_key: str
+    external_url: str
 
 
 @dataclass
@@ -88,6 +120,26 @@ class WorkItemBackend(ABC):
 
         Raises ``WorkItemSyncError`` on transport / auth failures.
         """
+
+    # Backends that file new issues set this and implement issue_types, issue_type_fields, create_issue and
+    # find_issues_by_marker. Each raises ``WorkItemSyncError`` when the tracker refuses the call.
+    creates_issues = False
+
+    def issue_types(self, project_key: str) -> dict[str, str]:
+        """The issue types ``project_key`` accepts, as name → tracker id."""
+        raise NotImplementedError
+
+    def issue_type_fields(self, project_key: str, issue_type_id: str) -> IssueTypeFields:
+        """What a new issue of the type with tracker id ``issue_type_id`` may set in ``project_key``."""
+        raise NotImplementedError
+
+    def create_issue(self, project_key: str, issue_type: str, draft: IssueDraft, fields: IssueTypeFields) -> RemoteIssueRef:
+        """File ``draft`` as an ``issue_type`` in ``project_key``, setting only the optional fields ``fields`` allows."""
+        raise NotImplementedError
+
+    def find_issues_by_marker(self, project_key: str, markers: Sequence[str]) -> dict[str, RemoteIssueRef]:
+        """Return, per marker, an issue of ``project_key`` whose description has a line equal to that marker."""
+        raise NotImplementedError
 
 
 class WorkItemSyncError(Exception):

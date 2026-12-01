@@ -101,13 +101,26 @@ AI-assisted review. Deduplication of a pipeline's import always runs in the
 background, whatever deduplication preference a user has set, because AIST
 watches it to completion itself.
 
+Import stores each finding's file path relative to the scanned source, so both
+deduplication stages compare the same paths. Deduplication has two stages, and
+the pipeline leaves deduplication only after both are done and their duplicates
+are deleted. The first matches each finding against earlier findings of the
+product by its imported identity. The second, for findings with a scanned
+source tree, fingerprints the reported line of code of each remaining finding
+and marks a finding whose line repeats an earlier finding of the same rule, in
+the same file, as that finding's duplicate, so code that changed around the
+finding does not bring it back as new; a finding whose file moved is not
+matched. Enrichment, regression detection and triage therefore see only the
+findings that survived both stages. When a stage does not finish in time, the
+pipeline leaves deduplication with what has been decided so far.
+
 Findings that describe a running system take the shorter tail: after
-deduplication the pipeline finishes. Source-context enrichment rewrites file
-paths relative to the scanned source, attaches source links, and prepares code
-for triage — all of it about a source tree a dynamic result does not have, and
-AIST cannot meaningfully triage a finding it has no code for.
-Such findings are imported, deduplicated and reviewable by a human, but they are
-not enriched and not sent for AI triage.
+deduplication the pipeline finishes. Line fingerprints, source-context
+enrichment that attaches source links, and code preparation for triage are all
+about a source tree a dynamic result does not have, and AIST cannot
+meaningfully triage a finding it has no code for. Such findings are imported,
+deduplicated by their imported identity and reviewable by a human, but they
+are not enriched and not sent for AI triage.
 
 An execution or processing failure does not erase the pipeline. The terminal
 outcome and available logs remain part of its history. Provider-controlled

@@ -429,7 +429,8 @@ def dynamic_semantic_group_keys(signature: CanonicalSignature) -> tuple[tuple, .
     return tuple(sorted(keys))
 
 
-def _is_dast_finding(finding: Any) -> bool:
+def is_dast_finding(finding: Any) -> bool:
+    """Whether ``finding`` came from a dynamic scan of a running system."""
     test = getattr(finding, "test", None)
     test_type = getattr(test, "test_type", None)
     return getattr(test_type, "name", "") == DAST_SCAN_TYPE
@@ -532,7 +533,7 @@ def location_strength(left: CanonicalSignature, right: CanonicalSignature) -> Lo
 def finding_signature(finding: Any) -> CanonicalSignature:
     # Build a normalized, scanner-agnostic signature used by score_signatures().
     title = str(getattr(finding, "title", "") or "")
-    dynamic = _is_dast_finding(finding)
+    dynamic = is_dast_finding(finding)
     raw_rule = str(getattr(finding, "vuln_id_from_tool", "") or "")
     family = infer_canonical_family(
         # DAST uses vuln_id_from_tool for technical occurrence identity, not a scanner rule.

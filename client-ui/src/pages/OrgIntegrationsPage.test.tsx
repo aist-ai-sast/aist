@@ -6,8 +6,21 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
-import type { BuildEnvVariableStatus, ProjectIntegrationOverride } from "../lib/queries";
+import type {
+  BuildEnvVariableStatus,
+  ProjectIntegrationOverride,
+  TicketOptionsTaskStatus,
+  ValidationTaskStatus,
+  WorkItemProviderSummary,
+} from "../lib/queries";
+import { chooseSelectOption, installPopoverTestEnv } from "../lib/testPopoverEnv";
 import type { Project } from "../types";
+
+window.__AIST_ROUTES__ = {
+  org_integration_validate_status_url: "/api/integrations/{integration_id}/validate/{task_id}/",
+  work_item_provider_validate_status_url: "/api/work-item-providers/{provider_id}/validate/{task_id}/",
+  work_item_provider_ticket_options_status_url: "/api/work-item-providers/{provider_id}/ticket-options/{task_id}/",
+} as NonNullable<Window["__AIST_ROUTES__"]>;
 
 let canManage = true;
 vi.mock("../components/PermissionGate", () => ({
@@ -31,7 +44,7 @@ let mockIntegrations: Array<{
   build_env?: BuildEnvVariableStatus[];
   dast_state?: { validation_state: string; sync_status?: string; sync_error_code?: string };
 }> = [];
-let mockValidationStatus: { state: string; valid: boolean | null; detail: string } | undefined;
+let mockValidationStatus: ValidationTaskStatus | undefined;
 let mockProjects: Project[] = [];
 let mockDastTargets: Array<Record<string, unknown>> = [];
 let mockDastBindings: Array<Record<string, unknown>> = [];
@@ -50,22 +63,31 @@ const updateIntegrationMutateAsync = vi.fn().mockResolvedValue({ id: 21 });
 const setOverrideMutateAsync = vi.fn().mockResolvedValue({});
 const deleteOverrideMutateAsync = vi.fn().mockResolvedValue(undefined);
 let mockOverrides: ProjectIntegrationOverride[] = [];
+let mockWorkItemProviders: WorkItemProviderSummary[] = [];
+const createProviderMutateAsync = vi.fn().mockResolvedValue({ id: 41 });
+const updateProviderMutateAsync = vi.fn().mockResolvedValue({ id: 41 });
+const listTicketOptionsMutateAsync = vi.fn().mockResolvedValue({ task_id: "options-1" });
+let mockTicketOptionsStatus: TicketOptionsTaskStatus | undefined;
 
 vi.mock("../lib/queries", async () => ({
   isDastSyncInFlight: (await vi.importActual<typeof import("../lib/queries")>("../lib/queries")).isDastSyncInFlight,
   useManageableOrgs: () => ({ data: [{ id: 1, name: "Acme" }], isLoading: false }),
   useOrgIntegrations: () => ({ data: mockIntegrations, isLoading: false, isError: false }),
-  useWorkItemProviders: () => ({ data: [], isLoading: false, isError: false }),
+  useWorkItemProviders: () => ({ data: mockWorkItemProviders, isLoading: false, isError: false }),
   useProjectIntegrationOverrides: () => ({ data: mockOverrides }),
   useProjects: () => ({ data: mockProjects }),
   useOrganizationDastTargets: () => ({ data: mockDastTargets, isLoading: false }),
   useProjectDastBindings: () => ({ data: mockDastBindings, isLoading: false }),
   useDastOnboardingTasks: () => ({ data: [] }),
   useDastOnboardingReceipt: () => ({ data: undefined }),
-  useValidationStatus: (_id: number | null, taskId: string | null) => ({
-    data: taskId ? mockValidationStatus : undefined,
+  useTaskStatus: (statusUrl: string | null) => ({
+    data: statusUrl?.includes("/ticket-options/")
+      ? mockTicketOptionsStatus
+      : statusUrl?.startsWith("/api/integrations/")
+        ? mockValidationStatus
+        : undefined,
+    timedOut: false,
   }),
-  useWorkItemProviderValidationStatus: () => ({ data: undefined }),
 }));
 
 vi.mock("../lib/mutations", async () => ({
@@ -82,10 +104,11 @@ vi.mock("../lib/mutations", async () => ({
   useSyncDastCapabilities: () => ({ mutateAsync: syncCapabilitiesMutateAsync, isPending: false, variables: undefined }),
   useImportDastIntegration: () => ({ mutateAsync: importDastMutateAsync, reset: importDastReset, isPending: false }),
   useUpdateDastIntegrationOnboarding: () => ({ mutateAsync: updateDastMutateAsync, reset: updateDastReset, isPending: false }),
-  useCreateWorkItemProvider: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useUpdateWorkItemProvider: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useCreateWorkItemProvider: () => ({ mutateAsync: createProviderMutateAsync, isPending: false }),
+  useUpdateWorkItemProvider: () => ({ mutateAsync: updateProviderMutateAsync, isPending: false }),
   useDeleteWorkItemProvider: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useValidateWorkItemProvider: () => ({ mutateAsync: vi.fn(), isPending: false, variables: undefined }),
+  useListWorkItemProviderTicketOptions: () => ({ mutateAsync: listTicketOptionsMutateAsync, isPending: false }),
   useSetProjectIntegrationOverride: () => ({ mutateAsync: setOverrideMutateAsync, isPending: false }),
   useDeleteProjectIntegrationOverride: () => ({ mutateAsync: deleteOverrideMutateAsync, isPending: false }),
   useUpsertDastProjectBinding: () => ({ mutateAsync: upsertBindingMutateAsync, isPending: false }),
@@ -643,6 +666,169 @@ describe("OrgIntegrationsPage — source control, VPN, Claude and notification i
       config: { from_email: "security@example.test" },
       is_active: true,
       vpn_integration: null,
+    });
+  });
+});
+
+describe("OrgIntegrationsPage — ticket creation", () => {
+  const appsecJira: WorkItemProviderSummary = {
+    id: 41,
+    name: "AppSec Jira",
+    providerType: "JIRA",
+    providerTypeDisplay: "Jira",
+    baseUrl: "https://tracker.example.test",
+    syncEnabled: true,
+    hasToken: true,
+    vpnIntegrationId: null,
+    canCreateTickets: true,
+    ticketCreation: {
+      enabled: true,
+      project_key: "VULN",
+      issue_type: "Security Review",
+      priority_by_severity: { Critical: "Urgent" },
+      link_created_tickets: false,
+    },
+  };
+
+  function providerSection() {
+    return screen.getByText("Work Item Providers").closest("section")!;
+  }
+
+  /** The tracker offers ``issueTypes``; each issue type maps to its priorities, or null when it cannot be given one. */
+  function trackerOffers(issueTypes: string[], prioritiesByType: Record<string, string[] | null>) {
+    listTicketOptionsMutateAsync.mockImplementation(async ({ issueType }: { issueType: string }) => {
+      const priorities = prioritiesByType[issueType];
+      mockTicketOptionsStatus = {
+        state: "SUCCESS",
+        done: true,
+        issue_types: issueTypes,
+        priorities_for: issueType in prioritiesByType ? issueType : "",
+        priorities: priorities ?? [],
+        priority_settable: Boolean(priorities),
+        detail: "",
+      };
+      return { task_id: `options-${issueType || "types"}` };
+    });
+  }
+
+  async function chooseOption(container: HTMLElement, field: string, option: string) {
+    await chooseSelectOption(await within(container).findByRole("combobox", { name: field }), option);
+  }
+
+  beforeEach(() => {
+    installPopoverTestEnv();
+    mockIntegrations = [];
+    mockWorkItemProviders = [];
+    mockTicketOptionsStatus = undefined;
+    canManage = true;
+    vi.clearAllMocks();
+    listTicketOptionsMutateAsync.mockResolvedValue({ task_id: "options-1" });
+  });
+
+  afterEach(() => cleanup());
+
+  it("offers ticket creation only on a saved provider whose tracker can file tickets", () => {
+    mockWorkItemProviders = [
+      { ...appsecJira, id: 42, name: "Issues on GitHub", providerType: "GITHUB", canCreateTickets: false },
+    ];
+    renderPage();
+    const section = providerSection();
+
+    fireEvent.click(within(section).getByRole("button", { name: /add/i }));
+    expect(within(section).queryByLabelText(/Create a ticket for each new finding/)).not.toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("button", { name: /cancel/i }));
+
+    fireEvent.click(within(section).getByRole("button", { name: /edit/i }));
+    expect(within(section).queryByLabelText(/Create a ticket for each new finding/)).not.toBeInTheDocument();
+  });
+
+  it("files tickets as an issue type and with priorities chosen from the ones the tracker offers", async () => {
+    mockWorkItemProviders = [appsecJira];
+    trackerOffers(["Bug", "Task"], { Task: ["Blocker", "Major", "Minor"] });
+    renderPage();
+    const section = providerSection();
+    fireEvent.click(within(section).getByRole("button", { name: /edit/i }));
+    fireEvent.change(within(section).getByPlaceholderText("e.g. SEC"), { target: { value: "APPSEC" } });
+
+    fireEvent.click(within(section).getByRole("button", { name: "Load from tracker" }));
+    await chooseOption(section, "Issue type", "Task");
+    await waitFor(() =>
+      expect(listTicketOptionsMutateAsync).toHaveBeenLastCalledWith({ providerId: 41, projectKey: "APPSEC", issueType: "Task" }),
+    );
+    await chooseOption(section, "Critical", "Blocker");
+    await chooseOption(section, "High", "Major");
+    fireEvent.click(within(section).getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(updateProviderMutateAsync).toHaveBeenCalledTimes(1));
+    expect(updateProviderMutateAsync.mock.calls[0][0].payload.ticket_creation).toEqual({
+      enabled: true,
+      project_key: "APPSEC",
+      issue_type: "Task",
+      priority_by_severity: { Critical: "Blocker", High: "Major" },
+      link_created_tickets: false,
+    });
+  });
+
+  it("says when the tracker does not let the chosen issue type be given a priority", async () => {
+    mockWorkItemProviders = [appsecJira];
+    trackerOffers(["Bug", "Task"], { Task: null });
+    renderPage();
+    const section = providerSection();
+    fireEvent.click(within(section).getByRole("button", { name: /edit/i }));
+
+    fireEvent.click(within(section).getByRole("button", { name: "Load from tracker" }));
+    await chooseOption(section, "Issue type", "Task");
+
+    expect(
+      await within(section).findByText(/The tracker does not let Task issues be given a priority/),
+    ).toBeInTheDocument();
+    expect(within(section).queryByRole("combobox", { name: "Critical" })).not.toBeInTheDocument();
+  });
+
+  it("shows why the tracker could not list the project's options", async () => {
+    mockWorkItemProviders = [appsecJira];
+    mockTicketOptionsStatus = {
+      state: "SUCCESS",
+      done: true,
+      issue_types: [],
+      priorities_for: "",
+      priorities: [],
+      priority_settable: false,
+      detail: "Jira project 'APPSEC' is not available (HTTP 404).",
+    };
+    renderPage();
+    const section = providerSection();
+    fireEvent.click(within(section).getByRole("button", { name: /edit/i }));
+    fireEvent.change(within(section).getByPlaceholderText("e.g. SEC"), { target: { value: "APPSEC" } });
+
+    fireEvent.click(within(section).getByRole("button", { name: "Load from tracker" }));
+
+    await waitFor(() =>
+      expect(toastPush).toHaveBeenCalledWith("Jira project 'APPSEC' is not available (HTTP 404).", "error"),
+    );
+  });
+
+  it("shows a provider's stored ticket creation and saves it switched off", async () => {
+    mockWorkItemProviders = [appsecJira];
+    renderPage();
+    const section = providerSection();
+    fireEvent.click(within(section).getByRole("button", { name: /edit/i }));
+    expect(within(section).getByPlaceholderText("e.g. SEC")).toHaveValue("VULN");
+    expect(within(section).getByRole("combobox", { name: "Issue type" })).toHaveTextContent("Security Review");
+    expect(within(section).getByRole("combobox", { name: "Critical" })).toHaveTextContent("Urgent");
+
+    fireEvent.click(within(section).getByLabelText(/Create a ticket for each new finding/));
+    fireEvent.click(within(section).getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(updateProviderMutateAsync).toHaveBeenCalledTimes(1));
+    const { providerId, payload } = updateProviderMutateAsync.mock.calls[0][0];
+    expect(providerId).toBe(41);
+    expect(payload.ticket_creation).toEqual({
+      enabled: false,
+      project_key: "VULN",
+      issue_type: "Security Review",
+      priority_by_severity: { Critical: "Urgent" },
+      link_created_tickets: false,
     });
   });
 });

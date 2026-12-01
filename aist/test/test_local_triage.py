@@ -307,7 +307,7 @@ class PrepareAutoPushLocalTriageTests(AISTApiBase):
             patch("aist.tasks.ai.auto_push_to_ai_if_configured.delay", side_effect=auto_push_to_ai_if_configured.run),
             self.captureOnCommitCallbacks(execute=True),
         ):
-            after_upload_enrich_and_watch.run([len(finding_ids)], str(pipeline.id), [self.test_obj.id], "INFO")
+            after_upload_enrich_and_watch.run([len(finding_ids)], str(pipeline.id), "INFO")
 
         pipeline.refresh_from_db()
         self.assertEqual(pipeline.status, AISTStatus.PUSH_TO_AI)

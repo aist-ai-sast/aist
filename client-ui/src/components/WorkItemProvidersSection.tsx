@@ -11,20 +11,24 @@ import {
 import {
   useOrgIntegrations,
   useWorkItemProviders,
-  useWorkItemProviderValidationStatus,
+  type ValidationTaskStatus,
   type WorkItemProviderSummary,
 } from "../lib/queries";
+import { getRoute } from "../lib/routes";
+import { useTaskOutcome } from "../lib/useTaskOutcome";
+import { WORK_ITEM_PROVIDER_TYPES, type TicketCreation, type WorkItemProviderType } from "../types";
+import Checkbox from "./Checkbox";
 import { useToast } from "./ToastProvider";
 import SelectField from "./SelectField";
 import TextInput from "./TextInput";
 import PasswordField from "./PasswordField";
 import PermissionGate from "./PermissionGate";
+import { VpnRouteSelect } from "./OrgIntegrationDescriptors";
 import { TYPE_LABELS, SectionCard, AddButton, ResourceRow, SaveCancelButtons } from "./OrgIntegrationUI";
-
-const WI_PROVIDER_TYPES = ["JIRA", "YOUTRACK", "GITHUB", "GITLAB", "LINEAR", "AZURE_DEVOPS", "GENERIC"] as const;
+import TicketCreationFields, { EMPTY_TICKET_CREATION } from "./TicketCreationFields";
 
 type WIProviderFormState = {
-  provider_type: string;
+  provider_type: WorkItemProviderType;
   name: string;
   base_url: string;
   api_token: string;
@@ -32,6 +36,7 @@ type WIProviderFormState = {
   sync_enabled: boolean;
   is_active: boolean;
   vpn_integration: number | null;
+  ticket_creation: TicketCreation;
 };
 
 const EMPTY_WI_FORM: WIProviderFormState = {
@@ -43,7 +48,23 @@ const EMPTY_WI_FORM: WIProviderFormState = {
   sync_enabled: true,
   is_active: true,
   vpn_integration: null,
+  ticket_creation: EMPTY_TICKET_CREATION,
 };
+
+function formFromProvider(editing: WorkItemProviderSummary | null): WIProviderFormState {
+  if (!editing) return EMPTY_WI_FORM;
+  return {
+    provider_type: editing.providerType,
+    name: editing.name,
+    base_url: editing.baseUrl,
+    api_token: "",
+    jira_email: "",
+    sync_enabled: editing.syncEnabled,
+    is_active: true,
+    vpn_integration: editing.vpnIntegrationId,
+    ticket_creation: editing.ticketCreation,
+  };
+}
 
 function WorkItemProviderForm({
   orgId,
@@ -57,39 +78,10 @@ function WorkItemProviderForm({
   const toast = useToast();
   const createProvider = useCreateWorkItemProvider(orgId);
   const updateProvider = useUpdateWorkItemProvider(orgId);
-  const { data: orgIntegrations } = useOrgIntegrations(orgId);
-  const vpnOptions = (orgIntegrations ?? []).filter((i) => i.integration_type === "VPN" && i.is_active);
-
-  const [form, setForm] = useState<WIProviderFormState>(() =>
-    editing
-      ? {
-          provider_type: editing.providerType,
-          name: editing.name,
-          base_url: editing.baseUrl,
-          api_token: "",
-          jira_email: "",
-          sync_enabled: editing.syncEnabled,
-          is_active: true,
-          vpn_integration: editing.vpnIntegrationId,
-        }
-      : EMPTY_WI_FORM,
-  );
+  const [form, setForm] = useState<WIProviderFormState>(() => formFromProvider(editing));
 
   useEffect(() => {
-    setForm(
-      editing
-        ? {
-            provider_type: editing.providerType,
-            name: editing.name,
-            base_url: editing.baseUrl,
-            api_token: "",
-            jira_email: "",
-            sync_enabled: editing.syncEnabled,
-            is_active: true,
-            vpn_integration: editing.vpnIntegrationId,
-          }
-        : EMPTY_WI_FORM,
-    );
+    setForm(formFromProvider(editing));
   }, [editing]);
 
   async function handleSave() {
@@ -104,6 +96,13 @@ function WorkItemProviderForm({
     if (form.api_token.trim()) payload.api_token = form.api_token.trim();
     if (form.provider_type === "JIRA" && form.jira_email.trim()) {
       payload.provider_config = { jira_email: form.jira_email.trim() };
+    }
+    if (editing?.canCreateTickets) {
+      payload.ticket_creation = {
+        ...form.ticket_creation,
+        project_key: form.ticket_creation.project_key.trim(),
+        issue_type: form.ticket_creation.issue_type.trim(),
+      };
     }
     try {
       if (editing) {
@@ -132,8 +131,8 @@ function WorkItemProviderForm({
           <SelectField
             label="Type"
             value={form.provider_type}
-            onChange={(value) => setForm((prev) => ({ ...prev, provider_type: value }))}
-            options={WI_PROVIDER_TYPES.map((t) => ({ value: t, label: TYPE_LABELS[t] ?? t }))}
+            onChange={(value) => setForm((prev) => ({ ...prev, provider_type: value as WorkItemProviderType }))}
+            options={WORK_ITEM_PROVIDER_TYPES.map((t) => ({ value: t, label: TYPE_LABELS[t] ?? t }))}
             disabled={!!editing}
           />
         </div>
@@ -185,44 +184,30 @@ function WorkItemProviderForm({
             onChange={(e) => setForm((prev) => ({ ...prev, api_token: e.target.value }))}
           />
         </label>
-        <div className="sm:col-span-2">
-          <SelectField
-            label="VPN Integration"
-            value={form.vpn_integration !== null ? String(form.vpn_integration) : ""}
-            onChange={(value) =>
-              setForm((prev) => ({ ...prev, vpn_integration: value ? Number(value) : null }))
-            }
-            placeholder="None"
-            clearable
-            clearLabel="None"
-            options={vpnOptions.map((i) => ({ value: String(i.id), label: i.name }))}
-          />
-          {vpnOptions.length === 0 && (
-            <p className="mt-1 text-[11px] text-slate-500">
-              No active VPN integrations configured for this organization.
-            </p>
-          )}
-        </div>
+        <VpnRouteSelect
+          orgId={orgId}
+          value={form.vpn_integration}
+          onChange={(vpnIntegrationId) => setForm((prev) => ({ ...prev, vpn_integration: vpnIntegrationId }))}
+        />
         <div className="flex gap-6 sm:col-span-2">
-          <label className="flex items-center gap-2 text-xs text-slate-400">
-            <input
-              type="checkbox"
-              className="accent-brand-500"
-              checked={form.sync_enabled}
-              onChange={(e) => setForm((prev) => ({ ...prev, sync_enabled: e.target.checked }))}
-            />
-            Sync enabled
-          </label>
-          <label className="flex items-center gap-2 text-xs text-slate-400">
-            <input
-              type="checkbox"
-              className="accent-brand-500"
-              checked={form.is_active}
-              onChange={(e) => setForm((prev) => ({ ...prev, is_active: e.target.checked }))}
-            />
-            Active
-          </label>
+          <Checkbox
+            label="Sync enabled"
+            checked={form.sync_enabled}
+            onChange={(e) => setForm((prev) => ({ ...prev, sync_enabled: e.target.checked }))}
+          />
+          <Checkbox
+            label="Active"
+            checked={form.is_active}
+            onChange={(e) => setForm((prev) => ({ ...prev, is_active: e.target.checked }))}
+          />
         </div>
+        {editing?.canCreateTickets && (
+          <TicketCreationFields
+            providerId={editing.id}
+            value={form.ticket_creation}
+            onChange={(ticketCreation) => setForm((prev) => ({ ...prev, ticket_creation: ticketCreation }))}
+          />
+        )}
       </div>
       <SaveCancelButtons
         onSave={handleSave}
@@ -248,25 +233,29 @@ export default function WorkItemProvidersSection({ orgId }: { orgId: number }) {
   const providers = providersQuery.data ?? [];
   const editingProvider = providers.find((p) => p.id === editingId) ?? null;
 
-  const providerValidationStatus = useWorkItemProviderValidationStatus(
-    validatingProviderState?.providerId ?? null,
-    validatingProviderState?.taskId ?? null,
+  useTaskOutcome<ValidationTaskStatus>(
+    validatingProviderState
+      ? getRoute("work_item_provider_validate_status_url", {
+          provider_id: validatingProviderState.providerId,
+          task_id: validatingProviderState.taskId,
+        })
+      : null,
+    {
+      onDone: (data) => {
+        toast.push(
+          data.valid
+            ? "Provider credentials are valid."
+            : `Validation failed: ${data.detail || "Check provider configuration."}`,
+          data.valid ? "success" : "error",
+        );
+        setValidatingProviderState(null);
+      },
+      onTimeout: () => {
+        toast.push("Validation did not finish. Try again.", "error");
+        setValidatingProviderState(null);
+      },
+    },
   );
-
-  useEffect(() => {
-    if (!validatingProviderState) return;
-    const s = providerValidationStatus.data?.state;
-    if (s === "SUCCESS" || s === "FAILURE") {
-      const data = providerValidationStatus.data!;
-      toast.push(
-        data.valid
-          ? "Provider credentials are valid."
-          : `Validation failed: ${data.detail || "Check provider configuration."}`,
-        data.valid ? "success" : "error",
-      );
-      setValidatingProviderState(null);
-    }
-  }, [providerValidationStatus.data?.state]);
 
   async function handleDelete(provider: WorkItemProviderSummary) {
     if (!confirm(`Delete provider "${provider.name}"?`)) return;

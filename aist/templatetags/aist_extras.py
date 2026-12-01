@@ -9,7 +9,10 @@ from django import template
 from django.utils import timezone
 from django.utils.timesince import timesince
 
+from aist.action_runs import ActionRunStatus
+from aist.launch_data import PipelineLaunchData
 from aist.models import AISTStatus
+from aist.services.pipeline_actions import rerunnable_actions
 from aist.services.pipeline_lifecycle import is_terminal_pipeline_status, pipeline_elapsed
 
 if TYPE_CHECKING:
@@ -22,6 +25,13 @@ _STATUS_BADGE_CLASSES = {
     AISTStatus.FINISHED_WITH_WARNINGS: "bg-amber-500 text-dark",
 }
 _UNFINISHED_BADGE_CLASS = "bg-gray-500"
+_ACTION_RUN_BADGE_CLASSES = {
+    ActionRunStatus.PERFORMED: "badge-success",
+    ActionRunStatus.FAILED: "badge-danger",
+    ActionRunStatus.SKIPPED: "badge-secondary",
+    ActionRunStatus.STARTED: "badge-info",
+    ActionRunStatus.PENDING: "badge-warning",
+}
 
 
 class PanelHydrator(StrEnum):
@@ -111,6 +121,19 @@ def pipeline_status_badge(pipeline):
     return {
         "status": pipeline.status,
         "css_class": _STATUS_BADGE_CLASSES.get(pipeline.status, _UNFINISHED_BADGE_CLASS),
+    }
+
+
+@register.inclusion_tag("aist/_pipeline_action_runs.html")
+def pipeline_action_runs(pipeline):
+    """The pipeline's action runs, each with the badge class of its status, and a run-again control per action."""
+    return {
+        "pipeline": pipeline,
+        "runs": [
+            (run, _ACTION_RUN_BADGE_CLASSES[run.status])
+            for run in PipelineLaunchData(pipeline.launch_data).action_runs
+        ],
+        "rerunnable": rerunnable_actions(pipeline),
     }
 
 

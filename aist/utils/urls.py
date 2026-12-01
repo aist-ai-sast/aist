@@ -57,7 +57,18 @@ def get_public_base_url() -> str:
     return getattr(settings, "PUBLIC_BASE_URL", settings.SITE_URL)
 
 
+def public_url(path: str) -> str:
+    """The absolute URL of the site path ``path`` under the public base URL; ``path`` itself when none is set."""
+    base_url = get_public_base_url()
+    if not base_url:
+        return path
+    return urljoin(base_url.rstrip("/") + "/", path.lstrip("/"))
+
+
+def public_finding_url(finding_id: int) -> str:
+    """Absolute URL of the finding's page in the client portal."""
+    return public_url(reverse("client_finding_detail", kwargs={"finding_id": finding_id}))
+
+
 def build_callback_url(pipeline_id: str) -> str:
-    base = get_public_base_url()
-    path = reverse("aist_api:pipeline_callback", kwargs={"pipeline_id": str(pipeline_id)})
-    return urljoin(base + "/", path.lstrip("/"))
+    return public_url(reverse("aist_api:pipeline_callback", kwargs={"pipeline_id": str(pipeline_id)}))

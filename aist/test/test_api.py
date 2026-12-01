@@ -2072,7 +2072,15 @@ class AISTPipelineSummaryTests(AISTApiBase):
             id="pipe-sum",
             project=self.project,
             status=AISTStatus.FINISHED,
-            launch_data={"action_runs": [{"action_type": "export", "status": "performed"}]},
+            launch_data={"action_runs": [{
+                "key": "lc:5:FINISHED",
+                "action_type": "PUSH_TO_SLACK",
+                "trigger_status": "FINISHED",
+                "source": "launch_config",
+                "status": "performed",
+                "error": "",
+                "updated_at": "2026-11-30T10:00:00+00:00",
+            }]},
             project_version=self.hash_version,
         )
         self.pipeline.tests.add(self.test)

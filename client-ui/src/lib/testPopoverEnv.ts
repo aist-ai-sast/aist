@@ -1,4 +1,12 @@
-import { vi } from "vitest";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { expect, vi } from "vitest";
+
+/** Opens the SelectField ``select`` once it is enabled and picks the option named ``option``. */
+export async function chooseSelectOption(select: HTMLElement, option: string) {
+  await waitFor(() => expect(select).toBeEnabled());
+  fireEvent.click(select);
+  fireEvent.click(await screen.findByRole("option", { name: option }));
+}
 
 /**
  * jsdom lacks the layout APIs that Radix Popover and cmdk use to position a dropdown and

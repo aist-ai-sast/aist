@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from copy import deepcopy
 from datetime import datetime as dt
 
 from croniter import croniter
@@ -592,3 +593,12 @@ class AISTLaunchConfigAction(models.Model):
 
     def __str__(self) -> str:
         return f"Action({self.launch_config_id}:{self.action_type}@{self.trigger_status})"
+
+    def as_action_payload(self) -> dict:
+        """The action as a pipeline's launch snapshot stores it."""
+        return {
+            "id": str(self.pk),
+            "trigger_status": self.trigger_status,
+            "action_type": self.action_type,
+            "config": deepcopy(self.config or {}),
+        }

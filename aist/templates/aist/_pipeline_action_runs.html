@@ -1,0 +1,50 @@
+{% if runs or rerunnable %}
+    <div class="aist-section mb-3">
+        <div class="font-bold mb-2">
+            <i class="fa-solid fa-bolt mr-1"></i> Actions status
+        </div>
+        {% if runs %}
+            <div class="table-responsive">
+                <table class="table text-sm mb-0">
+                    <thead>
+                    <tr>
+                        <th>Source</th>
+                        <th>Type</th>
+                        <th>Trigger</th>
+                        <th>Status</th>
+                        <th>Updated</th>
+                        <th>Result</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    {% for a, badge_class in runs %}
+                        <tr>
+                            <td>{{ a.source|default:"-" }}</td>
+                            <td>{{ a.action_type|default:"-" }}</td>
+                            <td>{{ a.trigger_status|default:"-" }}</td>
+                            <td><span class="badge {{ badge_class }}">{{ a.status }}</span></td>
+                            <td>{{ a.updated_at|default:"-" }}</td>
+                            <td class="text-muted small">{% if a.error %}{{ a.error }}{% else %}{{ a.detail }}{% endif %}</td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+        {% if rerunnable %}
+            <div class="d-flex flex-wrap gap-2 mt-2">
+                {% for action in rerunnable %}
+                    <form method="post" action="{% url 'aist:pipeline_action_run' pipeline.id %}" style="display:inline;">
+                        {% csrf_token %}
+                        <input type="hidden" name="key" value="{{ action.key }}">
+                        <button class="btn btn-sm btn-outline-primary"
+                                {% if action.active %}disabled title="A run of this action is in progress"{% endif %}>
+                            Run {{ action.action_type }} ({{ action.source }}) again
+                        </button>
+                    </form>
+                {% endfor %}
+            </div>
+        {% endif %}
+    </div>
+    <hr class="my-3">
+{% endif %}

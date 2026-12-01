@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING
 from dojo.tools.generic.parser import GenericParser
 
 from aist.internal_upload import (
-    NO_EXCLUSION,
-    FindingExclusion,
+    NO_CHECKOUT,
     ImportConfig,
     RepoParams,
+    ScanCheckout,
     ensure_engagement,
     import_scan_file_via_default_importer,
 )
@@ -50,7 +50,7 @@ def import_report(
     lead,
     test_title: str | None = None,
     repo_params: RepoParams = NO_REPOSITORY,
-    exclusion: FindingExclusion = NO_EXCLUSION,
+    checkout: ScanCheckout = NO_CHECKOUT,
 ):
     """Import `report`, a file named `report_name`, into `engagement` and return the Test and its findings."""
     report_file = BytesIO(report)
@@ -63,7 +63,7 @@ def import_report(
         repo_params=repo_params,
         minimum_severity="Info",
         lead=lead,
-        exclusion=exclusion,
+        checkout=checkout,
     )
 
 
@@ -72,7 +72,7 @@ def import_generic_report(
     findings: list[dict],
     *,
     lead,
-    exclusion: FindingExclusion = NO_EXCLUSION,
+    checkout: ScanCheckout = NO_CHECKOUT,
 ):
     """Import `findings` as a Generic Findings Import report into `engagement`; return the Test and findings."""
     return import_report(
@@ -81,5 +81,5 @@ def import_generic_report(
         report_name="report.json",
         scan_type=GENERIC_SCAN_TYPE,
         lead=lead,
-        exclusion=exclusion,
+        checkout=checkout,
     )

@@ -20,67 +20,61 @@ from aist.models import (
     DastIntegrationValidationState,
     OrgIntegration,
     OrgIntegrationType,
+    WorkItemProvider,
 )
+from aist.task_reports import TaskPurpose, TaskReport, TaskSubject, ValidationOutcome
+from aist.work_items.creation import ticket_options
+from aist.work_items.validation import validate_provider
 
 logger = logging.getLogger(__name__)
 
 
-@shared_task(name="aist.tasks.validate.validate_work_item_provider", bind=True)
-def validate_work_item_provider(self, provider_id: int, async_user_id=None) -> dict:
+def _provider(provider_id: int) -> WorkItemProvider:
+    return WorkItemProvider.objects.select_related("vpn_integration", "vpn_integration__vpn_secret").get(pk=provider_id)
+
+
+@shared_task(name="aist.tasks.validate.validate_work_item_provider")
+def validate_work_item_provider(provider_id: int, async_user_id=None) -> dict:
     """
-    Run WorkItemProvider credential validation inside a Celery worker.
+    Validate a work-item provider in a worker, which can start the provider's VPN; return a report on the provider.
 
-    Runs in the worker process, which has Docker socket access needed for
-    VPN-routed validations (vpn_sidecar_context).  Returns {"valid": bool, "detail": str}.
-
-    _provider_id is embedded in both SUCCESS and FAILURE results so the status
-    endpoint can verify the task_id belongs to the expected provider and prevent
-    cross-task result disclosure.
+    A validation that cannot run fails the task.
     """
-    try:
-        from aist.models import WorkItemProvider  # noqa: PLC0415
-
-        provider = WorkItemProvider.objects.select_related("vpn_integration", "vpn_integration__vpn_secret").get(
-            pk=provider_id,
-        )
-        from aist.api.work_items import _validate_work_item_provider  # noqa: PLC0415
-
-        valid, detail = _validate_work_item_provider(provider)
-    except Exception:
-        self.update_state(
-            state="FAILURE",
-            meta={"_provider_id": provider_id},
-        )
-        raise
-    else:
-        return {"valid": valid, "detail": detail, "_provider_id": provider_id}
+    valid, detail = validate_provider(_provider(provider_id))
+    return TaskReport(
+        subject=TaskSubject(purpose=TaskPurpose.PROVIDER_VALIDATION, object_id=provider_id),
+        outcome=ValidationOutcome(valid=valid, detail=detail),
+    ).as_result()
 
 
-@shared_task(name="aist.tasks.validate.validate_integration", bind=True)
-def validate_integration(self, integration_id: int, async_user_id=None) -> dict:
+@shared_task(name="aist.tasks.validate.list_work_item_provider_ticket_options")
+def list_work_item_provider_ticket_options(
+    provider_id: int, project_key: str, issue_type: str = "", async_user_id=None,
+) -> dict:
     """
-    Run integration credential validation inside a Celery worker.
+    List the ticket options of the tracker project ``project_key`` in a worker, which can start the provider's VPN.
 
-    Runs in the worker process, which has Docker socket access needed for
-    VPN-routed validations (vpn_sidecar_context).  Returns {"valid": bool, "detail": str}.
-
-    _integration_id is embedded in both SUCCESS and FAILURE results so the status
-    endpoint can verify the task_id belongs to the expected integration and prevent
-    cross-task result disclosure.
+    Returns a report on the provider; a listing that cannot run fails the task.
     """
-    try:
-        integration = OrgIntegration.objects.select_related("vpn_integration", "vpn_secret").get(pk=integration_id)
-        valid, detail = integration_validation.validate_integration(integration)
-    except Exception:
-        # Store integration_id in FAILURE meta so the status endpoint can verify
-        # task ownership before returning any error details to the caller.
-        self.update_state(
-            state="FAILURE",
-            meta={"_integration_id": integration_id},
-        )
-        raise
-    else:
-        return {"valid": valid, "detail": detail, "_integration_id": integration_id}
+    return TaskReport(
+        subject=TaskSubject(purpose=TaskPurpose.PROVIDER_TICKET_OPTIONS, object_id=provider_id),
+        outcome=ticket_options(_provider(provider_id), project_key, issue_type),
+    ).as_result()
+
+
+@shared_task(name="aist.tasks.validate.validate_integration")
+def validate_integration(integration_id: int, async_user_id=None) -> dict:
+    """
+    Validate an integration in a worker, which can start the integration's VPN; return a report on the integration.
+
+    A validation that cannot run fails the task.
+    """
+    integration = OrgIntegration.objects.select_related("vpn_integration", "vpn_secret").get(pk=integration_id)
+    valid, detail = integration_validation.validate_integration(integration)
+    return TaskReport(
+        subject=TaskSubject(purpose=TaskPurpose.INTEGRATION_VALIDATION, object_id=integration_id),
+        outcome=ValidationOutcome(valid=valid, detail=detail),
+    ).as_result()
 
 
 @shared_task(name="aist.tasks.validate.validate_dast_integration", bind=True)

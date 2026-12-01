@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import logging
 import time
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from functools import partial
 
 from celery import shared_task
@@ -12,6 +15,7 @@ from dojo.finding.deduplication import do_dedupe_batch_task
 from dojo.models import Finding, Test
 from dojo.tasks import async_dupe_delete
 
+from aist.dedupe.evolution import annotate_line_fingerprints, run_evolution_dedup
 from aist.launch_data import PipelineLaunchData
 from aist.logging_transport import install_pipeline_logging
 from aist.models import (
@@ -50,13 +54,22 @@ def _chunked_ids(iterator, batch_size: int):
         yield batch
 
 
-def _dedup_deadlines(now):
-    """Return time thresholds used for stale/reconcile/max-wait decisions."""
-    return {
-        "stale": now - timedelta(seconds=DEDUP_STALE_TIMEOUT_S),
-        "reconcile": now - timedelta(seconds=DEDUP_RECONCILE_INTERVAL_S),
-        "max_wait": now - timedelta(seconds=DEDUP_MAX_WAIT_S),
-    }
+@dataclass(frozen=True)
+class DedupDeadlines:
+
+    """Moments before which deduplication progress counts as stale, a reconcile as due, and waiting as over."""
+
+    stale: datetime
+    reconcile: datetime
+    max_wait: datetime
+
+    @classmethod
+    def at(cls, now: datetime) -> DedupDeadlines:
+        return cls(
+            stale=now - timedelta(seconds=DEDUP_STALE_TIMEOUT_S),
+            reconcile=now - timedelta(seconds=DEDUP_RECONCILE_INTERVAL_S),
+            max_wait=now - timedelta(seconds=DEDUP_MAX_WAIT_S),
+        )
 
 
 def _progress_is_stale(prog: TestDeduplicationProgress, *, stale_deadline, reconcile_deadline) -> bool:
@@ -152,15 +165,19 @@ def _sleep_poll() -> None:
     time.sleep(DEDUP_POLL_SLEEP_S)
 
 
-def _process_remaining_dedup(
+def _hash_dedup_abandoned(
     *,
-    pipeline: AISTPipeline,
     pipeline_id: str,
     test_ids: list[int],
-    now,
-    deadlines: dict,
+    now: datetime,
+    deadlines: DedupDeadlines,
     logger,
 ) -> bool:
+    """
+    Whether to stop waiting for the tests' unfinished hash deduplication: its time or its retries ran out.
+
+    While it is still worth waiting, stalled tests are queued for reconciliation.
+    """
     progress_qs = (
         TestDeduplicationProgress.objects
         .filter(test_id__in=test_ids, deduplication_complete=False)
@@ -171,31 +188,29 @@ def _process_remaining_dedup(
     )
     progress_qs.filter(last_progress_at__isnull=True).update(last_progress_at=now)
 
-    has_max_wait_timeout = progress_qs.filter(started_at__lt=deadlines["max_wait"]).exists()
+    has_max_wait_timeout = progress_qs.filter(started_at__lt=deadlines.max_wait).exists()
     if has_max_wait_timeout:
         logger.error(
-            "Deduplication timeout reached; releasing pipeline (pipeline_id=%s).",
+            "Deduplication timeout reached; no longer waiting for it (pipeline_id=%s).",
             pipeline_id,
         )
-        _release_pipeline_after_dedup(pipeline.id)
         return True
 
     has_retries_exhausted = progress_qs.filter(
         reconcile_attempts__gte=DEDUP_RECONCILE_MAX_ATTEMPTS,
-        last_progress_at__lt=deadlines["stale"],
+        last_progress_at__lt=deadlines.stale,
     ).exists()
     if has_retries_exhausted:
         logger.error(
-            "Deduplication retries exhausted; releasing pipeline (pipeline_id=%s).",
+            "Deduplication retries exhausted; no longer waiting for it (pipeline_id=%s).",
             pipeline_id,
         )
-        _release_pipeline_after_dedup(pipeline.id)
         return True
 
     stale_ids = list(
         progress_qs
-        .filter(last_progress_at__lt=deadlines["stale"])
-        .exclude(last_reconcile_at__gt=deadlines["reconcile"])
+        .filter(last_progress_at__lt=deadlines.stale)
+        .exclude(last_reconcile_at__gt=deadlines.reconcile)
         .exclude(reconcile_attempts__gte=DEDUP_RECONCILE_MAX_ATTEMPTS)
         .values_list("test_id", flat=True),
     )
@@ -208,52 +223,14 @@ def _process_remaining_dedup(
     return False
 
 
-def _process_duplicate_cleanup(
-    *,
-    pipeline: AISTPipeline,
-    pipeline_id: str,
-    test_ids: list[int],
-    deadlines: dict,
-    logger,
-    last_duplicate_delete_trigger_at: float | None,
-) -> tuple[bool, float | None, bool]:
-    has_duplicates = Finding.objects.filter(test_id__in=test_ids, duplicate=True).exists()
-    if not has_duplicates:
-        return False, last_duplicate_delete_trigger_at, False
-
-    now_ts = time.time()
-    should_trigger_delete = (
-        last_duplicate_delete_trigger_at is None
-        or (now_ts - last_duplicate_delete_trigger_at) >= DEDUP_DUPLICATE_DELETE_TRIGGER_INTERVAL_S
-    )
-    if should_trigger_delete:
-        async_dupe_delete.delay()
-        last_duplicate_delete_trigger_at = now_ts
-
-    progress_qs = TestDeduplicationProgress.objects.filter(test_id__in=test_ids)
-    has_max_wait_timeout = progress_qs.filter(started_at__lt=deadlines["max_wait"]).exists()
-    if has_max_wait_timeout:
-        logger.error(
-            "Duplicate cleanup timeout reached; releasing pipeline (pipeline_id=%s).",
-            pipeline_id,
-        )
-        _release_pipeline_after_dedup(pipeline.id)
-        return True, last_duplicate_delete_trigger_at, True
-
-    return False, last_duplicate_delete_trigger_at, True
-
-
 @shared_task(bind=True)
 def watch_deduplication(self, pipeline_id: str, log_level, async_user_id=None) -> None:
     """
-    Monitor deduplication progress and finalise the pipeline.
+    Hold the pipeline in WAITING_DEDUPLICATION_TO_FINISH until every deduplication of its findings is done.
 
-    This task polls the ``Test`` model to determine when all imported
-    tests have completed deduplication.  Once deduplication is
-    finished the pipeline is marked as awaiting AI results and then
-    immediately set to finished. Long running polling inside a
-    Celery task is acceptable here because we perform a short sleep
-    between checks and exit when complete.
+    Once hash deduplication of the imported tests completes (or is given up on), the findings are correlated
+    with earlier findings at the same line of code, the duplicates both steps marked are deleted, and the
+    pipeline is released to the tail its findings support. Polling sleeps between checks.
     """
     pipeline = AISTPipeline.objects.get(id=pipeline_id)
 
@@ -266,10 +243,8 @@ def watch_deduplication(self, pipeline_id: str, log_level, async_user_id=None) -
     test_ids = list(pipeline.tests.values_list("id", flat=True))
     _ensure_dedup_tracking_rows(test_ids)
 
-    # Poll until all deduplication flags are true.
-    # The watcher does not "do work" itself: it only triggers reconcile when progress stalls.
     try:
-        _poll_dedup_until_done(pipeline, pipeline_id, test_ids, logger)
+        _poll_dedup_until_done(pipeline, test_ids, logger)
     except Exception:
         logger.exception(
             "Exception while waiting for deduplication to finish (pipeline_id=%s)", pipeline_id,
@@ -277,55 +252,78 @@ def watch_deduplication(self, pipeline_id: str, log_level, async_user_id=None) -
         finish_pipeline(pipeline_id, degraded=True)
 
 
-def _poll_dedup_until_done(pipeline, pipeline_id: str, test_ids: list[int], logger) -> None:
-    last_duplicate_delete_trigger_at: float | None = None
-    while True:
-        # Reload pipeline to capture any manual status change
-        pipeline.refresh_from_db()
-        # Exit early if status moved away from WAITING_DEDUPLICATION_TO_FINISH.
-        # This handles both terminal statuses (user stopped the pipeline) and the
-        # case where a concurrent watch_deduplication instance already called
-        # _release_pipeline_after_dedup and transitioned to FINDING_POSTPROCESSING.
-        if pipeline.status != AISTStatus.WAITING_DEDUPLICATION_TO_FINISH:
-            return
+def _still_in_dedup_window(pipeline: AISTPipeline) -> bool:
+    """
+    Whether the pipeline still waits for deduplication.
+
+    It leaves the window when it is stopped, or when a concurrent watcher of the same pipeline released it.
+    """
+    pipeline.refresh_from_db(fields=["status"])
+    return pipeline.status == AISTStatus.WAITING_DEDUPLICATION_TO_FINISH
+
+
+def _wait_for_hash_dedup(pipeline: AISTPipeline, test_ids: list[int], logger) -> bool:
+    """Wait until hash deduplication of the tests completes or is given up on; False if the pipeline left first."""
+    while _still_in_dedup_window(pipeline):
+        if not AISTTestMeta.objects.filter(test_id__in=test_ids, deduplication_complete=False).exists():
+            return True
         now = timezone.now()
-        deadlines = _dedup_deadlines(now)
+        if _hash_dedup_abandoned(
+            pipeline_id=pipeline.id, test_ids=test_ids, now=now, deadlines=DedupDeadlines.at(now), logger=logger,
+        ):
+            return True
+        _sleep_poll()
+    return False
 
-        # Query for tests still undergoing deduplication
-        remaining = AISTTestMeta.objects.filter(
-            test_id__in=test_ids,
-            deduplication_complete=False,
-        ).count()
-        if remaining > 0:
-            should_stop = _process_remaining_dedup(
-                pipeline=pipeline,
-                pipeline_id=pipeline_id,
-                test_ids=test_ids,
-                now=now,
-                deadlines=deadlines,
-                logger=logger,
-            )
-            if should_stop:
-                return
-            _sleep_poll()
-            continue
 
-        should_stop, last_duplicate_delete_trigger_at, has_duplicates = _process_duplicate_cleanup(
-            pipeline=pipeline,
-            pipeline_id=pipeline_id,
-            test_ids=test_ids,
-            deadlines=deadlines,
-            logger=logger,
-            last_duplicate_delete_trigger_at=last_duplicate_delete_trigger_at,
-        )
-        if should_stop:
-            return
-        if has_duplicates:
-            _sleep_poll()
-            continue
+def _correlate_by_source(pipeline: AISTPipeline, test_ids: list[int], logger) -> None:
+    """
+    Mark the pipeline's findings that repeat an earlier finding at the same line of code as its duplicates.
 
-        _release_pipeline_after_dedup(pipeline.id)
+    A pipeline whose findings have no source tree skips this. A failure is logged and the pipeline continues, as
+    it does without a match.
+    """
+    if not PipelineLaunchData(pipeline.launch_data).finding_postprocessing:
         return
+    try:
+        finding_ids = list(
+            Finding.objects.filter(test_id__in=test_ids, duplicate=False).values_list("id", flat=True),
+        )
+        annotate_line_fingerprints(finding_ids, pipeline.source_root)
+        run_evolution_dedup(pipeline_id=pipeline.id, test_ids=test_ids, logger=logger)
+    except Exception:
+        logger.exception("Evolution dedup failed (pipeline_id=%s); continuing.", pipeline.id)
+
+
+def _wait_for_duplicate_cleanup(pipeline: AISTPipeline, test_ids: list[int], logger) -> None:
+    """
+    Have the marked duplicates deleted, then release the pipeline.
+
+    Deletion is requested at most once per interval. When the wait runs out, the pipeline is released with the
+    duplicates still present.
+    """
+    last_delete_request: float | None = None
+    while _still_in_dedup_window(pipeline):
+        if not Finding.objects.filter(test_id__in=test_ids, duplicate=True).exists():
+            _release_pipeline_after_dedup(pipeline.id)
+            return
+        now_ts = time.time()
+        if last_delete_request is None or now_ts - last_delete_request >= DEDUP_DUPLICATE_DELETE_TRIGGER_INTERVAL_S:
+            async_dupe_delete.delay()
+            last_delete_request = now_ts
+        max_wait = DedupDeadlines.at(timezone.now()).max_wait
+        if TestDeduplicationProgress.objects.filter(test_id__in=test_ids, started_at__lt=max_wait).exists():
+            logger.error("Duplicate cleanup timeout reached; releasing pipeline (pipeline_id=%s).", pipeline.id)
+            _release_pipeline_after_dedup(pipeline.id)
+            return
+        _sleep_poll()
+
+
+def _poll_dedup_until_done(pipeline: AISTPipeline, test_ids: list[int], logger) -> None:
+    if not _wait_for_hash_dedup(pipeline, test_ids, logger):
+        return
+    _correlate_by_source(pipeline, test_ids, logger)
+    _wait_for_duplicate_cleanup(pipeline, test_ids, logger)
 
 
 @shared_task(
@@ -359,7 +357,7 @@ def reconcile_deduplication(
     processed = 0
     requeued = 0
     now = timezone.now()
-    deadlines = _dedup_deadlines(now)
+    deadlines = DedupDeadlines.at(now)
 
     # Fetch candidate Tests; optionally restrict to specific test_ids.
     metas_qs = AISTTestMeta.objects.filter(deduplication_complete=False)
@@ -413,8 +411,8 @@ def reconcile_deduplication(
             if stale_only:
                 if not _progress_is_stale(
                     locked_prog,
-                    stale_deadline=deadlines["stale"],
-                    reconcile_deadline=deadlines["reconcile"],
+                    stale_deadline=deadlines.stale,
+                    reconcile_deadline=deadlines.reconcile,
                 ):
                     processed += 1
                     continue

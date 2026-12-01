@@ -2,7 +2,7 @@ import json
 
 from django.test import SimpleTestCase
 
-from aist.api.org_integrations import DastOnboardingBundleSerializer
+from aist.api.dast_integrations import DastOnboardingBundleSerializer
 from aist.integrations.dast_config import DastConfigError, DastOnboardingBundle
 
 TOKEN = "pub_aist.secretvaluevaluevalue"  # noqa: S105

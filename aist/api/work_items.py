@@ -1,34 +1,72 @@
 from __future__ import annotations
 
-import logging
-import uuid
 from urllib.parse import urlparse
 
-from celery.result import AsyncResult
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.shortcuts import get_object_or_404
 from dojo.models import Finding
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 
 from aist.api.common import VpnLinkField
 from aist.api.schema import AISTApiTag
 from aist.authz import Action, AISTAPIView, ResourcePolicy, queryset_for_action
 from aist.models import (
     Organization,
+    TicketCreationSettings,
     WorkItemLink,
     WorkItemProvider,
     WorkItemProviderType,
     WorkItemStatusCategory,
 )
+from aist.task_reports import TASK_FAILED_DETAIL, VALIDATION_FAILED, TaskPurpose, TaskSubject, read_task_report
+from aist.tasks.validate import list_work_item_provider_ticket_options, validate_work_item_provider
 from aist.tasks.work_items import sync_work_item_link, sync_work_item_provider
-from aist.work_items.backends import get_backend
-
-logger = logging.getLogger(__name__)
+from aist.work_items.backends.registry import creates_issues
+from aist.work_items.creation import TicketOptions
 
 # ---------------------------------------------------------------------------
 # Serializers
 # ---------------------------------------------------------------------------
+
+
+def _project_key_field(**kwargs) -> serializers.RegexField:
+    return serializers.RegexField(
+        r"^[A-Z][A-Z0-9_]*$",
+        max_length=64,
+        error_messages={"invalid": "Use the tracker's project key, e.g. SI."},
+        **kwargs,
+    )
+
+
+class TicketCreationSettingsSerializer(serializers.ModelSerializer):
+
+    """Whether and where the provider files a ticket for each eligible finding of a finished pipeline."""
+
+    project_key = _project_key_field(required=False, allow_blank=True)
+    issue_type = serializers.CharField(max_length=255, required=False, allow_blank=True, trim_whitespace=True)
+    priority_by_severity = serializers.DictField(
+        child=serializers.CharField(max_length=255, allow_blank=True, trim_whitespace=True),
+        required=False,
+    )
+
+    class Meta:
+        model = TicketCreationSettings
+        fields = ["enabled", "project_key", "issue_type", "priority_by_severity", "link_created_tickets"]
+
+    def validate_priority_by_severity(self, value: dict[str, str]) -> dict[str, str]:
+        """A severity given no priority is left out: its tickets keep the tracker's default."""
+        return {severity: priority for severity, priority in value.items() if priority}
+
+
+class TicketOptionsRequestSerializer(serializers.Serializer):
+
+    """The tracker project, and optionally its issue type, whose ticket options to list."""
+
+    project_key = _project_key_field()
+    issue_type = serializers.CharField(max_length=255, required=False, allow_blank=True, trim_whitespace=True)
 
 
 class WorkItemProviderSerializer(serializers.ModelSerializer):
@@ -47,12 +85,19 @@ class WorkItemProviderSerializer(serializers.ModelSerializer):
     has_token = serializers.SerializerMethodField(
         help_text="True when an API token is stored (token value is never returned).",
     )
+    can_create_tickets = serializers.SerializerMethodField(
+        help_text="True when the provider type's tracker integration can file tickets.",
+    )
 
     # VPN integration FK — nullable, must belong to the same organization
     vpn_integration = VpnLinkField(
         allow_null=True,
         required=False,
         help_text="Optional active VPN OrgIntegration (type=VPN) of the same organization required to reach this provider.",
+    )
+    ticket_creation = TicketCreationSettingsSerializer(
+        required=False,
+        help_text="Ticket creation for findings of finished pipelines; off by default.",
     )
 
     class Meta:
@@ -66,10 +111,12 @@ class WorkItemProviderSerializer(serializers.ModelSerializer):
             "base_url",
             "api_token",
             "has_token",
+            "can_create_tickets",
             "provider_config",
             "sync_enabled",
             "is_active",
             "vpn_integration",
+            "ticket_creation",
             "created",
             "updated",
         ]
@@ -78,11 +125,57 @@ class WorkItemProviderSerializer(serializers.ModelSerializer):
     def get_has_token(self, obj) -> bool:
         return bool(obj.api_token)
 
+    @staticmethod
+    def _stored_ticket_creation(provider: WorkItemProvider | None) -> TicketCreationSettings:
+        if provider is not None and provider.pk:
+            stored = TicketCreationSettings.objects.filter(provider=provider).first()
+            if stored is not None:
+                return stored
+        return TicketCreationSettings(provider=provider)
+
+    def get_can_create_tickets(self, obj) -> bool:
+        return creates_issues(obj.provider_type)
+
+    def validate(self, attrs):
+        """Ticket creation stays enabled only on a provider type that creates tickets, whichever of the two changes."""
+        attrs = super().validate(attrs)
+        requested = attrs.get("ticket_creation") or {}
+        merged = self._stored_ticket_creation(self.instance)
+        for field_name, value in requested.items():
+            setattr(merged, field_name, value)
+        provider_type = attrs.get("provider_type") or getattr(self.instance, "provider_type", "")
+        if merged.enabled and not creates_issues(provider_type):
+            raise serializers.ValidationError({"ticket_creation": "This provider type cannot create tickets."})
+        try:
+            merged.clean()
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"ticket_creation": exc.messages}) from exc
+        return attrs
+
+    def _save_ticket_creation(self, provider: WorkItemProvider, requested: dict | None) -> None:
+        if requested is None:
+            return
+        TicketCreationSettings.objects.update_or_create(provider=provider, defaults=requested)
+
+    def create(self, validated_data):
+        requested = validated_data.pop("ticket_creation", None)
+        provider = super().create(validated_data)
+        self._save_ticket_creation(provider, requested)
+        return provider
+
     def update(self, instance, validated_data):
         # On PATCH: if api_token is not provided at all, keep existing value
         if "api_token" not in self.initial_data:
             validated_data.pop("api_token", None)
-        return super().update(instance, validated_data)
+        requested = validated_data.pop("ticket_creation", None)
+        provider = super().update(instance, validated_data)
+        self._save_ticket_creation(provider, requested)
+        return provider
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["ticket_creation"] = TicketCreationSettingsSerializer(self._stored_ticket_creation(instance)).data
+        return data
 
 
 class WorkItemLinkSerializer(serializers.ModelSerializer):
@@ -354,28 +447,6 @@ class WorkItemProviderDetailAPI(AISTAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-def _validate_work_item_provider(provider: WorkItemProvider) -> tuple[bool, str]:
-    """
-    Run credential validation for a WorkItemProvider, routing through VPN when configured.
-
-    Called by the validate_work_item_provider Celery task (runs in the worker
-    process which has Docker socket access for vpn_sidecar_context).
-    Returns (valid, detail) — never raises.
-    """
-    execution_id = f"wip-validate-{provider.pk}-{uuid.uuid4().hex[:8]}"
-    try:
-        backend = get_backend(provider)
-        with backend.scoped_context(execution_id=execution_id) as b:
-            valid = b.validate_credentials()
-            detail = "" if valid else "Credentials are invalid or connectivity check failed."
-            return valid, detail
-    except NotImplementedError:
-        return False, "This provider type does not support credential validation."
-    except Exception as exc:
-        logger.exception("WorkItemProvider[%s] validation error", provider.pk)
-        return False, f"Validation failed ({type(exc).__name__}) — see server logs."
-
-
 class WorkItemProviderValidateAPI(AISTAPIView):
 
     """
@@ -397,8 +468,6 @@ class WorkItemProviderValidateAPI(AISTAPIView):
     )
     def post(self, request, provider_id: int):
         provider = self.resolve(pk=provider_id)
-        from aist.tasks.validate import validate_work_item_provider  # noqa: PLC0415
-
         result = validate_work_item_provider.delay(provider.pk)
         return Response({"task_id": result.id}, status=status.HTTP_202_ACCEPTED)
 
@@ -408,9 +477,8 @@ class WorkItemProviderValidateStatusAPI(AISTAPIView):
     """
     GET /work-item-providers/<provider_id>/validate/<task_id>/
 
-    Polls the result of a validation task dispatched by WorkItemProviderValidateAPI.
-    Embeds provider_id in the task result so cross-task result disclosure is prevented:
-    a task_id that belongs to a different provider returns PENDING.
+    Polls the result of a validation task dispatched by WorkItemProviderValidateAPI; a task_id of another provider
+    or another kind of task reads as PENDING.
     """
 
     authz = ResourcePolicy(resource=WorkItemProvider, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
@@ -423,6 +491,7 @@ class WorkItemProviderValidateStatusAPI(AISTAPIView):
                 "type": "object",
                 "properties": {
                     "state": {"type": "string"},
+                    "done": {"type": "boolean"},
                     "valid": {"type": "boolean", "nullable": True},
                     "detail": {"type": "string"},
                 },
@@ -430,19 +499,80 @@ class WorkItemProviderValidateStatusAPI(AISTAPIView):
         },
     )
     def get(self, request, provider_id: int, task_id: str):
-        self.resolve(pk=provider_id)
-        ar = AsyncResult(task_id)
-        if ar.state == "SUCCESS":
-            result = ar.result or {}
-            if result.get("_provider_id") != provider_id:
-                return Response({"state": "PENDING", "valid": None, "detail": ""})
-            return Response({"state": "SUCCESS", "valid": result["valid"], "detail": result["detail"]})
-        if ar.state == "FAILURE":
-            meta = ar.result if isinstance(ar.result, dict) else {}
-            if meta.get("_provider_id") != provider_id:
-                return Response({"state": "PENDING", "valid": None, "detail": ""})
-            return Response({"state": "FAILURE", "valid": False, "detail": "Validation failed — see server logs."})
-        return Response({"state": ar.state, "valid": None, "detail": ""})
+        provider = self.resolve(pk=provider_id)
+        subject = TaskSubject(purpose=TaskPurpose.PROVIDER_VALIDATION, object_id=provider.pk)
+        return Response(read_task_report(task_id, subject, VALIDATION_FAILED).body())
+
+
+class WorkItemProviderTicketOptionsAPI(AISTAPIView):
+
+    """
+    POST /work-item-providers/<provider_id>/ticket-options/
+
+    Dispatches listing what a ticket in a tracker project may be — its issue types and, for a given issue type,
+    its priorities — to a Celery worker (which has Docker socket access for VPN-routed calls). Returns 202 with
+    a task_id to poll.
+    """
+
+    # Each listing reaches the tenant-supplied tracker URL; bound how often one actor can drive that.
+    throttle_scope = "aist_tracker_probe"
+    throttle_classes = [ScopedRateThrottle]
+
+    authz = ResourcePolicy(resource=WorkItemProvider, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
+
+    @extend_schema(
+        tags=[AISTApiTag.WORK_ITEMS],
+        summary="List the ticket options of a tracker project (async)",
+        request=TicketOptionsRequestSerializer,
+        responses={
+            202: {"type": "object", "properties": {"task_id": {"type": "string"}}},
+        },
+    )
+    def post(self, request, provider_id: int):
+        provider = self.resolve(pk=provider_id)
+        serializer = TicketOptionsRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not creates_issues(provider.provider_type):
+            return Response({"detail": "This provider type does not file tickets."}, status=status.HTTP_400_BAD_REQUEST)
+        result = list_work_item_provider_ticket_options.delay(
+            provider.pk, serializer.validated_data["project_key"], serializer.validated_data.get("issue_type", ""),
+        )
+        return Response({"task_id": result.id}, status=status.HTTP_202_ACCEPTED)
+
+
+class WorkItemProviderTicketOptionsStatusAPI(AISTAPIView):
+
+    """
+    GET /work-item-providers/<provider_id>/ticket-options/<task_id>/
+
+    Polls the result of a listing dispatched by WorkItemProviderTicketOptionsAPI; a task_id of another provider
+    reads as PENDING.
+    """
+
+    authz = ResourcePolicy(resource=WorkItemProvider, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
+
+    @extend_schema(
+        tags=[AISTApiTag.WORK_ITEMS],
+        summary="Poll a ticket options listing",
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "state": {"type": "string"},
+                    "done": {"type": "boolean"},
+                    "issue_types": {"type": "array", "items": {"type": "string"}},
+                    "priorities_for": {"type": "string"},
+                    "priorities": {"type": "array", "items": {"type": "string"}},
+                    "priority_settable": {"type": "boolean"},
+                    "detail": {"type": "string"},
+                },
+            },
+        },
+    )
+    def get(self, request, provider_id: int, task_id: str):
+        provider = self.resolve(pk=provider_id)
+        subject = TaskSubject(purpose=TaskPurpose.PROVIDER_TICKET_OPTIONS, object_id=provider.pk)
+        return Response(read_task_report(task_id, subject, TicketOptions(detail=TASK_FAILED_DETAIL)).body())
 
 
 class WorkItemProviderSyncAPI(AISTAPIView):

@@ -187,18 +187,24 @@ function SecretTokenField({
   );
 }
 
-/** Routes the integration's traffic through one of the organization's active VPN integrations. */
-function VpnRouteField({ orgId, form, setForm }: IntegrationFieldsProps) {
+/** Chooses one of the organization's active VPN integrations to route traffic through, or none. */
+export function VpnRouteSelect({
+  orgId,
+  value,
+  onChange,
+}: {
+  orgId: number;
+  value: number | null;
+  onChange: (vpnIntegrationId: number | null) => void;
+}) {
   const { data: orgIntegrations } = useOrgIntegrations(orgId);
   const vpnOptions = (orgIntegrations ?? []).filter((i) => i.integration_type === "VPN" && i.is_active);
   return (
     <div className="sm:col-span-2">
       <SelectField
         label="VPN Integration"
-        value={form.vpn_integration !== null ? String(form.vpn_integration) : ""}
-        onChange={(value) =>
-          setForm((prev) => ({ ...prev, vpn_integration: value ? Number(value) : null }))
-        }
+        value={value !== null ? String(value) : ""}
+        onChange={(next) => onChange(next ? Number(next) : null)}
         placeholder="None (direct connection)"
         clearable
         clearLabel="None (direct connection)"
@@ -210,6 +216,17 @@ function VpnRouteField({ orgId, form, setForm }: IntegrationFieldsProps) {
         </p>
       )}
     </div>
+  );
+}
+
+/** Routes the integration's traffic through one of the organization's active VPN integrations. */
+function VpnRouteField({ orgId, form, setForm }: IntegrationFieldsProps) {
+  return (
+    <VpnRouteSelect
+      orgId={orgId}
+      value={form.vpn_integration}
+      onChange={(vpnIntegrationId) => setForm((prev) => ({ ...prev, vpn_integration: vpnIntegrationId }))}
+    />
   );
 }
 

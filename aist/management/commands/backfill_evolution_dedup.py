@@ -35,7 +35,7 @@ from django.db.models import Exists, OuterRef
 from dojo.models import DojoMeta, Finding
 
 from aist.dedupe.custom import SUPPORTED_SCAN_TYPES
-from aist.dedupe.evolution import AIST_LHASH_META_NAME, line_fingerprint, run_evolution_dedup
+from aist.dedupe.evolution import AIST_LHASH_META_NAME, run_evolution_dedup, store_line_fingerprints
 from aist.integrations import egress
 from aist.integrations.scm_errors import ScmFetchError
 from aist.link_builder import SOURCEFILE_LINK_META_NAME, LinkBuilder
@@ -195,27 +195,8 @@ class Command(BaseCommand):
                 continue
             groups[parsed].append((fid, line))
 
-        annotated = 0
-        skipped_fetch = 0
-        skipped_blank = 0
-
-        for (pv_id, subpath), members in groups.items():
-            lines = _fetch_file_lines(pv_id, subpath)
-            if lines is None:
-                skipped_fetch += len(members)
-                continue
-
-            to_create = []
-            for fid, line in members:
-                fingerprint = line_fingerprint(lines, line)
-                if fingerprint is None:
-                    skipped_blank += 1
-                    continue
-                to_create.append(DojoMeta(name=AIST_LHASH_META_NAME, value=fingerprint, finding_id=fid))
-
-            if to_create and not dry_run:
-                DojoMeta.objects.bulk_create(to_create, ignore_conflicts=True)
-            annotated += len(to_create)
+        tally = store_line_fingerprints(groups, lambda key: _fetch_file_lines(*key), dry_run=dry_run)
+        annotated, skipped_fetch, skipped_blank = tally.fingerprinted, tally.unreadable, tally.blank
 
         self._out(
             f"annotate: done  "

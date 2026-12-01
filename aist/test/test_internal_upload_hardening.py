@@ -15,7 +15,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from dojo.models import Finding, Product, Product_Type
 
-from aist.internal_upload import NO_EXCLUSION, upload_results_internal
+from aist.internal_upload import NO_CHECKOUT, upload_results_internal
 from aist.test.agent_analyzer_import import write_analyzers_yaml
 from aist.test.analyzer_catalog import write_analyzers_config
 from aist.test.scan_import_helpers import (
@@ -93,7 +93,7 @@ class AnalyzerReportImportFailureTests(TestCase):
             output_dir=str(self.work_dir),
             product=self.product,
             repo_path=str(self.work_dir),
-            exclusion=NO_EXCLUSION,
+            checkout=NO_CHECKOUT,
             logger=logging.getLogger(__name__),
         )
 

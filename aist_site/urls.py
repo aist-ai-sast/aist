@@ -13,12 +13,12 @@ from aist_site.openapi import build_schema_custom_settings
 urlpatterns = [
     path(
         "",
-        RedirectView.as_view(url="/dashboard", permanent=False),
+        RedirectView.as_view(pattern_name="client_dashboard", permanent=False),
     ),
     path(
         "dashboard",
         client_portal_index,
-        name="dashboard",
+        name="client_dashboard",
     ),
     path(
         "findings",
@@ -29,6 +29,14 @@ urlpatterns = [
         "findings/",
         client_portal_index,
     ),
+    path("findings/<int:finding_id>", client_portal_index, name="client_finding_detail"),
+    path("products", client_portal_index, name="client_products"),
+    path("pipelines", client_portal_index, name="client_pipelines"),
+    path("calendar", client_portal_index, name="client_calendar"),
+    path("search", client_portal_index, name="client_search"),
+    path("settings", client_portal_index, name="client_settings"),
+    path("integrations", client_portal_index, name="client_integrations"),
+    path("users", client_portal_index, name="client_users"),
     path("aist-admin/aist/", include(("aist.urls", "aist"), namespace="aist")),
     path("aist-admin/api/v2/aist/", include("aist.admin_api_urls")),
     path("aist/github_hook/", AsyncWebhookView.as_view(), name="aist_github_hook_public"),

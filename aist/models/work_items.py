@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-from dojo.models import Finding
+from dojo.models import SEVERITIES, Finding
 from encrypted_model_fields.fields import EncryptedCharField
 
 from aist.models.organizations import Organization, vpn_link_violations
@@ -26,8 +26,8 @@ class WorkItemProvider(models.Model):
     """
     Connection to an external issue tracker, scoped to an Organization.
 
-    Credentials are stored encrypted. ``provider_config`` holds non-secret
-    settings (default project key, field mappings, labels, …).
+    Credentials are stored encrypted. ``provider_config`` holds the non-secret settings the provider type's
+    backend reads, such as the Jira account email or the GitLab project id.
 
     When ``sync_enabled=False`` the provider is "manual-only": links can be
     created and displayed but status is never fetched automatically.
@@ -47,7 +47,6 @@ class WorkItemProvider(models.Model):
     )
     # Encrypted PAT / API token. GENERIC providers leave this blank.
     api_token = EncryptedCharField(max_length=2048, blank=True, default="")
-    # Non-secret configuration: {"default_project_key": "SEC", "labels": ["aist"]}
     provider_config = models.JSONField(default=dict, blank=True)
     sync_enabled = models.BooleanField(
         default=False,
@@ -82,6 +81,47 @@ class WorkItemProvider(models.Model):
         violations = vpn_link_violations(self.vpn_integration, organization_id=self.organization_id)
         if violations:
             raise ValidationError({"vpn_integration": violations[0].label})
+
+
+class TicketCreationSettings(models.Model):
+
+    """
+    Whether and where a provider files a ticket for each eligible finding when a pipeline of its organization finishes.
+
+    ``priority_by_severity`` names, per finding severity, the tracker priority its ticket is given; a severity it
+    does not name leaves the ticket at the tracker's default priority. ``link_created_tickets`` decides whether a
+    created ticket is also linked to its finding as a work item.
+    """
+
+    provider = models.OneToOneField(
+        WorkItemProvider,
+        on_delete=models.CASCADE,
+        related_name="ticket_creation",
+    )
+    enabled = models.BooleanField(default=False)
+    project_key = models.CharField(max_length=64, blank=True)
+    issue_type = models.CharField(max_length=255, blank=True)
+    priority_by_severity = models.JSONField(default=dict, blank=True)
+    link_created_tickets = models.BooleanField(default=False)
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"TicketCreationSettings(provider={self.provider_id}, enabled={self.enabled})"
+
+    def clean(self):
+        super().clean()
+        if self.enabled and not (self.project_key.strip() and self.issue_type.strip()):
+            msg = "A project key and an issue type are required to create tickets."
+            raise ValidationError(msg)
+        unknown = sorted(set(self.priority_by_severity) - set(SEVERITIES))
+        if unknown:
+            msg = f"Priorities can be set only for the severities {', '.join(SEVERITIES)}; not for {', '.join(unknown)}."
+            raise ValidationError(msg)
+
+    def priority_for(self, severity: str) -> str | None:
+        """The tracker priority of a ticket for a finding of ``severity``; None leaves the tracker's default."""
+        return self.priority_by_severity.get(severity)
 
 
 class WorkItemStatusCategory(models.TextChoices):

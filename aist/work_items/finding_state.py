@@ -1,5 +1,5 @@
 """
-Work item state of a finding: one value per finding.
+Work item state of a finding: one value per finding, and whether a ticket is owed for it at all.
 
 A finding can be linked to several tickets (Jira and GitLab on the same
 finding). Every place that groups or filters findings by work item status uses
@@ -8,9 +8,12 @@ always hold the same findings.
 """
 from __future__ import annotations
 
-from django.db.models import Case, IntegerField, OuterRef, QuerySet, Subquery, Value, When
+from django.db.models import Case, IntegerField, OuterRef, Q, QuerySet, Subquery, Value, When
 
 from aist.models import WorkItemLink, WorkItemStatusCategory
+
+# A finding a reviewer dismissed: no ticket is owed for it.
+DISMISSED_FINDING = Q(false_p=True) | Q(out_of_scope=True) | Q(risk_accepted=True)
 
 # The ticket that still has work left decides: a finding is Done only when
 # none of its tickets is open or in progress.

@@ -6,9 +6,8 @@ from typing import Any
 
 from django.db import transaction
 
-from aist.launch_data import PipelineLaunchData
 from aist.models import AISTAIResponse, AISTPipeline
-from aist.services.pipeline_lifecycle import lock_existing_pipeline
+from aist.services.pipeline_lifecycle import LaunchDataEdit, lock_existing_pipeline
 from aist.utils.ai_response_artifact import apply_ai_response_artifact
 
 log = logging.getLogger(__name__)
@@ -103,10 +102,8 @@ def consume_analyzer_outcomes(
     if reasons:
         with transaction.atomic():
             pipeline = lock_existing_pipeline(pipeline_id)
-            launch_data = PipelineLaunchData(pipeline.launch_data)
-            launch_data.add_analyzer_degraded_reasons(reasons)
-            pipeline.launch_data = launch_data.as_dict()
-            pipeline.save(update_fields=["launch_data", "updated"])
+            with LaunchDataEdit(pipeline) as launch_data:
+                launch_data.add_analyzer_degraded_reasons(reasons)
 
     if not outcomes:
         return ConsumeAnalyzerOutcomesResult(degraded_reasons=len(reasons), ai_artifacts_applied=0)

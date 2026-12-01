@@ -12,12 +12,11 @@ from django.db import transaction
 
 from aist.integrations.dast_report import validate_dast_report_bytes
 from aist.internal_upload import ensure_engagement, import_scan_via_default_importer
-from aist.launch_data import PipelineLaunchData
 from aist.logging_transport import install_pipeline_logging, uninstall_pipeline_file_logging
 from aist.models import AISTStatus, DastProjectBinding
 from aist.parser_overrides import DAST_SCAN_TYPE
 from aist.services.dast_finalization import finalize_dast_report
-from aist.services.pipeline_lifecycle import lock_existing_pipeline, transition_pipeline_status
+from aist.services.pipeline_lifecycle import LaunchDataEdit, lock_existing_pipeline, transition_pipeline_status
 from aist.services.pipeline_results import attach_findings_and_finish, record_imported_tests
 from aist.utils.pipeline import finish_pipeline, set_pipeline_status
 from aist.utils.pipeline_imports import _import_sast_pipeline_package
@@ -88,17 +87,15 @@ def _record_provenance(
 ) -> None:
     with transaction.atomic():
         pipeline = lock_existing_pipeline(pipeline_id)
-        ld = PipelineLaunchData(pipeline.launch_data)
-        record_imported_tests(pipeline, ld, [test_obj])
-        ld.merge({
-            "source": "manual_import",
-            "scan_type": scan_type,
-            "uploader_id": uploader_id,
-            "filename": filename,
-            "sha256": sha256,
-        })
-        pipeline.launch_data = ld.as_dict()
-        pipeline.save(update_fields=["launch_data"])
+        with LaunchDataEdit(pipeline) as ld:
+            record_imported_tests(pipeline, ld, [test_obj])
+            ld.merge({
+                "source": "manual_import",
+                "scan_type": scan_type,
+                "uploader_id": uploader_id,
+                "filename": filename,
+                "sha256": sha256,
+            })
 
 
 def _import_and_finish(

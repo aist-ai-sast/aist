@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from celery import states
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.http import Http404
@@ -18,20 +18,18 @@ from aist.api.schema import AISTApiTag
 from aist.authz import Action, AISTAPIView, ResourcePolicy
 from aist.execution.observability import AuditContext, audit_event
 from aist.integrations.build_env import build_env_name_violation
+from aist.integrations.claude import validate_claude_secret_format
 from aist.integrations.dast_capability_sync import SYNC_STATUS_STALLED, reported_sync_status
-from aist.integrations.dast_config import (
-    DastConfigError,
-    DastIntegrationConfig,
-    DastOnboardingBundle,
-)
+from aist.integrations.dast_config import DastConfigError, DastIntegrationConfig
 from aist.integrations.dast_validation import (
     mark_vpn_linked_dast_validations_pending,
     schedule_dast_validation,
 )
+from aist.integrations.vpn import split_ovpn_pem_blocks
 from aist.models import (
     AISTProject,
     DastCapabilitySyncStatus,
-    DastOnboardingBundleUse,
+    DastIntegrationValidationState,
     Organization,
     OrgIntegration,
     OrgIntegrationBuildEnvVar,
@@ -39,203 +37,23 @@ from aist.models import (
     OrgIntegrationVPNSecret,
     ProjectIntegrationOverride,
 )
-from aist.services.dast_integration_lifecycle import (
-    DastIntegrationLifecycleError,
-    delete_dast_integration,
-    disable_dast_integration,
+from aist.services.dast_integration_lifecycle import DastIntegrationLifecycleError, delete_dast_integration
+from aist.task_reports import (
+    VALIDATION_FAILED,
+    TaskPurpose,
+    TaskStatus,
+    TaskSubject,
+    ValidationOutcome,
+    read_task_report,
 )
+from aist.tasks.validate import validate_integration
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 # ---------------------------------------------------------------------------
-# OVPN helpers
-# ---------------------------------------------------------------------------
-
-# Maps OpenVPN XML-like tag names to VPNSecret model field names.
-_OVPN_TAG_TO_FIELD: dict[str, str] = {
-    "ca": "ca_cert",
-    "cert": "client_cert",
-    "key": "client_key",
-    "tls-auth": "tls_auth_key",
-    "tls-crypt": "tls_auth_key",  # tls-crypt uses same storage field
-    "tls-crypt-v2": "tls_auth_key",  # OpenVPN 2.5+ per-client wrapped keys
-}
-
-
-def _split_ovpn_pem_blocks(ovpn_content: str) -> tuple[str, dict[str, str]]:
-    """
-    Extract inline PEM/key blocks from an .ovpn file.
-
-    Returns ``(cleaned_config, extracted)`` where:
-    - ``cleaned_config`` — original content with the extracted blocks removed
-      (only connection directives remain; safe to log)
-    - ``extracted`` — dict mapping model field names to the block content,
-      e.g. ``{"ca_cert": "...", "client_key": "..."}``
-
-    Also sets ``extracted["tls_key_type"]`` to "tls-crypt", "tls-crypt-v2", or "tls-auth"
-    so the entrypoint can reconstruct the correct block tag.  The distinction
-    matters: ``tls-crypt`` and ``tls-auth`` are different OpenVPN protocols and
-    the server will silently drop packets if the wrong one is used.
-
-    When multiple tags map to the same field (tls-auth / tls-crypt / tls-crypt-v2)
-    the last matched value wins, but in practice a valid .ovpn has only one of them.
-    """
-    extracted: dict[str, str] = {}
-    cleaned = ovpn_content
-    for tag, field in _OVPN_TAG_TO_FIELD.items():
-        pattern = re.compile(
-            rf"<{re.escape(tag)}>(.*?)</{re.escape(tag)}>",
-            re.DOTALL | re.IGNORECASE,
-        )
-        match = pattern.search(cleaned)
-        if match:
-            extracted[field] = match.group(1).strip()
-            if field == "tls_auth_key":
-                # Record which tag was used so the sidecar entrypoint can
-                # reconstruct <tls-auth> vs <tls-crypt> vs <tls-crypt-v2> correctly.
-                extracted["tls_key_type"] = tag
-                if tag != "tls-auth":
-                    # tls-crypt and tls-crypt-v2 do not use key-direction; remove it
-                    # so the entrypoint does not need to strip it from the base config.
-                    cleaned = re.sub(r"\nkey-direction\s+\d+", "", cleaned)
-            cleaned = pattern.sub("", cleaned)
-    # Collapse runs of blank lines left after block removal
-    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
-    return cleaned, extracted
-
-
-# ---------------------------------------------------------------------------
 # Serializers
 # ---------------------------------------------------------------------------
-
-
-class DastOnboardingBundleSerializer(serializers.Serializer):
-
-    """Strict write boundary for a versioned, one-shot DAST onboarding bundle."""
-
-    bundle_version = serializers.IntegerField()
-    gateway_url = serializers.CharField()
-    ca_bundle = serializers.CharField(allow_blank=True, trim_whitespace=False)
-    contract_major = serializers.IntegerField()
-    integrator_public_id = serializers.CharField()
-    server_fingerprint = serializers.CharField()
-    token = serializers.CharField(
-        write_only=True,
-        trim_whitespace=False,
-        style={"input_type": "password"},
-    )
-
-    def __repr__(self):
-        return f"{self.__class__.__name__}(token=<write-only>)"
-
-    def to_internal_value(self, data):
-        try:
-            DastOnboardingBundle.from_mapping(data)
-        except DastConfigError as exc:
-            raise serializers.ValidationError(str(exc)) from exc
-        return super().to_internal_value(data)
-
-    def validate(self, attrs):
-        try:
-            bundle = DastOnboardingBundle.from_mapping(attrs)
-        except DastConfigError as exc:
-            raise serializers.ValidationError(str(exc)) from exc
-        self.bundle = bundle
-        return {
-            **bundle.to_safe_snapshot(),
-            "token": bundle.token,
-        }
-
-
-class DastIntegrationOnboardingSerializer(serializers.Serializer):
-
-    """Create/update boundary that keeps bundle parsing and secret extraction together."""
-
-    name = serializers.CharField(max_length=255, required=False, default="DAST Gateway")
-    vpn_integration_id = VpnLinkField(source="vpn_integration", required=False, allow_null=True, write_only=True)
-    bundle = DastOnboardingBundleSerializer(write_only=True)
-
-    def to_internal_value(self, data):
-        # A partial update may omit the bundle: the stored token is never readable, so requiring one
-        # would make renaming an integration or moving it to another VPN impossible without the
-        # operator re-exporting a fresh bundle from the gateway. Creating still requires one.
-        if (
-            not isinstance(data, dict)
-            or ("bundle" not in data and not self.partial)
-            or set(data) - {"name", "vpn_integration_id", "bundle"}
-        ):
-            msg = "A DAST onboarding bundle is required and unknown fields are not allowed."
-            raise serializers.ValidationError({"non_field_errors": [msg]})
-        return super().to_internal_value(data)
-
-    def validate(self, attrs):
-        if "bundle" in attrs:
-            attrs["parsed_bundle"] = DastOnboardingBundle.from_mapping(attrs["bundle"])
-        return attrs
-
-    def create(self, validated_data):
-        bundle = validated_data.pop("parsed_bundle")
-        validated_data.pop("bundle")
-        integration = OrgIntegration.objects.create(
-            organization=self.context["organization"],
-            integration_type=OrgIntegrationType.DAST,
-            config=bundle.config.to_snapshot(),
-            secret=bundle.token,
-            created_by=self.context["requester"],
-            is_active=True,
-            **validated_data,
-        )
-        schedule_dast_validation(integration)
-        return integration
-
-    def update(self, instance, validated_data):
-        bundle = validated_data.pop("parsed_bundle", None)
-        validated_data.pop("bundle", None)
-        update_fields = ["updated"]
-        if bundle is not None:
-            instance.config = bundle.config.to_snapshot()
-            instance.secret = bundle.token
-            update_fields += ["config", "secret"]
-        for field in ("name", "vpn_integration"):
-            if field in validated_data:
-                setattr(instance, field, validated_data[field])
-                update_fields.append(field)
-        instance.save(update_fields=update_fields)
-        # Only a new connection or a new egress route changes what a probe would reach. Re-validating
-        # on a rename would drop a READY integration back to VALIDATING and spend a gateway probe to
-        # rediscover the result it already had.
-        if bundle is not None or "vpn_integration" in validated_data:
-            schedule_dast_validation(instance)
-        return instance
-
-    def to_representation(self, instance):
-        return OrgIntegrationSerializer(instance).data
-
-
-class DastTokenRotationSerializer(serializers.Serializer):
-
-    token = serializers.CharField(
-        write_only=True,
-        trim_whitespace=False,
-        max_length=DastOnboardingBundle.MAX_TOKEN_BYTES,
-        style={"input_type": "password"},
-    )
-
-    def __repr__(self):
-        return f"{self.__class__.__name__}(token=<write-only>)"
-
-    def to_internal_value(self, data):
-        if not isinstance(data, dict) or set(data) != {"token"}:
-            msg = "A token rotation object with no unknown fields is required."
-            raise serializers.ValidationError({"non_field_errors": [msg]})
-        return super().to_internal_value(data)
-
-    def validate_token(self, value):
-        if not value or value != value.strip():
-            msg = "token must be non-empty and contain no surrounding whitespace."
-            raise serializers.ValidationError(msg)
-        return value
 
 
 class OrgIntegrationVPNSecretSerializer(serializers.ModelSerializer):
@@ -277,7 +95,7 @@ class OrgIntegrationVPNSecretSerializer(serializers.ModelSerializer):
     # Not sensitive — indicates whether the uploaded .ovpn used tls-auth or tls-crypt.
     # Read-write so that manual PATCH requests can correct it if needed.
     # No default here: the value is always derived from the uploaded .ovpn via
-    # _split_ovpn_pem_blocks.  A default="tls-auth" would prevent the extracted
+    # split_ovpn_pem_blocks.  A default="tls-auth" would prevent the extracted
     # "tls-crypt" from being applied (DRF always injects the default into attrs,
     # making `if field not in attrs` always false for this field).
     tls_key_type = serializers.CharField(required=False, allow_blank=True)
@@ -301,7 +119,7 @@ class OrgIntegrationVPNSecretSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         ovpn = attrs.get("ovpn_content", "")
         if ovpn:
-            cleaned, extracted = _split_ovpn_pem_blocks(ovpn)
+            cleaned, extracted = split_ovpn_pem_blocks(ovpn)
             attrs["ovpn_content"] = cleaned
             # Populate separate cert fields from the inline blocks only when
             # the caller has not explicitly supplied those fields themselves.
@@ -611,8 +429,6 @@ class OrgIntegrationSerializer(serializers.ModelSerializer):
         Delegates format validation to ``aist/integrations/claude.py`` so
         the OAuth-token regex stays in its single source of truth (I1).
         """
-        from aist.integrations.claude import validate_claude_secret_format  # noqa: PLC0415
-
         secret = attrs.get("secret")
         if secret is None and self.instance is not None:
             # PATCH without secret → leave existing value alone.
@@ -964,217 +780,6 @@ class OrgIntegrationDetailAPI(AISTAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class OrganizationDastIntegrationImportAPI(AISTAPIView):
-
-    """Import the one active DAST integration for an authorized organization."""
-
-    # Each write here can store a new DAST connection, and storing one schedules a probe of the
-    # tenant-supplied gateway URL. Bound how often one actor can drive that; reads stay free.
-    throttle_scope = "aist_dast_gateway_probe"
-
-    def get_throttles(self):
-        if self.request.method in SAFE_METHODS:
-            return []
-        return [ScopedRateThrottle()]
-
-    authz = ResourcePolicy(resource=Organization, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
-    serializer_class = DastIntegrationOnboardingSerializer
-
-    @extend_schema(
-        tags=[AISTApiTag.INTEGRATIONS],
-        summary="Retrieve the active DAST integration",
-        responses={200: OrgIntegrationSerializer},
-    )
-    def get(self, request, org_id: int):
-        organization = self.resolve(pk=org_id)
-        integration = OrgIntegration.objects.filter(
-            organization=organization,
-            integration_type=OrgIntegrationType.DAST,
-            is_active=True,
-        ).first()
-        if integration is None:
-            raise Http404
-        return Response(OrgIntegrationSerializer(integration).data)
-
-    @extend_schema(
-        tags=[AISTApiTag.INTEGRATIONS],
-        summary="Import a versioned DAST onboarding bundle",
-        request=DastIntegrationOnboardingSerializer,
-        responses={
-            201: OrgIntegrationSerializer,
-            400: OpenApiResponse(description="Invalid onboarding bundle"),
-            409: OpenApiResponse(
-                description="An active DAST integration already exists, or this bundle was already imported",
-            ),
-        },
-    )
-    def post(self, request, org_id: int):
-        organization = self.resolve(pk=org_id)
-        serializer = DastIntegrationOnboardingSerializer(
-            data=request.data,
-            context={"organization": organization, "requester": request.user},
-        )
-        serializer.is_valid(raise_exception=True)
-        integrator_public_id = serializer.validated_data["bundle"]["integrator_public_id"]
-        try:
-            with transaction.atomic():
-                serializer.save()
-                # Claiming the bundle inside the same transaction as the integration it
-                # creates: a UNIQUE constraint on integrator_public_id makes re-importing
-                # the same exported bundle (elsewhere, or after this integration is later
-                # deleted) fail closed instead of silently succeeding again.
-                DastOnboardingBundleUse.objects.create(
-                    integrator_public_id=integrator_public_id,
-                    org_integration=serializer.instance,
-                )
-        except IntegrityError as exc:
-            message = str(exc)
-            if "dastonboardingbundleuse" in message.lower():
-                return Response(
-                    {"detail": "This onboarding bundle has already been used."},
-                    status=status.HTTP_409_CONFLICT,
-                )
-            if "one_active_dast_integration_per_org" not in message:
-                raise
-            return Response(
-                {"detail": "Only one active DAST integration is allowed per organization."},
-                status=status.HTTP_409_CONFLICT,
-            )
-        audit_event(
-            "dast_integration_imported",
-            context=AuditContext(
-                organization_id=organization.pk,
-                integration_id=serializer.instance.pk,
-                actor_id=request.user.pk,
-            ),
-        )
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-
-
-class DastIntegrationOnboardingDetailAPI(AISTAPIView):
-
-    """Read or replace a DAST connection using the strict bundle boundary."""
-
-    # Each write here can store a new DAST connection, and storing one schedules a probe of the
-    # tenant-supplied gateway URL. Bound how often one actor can drive that; reads stay free.
-    throttle_scope = "aist_dast_gateway_probe"
-
-    def get_throttles(self):
-        if self.request.method in SAFE_METHODS:
-            return []
-        return [ScopedRateThrottle()]
-
-    authz = ResourcePolicy(resource=OrgIntegration, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
-    serializer_class = DastIntegrationOnboardingSerializer
-
-    def _integration(self, integration_id: int):
-        integration = self.resolve(pk=integration_id)
-        if integration.integration_type != OrgIntegrationType.DAST:
-            raise Http404
-        return integration
-
-    @extend_schema(
-        tags=[AISTApiTag.INTEGRATIONS],
-        summary="Retrieve a DAST onboarding connection",
-        responses={200: OrgIntegrationSerializer},
-    )
-    def get(self, request, integration_id: int):
-        return Response(OrgIntegrationSerializer(self._integration(integration_id)).data)
-
-    @extend_schema(
-        tags=[AISTApiTag.INTEGRATIONS],
-        summary="Replace a DAST onboarding bundle",
-        request=DastIntegrationOnboardingSerializer,
-        responses={200: OrgIntegrationSerializer, 400: OpenApiResponse(description="Invalid onboarding bundle")},
-    )
-    def patch(self, request, integration_id: int):
-        integration = self._integration(integration_id)
-        serializer = DastIntegrationOnboardingSerializer(
-            integration,
-            data=request.data,
-            partial=True,
-            context={"organization": integration.organization, "requester": request.user},
-        )
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        audit_event(
-            "dast_integration_updated",
-            context=AuditContext(
-                organization_id=integration.organization_id,
-                integration_id=integration.pk,
-                actor_id=request.user.pk,
-            ),
-        )
-        return Response(serializer.data)
-
-
-class DastIntegrationDisableAPI(AISTAPIView):
-
-    authz = ResourcePolicy(resource=OrgIntegration, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
-    serializer_class = OrgIntegrationSerializer
-
-    @extend_schema(
-        tags=[AISTApiTag.INTEGRATIONS],
-        summary="Disable a DAST integration",
-        request=None,
-        responses={200: OrgIntegrationSerializer},
-    )
-    def post(self, request, integration_id: int):
-        integration = self.resolve(pk=integration_id)
-        if integration.integration_type != OrgIntegrationType.DAST:
-            raise Http404
-        disable_dast_integration(integration.pk)
-        integration.refresh_from_db()
-        audit_event(
-            "dast_integration_disabled",
-            context=AuditContext(
-                organization_id=integration.organization_id,
-                integration_id=integration.pk,
-                actor_id=request.user.pk,
-            ),
-        )
-        return Response(OrgIntegrationSerializer(integration).data)
-
-
-class DastIntegrationTokenRotateAPI(AISTAPIView):
-
-    # Each write here can store a new DAST connection, and storing one schedules a probe of the
-    # tenant-supplied gateway URL. Bound how often one actor can drive that; reads stay free.
-    throttle_scope = "aist_dast_gateway_probe"
-
-    def get_throttles(self):
-        if self.request.method in SAFE_METHODS:
-            return []
-        return [ScopedRateThrottle()]
-
-    authz = ResourcePolicy(resource=OrgIntegration, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
-
-    @extend_schema(
-        tags=[AISTApiTag.INTEGRATIONS],
-        summary="Store a newly rotated DAST integrator token",
-        request=DastTokenRotationSerializer,
-        responses={200: OrgIntegrationSerializer, 400: OpenApiResponse(description="Invalid token")},
-    )
-    def post(self, request, integration_id: int):
-        integration = self.resolve(pk=integration_id)
-        if integration.integration_type != OrgIntegrationType.DAST:
-            raise Http404
-        serializer = DastTokenRotationSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        integration.secret = serializer.validated_data["token"]
-        integration.save(update_fields=["secret", "updated"])
-        schedule_dast_validation(integration)
-        audit_event(
-            "dast_token_rotated",
-            context=AuditContext(
-                organization_id=integration.organization_id,
-                integration_id=integration.pk,
-                actor_id=request.user.pk,
-            ),
-        )
-        return Response(OrgIntegrationSerializer(integration).data)
-
-
 class OrgIntegrationValidateAPI(AISTAPIView):
 
     """
@@ -1209,10 +814,15 @@ class OrgIntegrationValidateAPI(AISTAPIView):
         if integration.integration_type == OrgIntegrationType.DAST:
             ticket = schedule_dast_validation(integration)
             return Response({"task_id": ticket.task_id}, status=status.HTTP_202_ACCEPTED)
-        from aist.tasks.validate import validate_integration  # noqa: PLC0415
-
         result = validate_integration.delay(integration.pk)
         return Response({"task_id": result.id}, status=status.HTTP_202_ACCEPTED)
+
+
+# The validation result of each final DAST validation state.
+_DAST_VALIDATION_RESULTS = {
+    DastIntegrationValidationState.READY: True,
+    DastIntegrationValidationState.INVALID: False,
+}
 
 
 class OrgIntegrationValidateStatusAPI(AISTAPIView):
@@ -1220,8 +830,8 @@ class OrgIntegrationValidateStatusAPI(AISTAPIView):
     """
     GET /integrations/<integration_id>/validate/<task_id>/
 
-    Returns the result of a previously dispatched validation task.
-    State is one of PENDING, STARTED, SUCCESS, FAILURE.
+    Returns the result of a previously dispatched validation: a Celery task's state, or for a DAST integration its
+    validation state. ``done`` is true once ``valid`` is final.
     """
 
     authz = ResourcePolicy(resource=OrgIntegration, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
@@ -1238,6 +848,7 @@ class OrgIntegrationValidateStatusAPI(AISTAPIView):
                 "type": "object",
                 "properties": {
                     "state": {"type": "string"},
+                    "done": {"type": "boolean"},
                     "valid": {"type": "boolean", "nullable": True},
                     "detail": {"type": "string"},
                 },
@@ -1249,34 +860,12 @@ class OrgIntegrationValidateStatusAPI(AISTAPIView):
         if integration.integration_type == OrgIntegrationType.DAST:
             dast_state = getattr(integration, "dast_state", None)
             if dast_state is None or dast_state.validation_task_id != task_id:
-                return Response({"state": "PENDING", "valid": None, "detail": ""})
-            return Response({
-                "state": dast_state.validation_state,
-                "valid": (
-                    True
-                    if dast_state.validation_state == "READY"
-                    else False if dast_state.validation_state == "INVALID" else None
-                ),
-                "detail": dast_state.validation_error_code,
-            })
-        from celery.result import AsyncResult  # noqa: PLC0415
-
-        ar = AsyncResult(task_id)
-        if ar.state == "SUCCESS":
-            result = ar.result
-            # Verify this task was dispatched for the requested integration
-            # (prevents reading another integration's result via a guessed task_id).
-            if result.get("_integration_id") != integration_id:
-                return Response({"state": "PENDING", "valid": None, "detail": ""})
-            return Response({"state": "SUCCESS", "valid": result["valid"], "detail": result["detail"]})
-        if ar.state == "FAILURE":
-            # Verify task ownership before returning any error details to the caller.
-            # ar.result for FAILURE is the meta dict set in validate_integration task.
-            meta = ar.result if isinstance(ar.result, dict) else {}
-            if meta.get("_integration_id") != integration_id:
-                return Response({"state": "PENDING", "valid": None, "detail": ""})
-            return Response({"state": "FAILURE", "valid": False, "detail": "Validation failed — see server logs."})
-        return Response({"state": ar.state, "valid": None, "detail": ""})
+                return Response(TaskStatus(states.PENDING, ValidationOutcome()).body())
+            valid = _DAST_VALIDATION_RESULTS.get(dast_state.validation_state)
+            outcome = ValidationOutcome(valid=valid, detail=dast_state.validation_error_code)
+            return Response(TaskStatus(dast_state.validation_state, outcome, done=valid is not None).body())
+        subject = TaskSubject(purpose=TaskPurpose.INTEGRATION_VALIDATION, object_id=integration.pk)
+        return Response(read_task_report(task_id, subject, VALIDATION_FAILED).body())
 
 
 # ---------------------------------------------------------------------------

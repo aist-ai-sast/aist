@@ -28,6 +28,7 @@ from aist.services.pipeline_lifecycle import is_terminal_pipeline_status, pipeli
 from aist.utils.cwe_lookup import fetch_cwe_meta, load_cwe_fixture_lookup, trim_text
 from aist.utils.project_version_refs import resolve_project_version_git_refs
 from aist.work_items.finding_state import (
+    DISMISSED_FINDING,
     LINKED_AT_FIELD,
     NO_WORK_ITEM,
     STATE_FIELD,
@@ -47,7 +48,6 @@ TRIAGE_COVERAGE_TARGETS = {"Critical": 100, "High": 100, "Medium": 60, "Low": 30
 TRIAGE_STATE_ORDER = (NO_WORK_ITEM, *WorkItemStatusCategory.values)
 TRIAGE_ROLLING_DAYS = 30
 STALE_TICKET_DAYS = 30
-DISMISSED_FINDING = Q(false_p=True) | Q(out_of_scope=True) | Q(risk_accepted=True)
 
 
 def _build_cwe_distribution(findings_qs) -> list[dict[str, Any]]:
@@ -583,13 +583,8 @@ def pipeline_summary(request: HttpRequest) -> HttpResponse:
         refs = resolve_project_version_git_refs(pipeline.project_version)
         action_runs = PipelineLaunchData(pipeline.launch_data).action_runs
         actions = [
-            {
-                "source": item.get("source"),
-                "type": item.get("action_type"),
-                "status": item.get("status"),
-                "updated": item.get("updated_at"),
-            }
-            for item in action_runs
+            {"source": run.source, "type": run.action_type, "status": run.status, "updated": run.updated_at}
+            for run in action_runs
         ]
         results.append(
             {

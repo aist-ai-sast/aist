@@ -28,7 +28,7 @@
                             </select>
                             <p class="help-block">
                                 The organization's default {{ provider_label }} integration will be used for authentication.
-                                <a href="/integrations" target="_blank">Manage integrations.</a>
+                                <a href="{% url 'client_integrations' %}" target="_blank">Manage integrations.</a>
                             </p>
                         </div>
                         <div id="{{ provider }}-integration-info" class="alert alert-info" style="display:none;"></div>

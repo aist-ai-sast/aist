@@ -12,6 +12,12 @@ from aist.api.account import (
 from aist.api.bootstrap import _import_sast_pipeline_package  # noqa: F401
 from aist.api.calendar_events import AISTCalendarEventDetailAPI, AISTCalendarEventsAPI
 from aist.api.cwe import AISTCweDetailAPI
+from aist.api.dast_integrations import (
+    DastIntegrationDisableAPI,
+    DastIntegrationOnboardingDetailAPI,
+    DastIntegrationTokenRotateAPI,
+    OrganizationDastIntegrationImportAPI,
+)
 from aist.api.dast_queue import (
     PipelineDastQueueAPI,
     PipelineDastQueueCommandAPI,
@@ -85,10 +91,6 @@ from aist.api.members import (
     AISTOrgMemberResetPasswordAPI,
 )
 from aist.api.org_integrations import (
-    DastIntegrationDisableAPI,
-    DastIntegrationOnboardingDetailAPI,
-    DastIntegrationTokenRotateAPI,
-    OrganizationDastIntegrationImportAPI,
     OrgIntegrationDetailAPI,
     OrgIntegrationListCreateAPI,
     OrgIntegrationSerializer,
@@ -145,6 +147,8 @@ from aist.api.work_items import (
     WorkItemProviderDetailAPI,
     WorkItemProviderListCreateAPI,
     WorkItemProviderSyncAPI,
+    WorkItemProviderTicketOptionsAPI,
+    WorkItemProviderTicketOptionsStatusAPI,
     WorkItemProviderValidateAPI,
     WorkItemProviderValidateStatusAPI,
 )
@@ -263,6 +267,8 @@ __all__ = [
     "WorkItemProviderDetailAPI",
     "WorkItemProviderListCreateAPI",
     "WorkItemProviderSyncAPI",
+    "WorkItemProviderTicketOptionsAPI",
+    "WorkItemProviderTicketOptionsStatusAPI",
     "WorkItemProviderValidateAPI",
     "WorkItemProviderValidateStatusAPI",
     "WriteLogActionCreateSerializer",

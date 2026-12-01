@@ -1,9 +1,10 @@
-import type { CalendarEvent, CalendarEventType } from "../types";
+import type { CalendarEvent, CalendarEventType, Severity } from "../types";
 import { SEVERITY_ORDER, pipelineStatusBadgeClass } from "./badgeStyles";
+import { DEFAULT_FINDINGS_FILTERS, buildFindingsFilterSearch, type FindingsFilterUrlState } from "./findingsFilterUrl";
+import { getRoute } from "./routes";
 
 export type CalendarActionLink = { label: string; to: string };
-export type CalendarSeverityLevel = "Critical" | "High" | "Medium" | "Low" | "Info";
-export type CalendarSeverityRow = { level: CalendarSeverityLevel; count: number };
+export type CalendarSeverityRow = { level: Severity; count: number };
 
 export function formatCalendarSummary(summary: Record<string, unknown>) {
   if ("project_name" in summary && typeof summary.project_name === "string") {
@@ -70,12 +71,14 @@ export function buildCalendarActionLinks(event: CalendarEvent, selectedProjectId
   };
   const day = event.start.slice(0, 10);
   const project = summary.project_id ?? selectedProjectId;
-  const findingsByDate = project
-    ? `/findings?project=${project}&created_from=${day}&created_to=${day}`
-    : `/findings?created_from=${day}&created_to=${day}`;
+  const findingsPath = getRoute("ui_findings_path");
+  const findingsLink = (filters: Partial<FindingsFilterUrlState>) =>
+    `${findingsPath}?${buildFindingsFilterSearch({ ...DEFAULT_FINDINGS_FILTERS, projectId: project, ...filters })}`;
+  const pipelinesPath = getRoute("ui_pipelines_path");
+  const findingsByDate = findingsLink({ createdFrom: day, createdTo: day });
   const pipelinesByDate = project
-    ? `/pipelines?project=${project}&created_from=${day}&created_to=${day}`
-    : `/pipelines?created_from=${day}&created_to=${day}`;
+    ? `${pipelinesPath}?project=${project}&created_from=${day}&created_to=${day}`
+    : `${pipelinesPath}?created_from=${day}&created_to=${day}`;
 
   if (event.eventType === "finding_created") {
     links.push({ label: "Open findings for this date", to: findingsByDate });
@@ -88,14 +91,9 @@ export function buildCalendarActionLinks(event: CalendarEvent, selectedProjectId
           lte: `${day}T23:59:59.999${offsetMatch[1]}`,
         }
       : { gte: day, lte: day };
-    const params = new URLSearchParams({
-      ...(project ? { project: String(project) } : {}),
-      processed_gte: dayBounds.gte,
-      processed_lte: dayBounds.lte,
-    });
     links.push({
       label: "Open processed findings for this date",
-      to: `/findings?${params.toString()}`,
+      to: findingsLink({ statusUpdatedFrom: dayBounds.gte, statusUpdatedTo: dayBounds.lte }),
     });
   }
   if (event.eventType === "pipeline_started") {
@@ -103,20 +101,20 @@ export function buildCalendarActionLinks(event: CalendarEvent, selectedProjectId
   }
   if (event.eventType === "pipeline_scheduled") {
     if (project) {
-      links.push({ label: "Open project pipelines", to: `/pipelines?project=${project}` });
+      links.push({ label: "Open project pipelines", to: `${pipelinesPath}?project=${project}` });
     } else {
-      links.push({ label: "Open pipelines", to: "/pipelines" });
+      links.push({ label: "Open pipelines", to: pipelinesPath });
     }
   }
   if (event.eventType === "project_created") {
-    links.push({ label: "Open projects", to: "/products" });
+    links.push({ label: "Open projects", to: getRoute("ui_products_path") });
     if (project) {
-      links.push({ label: "Open project findings", to: `/findings?project=${project}` });
-      links.push({ label: "Open project pipelines", to: `/pipelines?project=${project}` });
+      links.push({ label: "Open project findings", to: findingsLink({}) });
+      links.push({ label: "Open project pipelines", to: `${pipelinesPath}?project=${project}` });
     }
   }
   if (summary.finding_id) {
-    links.push({ label: "Open finding", to: `/findings/${summary.finding_id}` });
+    links.push({ label: "Open finding", to: getRoute("ui_finding_detail_path", { id: summary.finding_id }) });
   }
 
   return links.filter((item, idx, arr) => arr.findIndex((other) => other.to === item.to) === idx);
@@ -126,7 +124,7 @@ export function getSeverityDistribution(summary: Record<string, unknown>): {
   rows: CalendarSeverityRow[];
   total: number;
 } {
-  const levels: CalendarSeverityLevel[] = SEVERITY_ORDER;
+  const levels: Severity[] = SEVERITY_ORDER;
   const severity = (summary.severity as Record<string, unknown> | undefined) ?? {};
   const rows = levels
     .map((level) => ({ level, count: Number(severity[level] ?? 0) }))

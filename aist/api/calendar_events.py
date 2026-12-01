@@ -112,12 +112,7 @@ class CalendarEventFactory:
         refs = resolve_project_version_git_refs(pipeline.project_version)
         action_runs = PipelineLaunchData(pipeline.launch_data).action_runs
         actions = [
-            {
-                "source": run.get("source"),
-                "type": run.get("action_type"),
-                "status": run.get("status"),
-                "updated": run.get("updated_at"),
-            }
+            {"source": run.source, "type": run.action_type, "status": run.status, "updated": run.updated_at}
             for run in action_runs
         ]
         duration_seconds = int(pipeline_elapsed(pipeline, timezone.now()).total_seconds())

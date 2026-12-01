@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 
-import type { Finding } from "../types";
-import { useUpdateFindingSeverity, type FindingSeverity } from "../lib/mutations";
+import type { Finding, Severity } from "../types";
+import { useUpdateFindingSeverity } from "../lib/mutations";
 import PermissionGate from "./PermissionGate";
 import SelectField from "./SelectField";
 import { useToast } from "./ToastProvider";
 
-const severityOptions: Array<{ value: FindingSeverity; label: string }> = [
+const severityOptions: Array<{ value: Severity; label: string }> = [
   { value: "Critical", label: "Critical" },
   { value: "High", label: "High" },
   { value: "Medium", label: "Medium" },
@@ -18,7 +18,7 @@ type Props = {
   finding: Finding;
   permissionProductId?: number;
   permissionOrganizationId?: number;
-  onChanged?: (severity: FindingSeverity) => void;
+  onChanged?: (severity: Severity) => void;
   isLocked?: boolean;
 };
 
@@ -30,7 +30,7 @@ export default function FindingSeverityControl({
   isLocked = false,
 }: Props) {
   const updateSeverity = useUpdateFindingSeverity();
-  const [value, setValue] = useState<FindingSeverity>(finding.severity);
+  const [value, setValue] = useState<Severity>(finding.severity);
   const toast = useToast();
   useEffect(() => {
     setValue(finding.severity);
@@ -68,7 +68,7 @@ export default function FindingSeverityControl({
           label="Severity"
           value={value}
           onChange={(next) => {
-            const normalized = next as FindingSeverity;
+            const normalized = next as Severity;
             if (normalized === value || updateSeverity.isPending || isLocked) return;
             setValue(normalized);
             updateSeverity.mutate(

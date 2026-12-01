@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import uuid
-from enum import StrEnum
-
 from celery.signals import worker_process_init
 from django.db import transaction
 from django.db.models.signals import post_delete, post_save
@@ -10,24 +7,19 @@ from django.dispatch import receiver
 from django.utils import timezone
 from dojo.models import Finding, Test
 
-from aist.actions import build_one_off_action, get_action_handler
-from aist.launch_data import PipelineLaunchData
 from aist.models import (
-    AISTLaunchConfigAction,
-    AISTPipeline,
     AISTProject,
     AISTProjectScript,
     AISTProjectVersion,
     AISTTestMeta,
     DastTargetOnboardingCommand,
-    PipelineLaunchRequest,
     ProcessedFinding,
     TestDeduplicationProgress,
     VersionType,
 )
-from aist.services.pipeline_lifecycle import lock_pipeline
+from aist.services.pipeline_actions import claim_status_actions
 from aist.signals import finding_deduplicated, pipeline_status_changed
-from aist.utils.secrets import mask_sensitive_text
+from aist.tasks.actions import run_pipeline_action
 
 
 @receiver(post_delete, sender=DastTargetOnboardingCommand)
@@ -178,284 +170,10 @@ def refresh_on_finding_delete(sender, instance, **kwargs):
     transaction.on_commit(do_refresh)
 
 
-def _get_launch_config_id_from_pipeline(pipeline: AISTPipeline) -> int | None:
-    launch_config_id = PipelineLaunchData(pipeline.launch_data).launch_config_id
-    if launch_config_id:
-        return int(launch_config_id)
-
-    queue_item = (
-        PipelineLaunchRequest.objects
-        .filter(pipeline_id=pipeline.id)
-        .order_by("-created")
-        .first()
-    )
-    if queue_item:
-        return queue_item.launch_config_id
-    return None
-
-
-class ActionRunStatus(StrEnum):
-    PENDING = "pending"
-    STARTED = "started"
-    PERFORMED = "performed"
-    FAILED = "failed"
-
-
-class ActionRunSource(StrEnum):
-    RUNNER = "runner"
-    LAUNCH_CONFIG = "launch_config"
-    ONE_OFF = "one_off"
-
-
-def record_action_run(
-    pipeline_id: str,
-    *,
-    key: str,
-    action_type: str,
-    trigger_status: str,
-    source: ActionRunSource,
-    status: ActionRunStatus,
-    error: str | None = None,
-) -> None:
-    """Record the state of one pipeline action run under ``key``, replacing any earlier record of it."""
-    with transaction.atomic():
-        locked = lock_pipeline(pipeline_id)
-        if not locked:
-            return
-        ld = PipelineLaunchData(locked.launch_data)
-        runs = ld.action_runs
-        updated_at = timezone.now().isoformat()
-
-        payload = {
-            "key": key,
-            "action_type": action_type,
-            "trigger_status": trigger_status,
-            "source": source,
-            "status": status,
-            "error": mask_sensitive_text(error or ""),
-            "updated_at": updated_at,
-        }
-
-        existing = next((r for r in runs if r.get("key") == key), None)
-        if existing:
-            existing.update(payload)
-        else:
-            runs.append(payload)
-
-        ld.action_runs = runs
-        locked.launch_data = ld.as_dict()
-        locked.save(update_fields=["launch_data", "updated"])
-
-
-def _claim_action_run(
-    pipeline_id: str,
-    *,
-    key: str,
-    action_type: str,
-    trigger_status: str,
-    source: ActionRunSource,
-) -> bool:
-    """Atomically claim one action attempt; an existing key is never run again."""
-    with transaction.atomic():
-        locked = lock_pipeline(pipeline_id)
-        if not locked:
-            return False
-        ld = PipelineLaunchData(locked.launch_data)
-        runs = ld.action_runs
-        if any(run.get("key") == key for run in runs):
-            return False
-        runs.append({
-            "key": key,
-            "action_type": action_type,
-            "trigger_status": trigger_status,
-            "source": source,
-            "status": ActionRunStatus.PENDING,
-            "error": "",
-            "updated_at": timezone.now().isoformat(),
-        })
-        ld.action_runs = runs
-        locked.launch_data = ld.as_dict()
-        locked.save(update_fields=["launch_data", "updated"])
-        return True
-
-
-def _launch_config_action_payloads(
-    pipeline: AISTPipeline,
-    *,
-    launch_config_id: int,
-    trigger_status: str,
-) -> list[dict]:
-    snapshot = PipelineLaunchData(pipeline.launch_data).launch_config_actions
-    if snapshot is not None:
-        return [
-            payload
-            for payload in snapshot
-            if isinstance(payload, dict) and payload.get("trigger_status") == trigger_status
-        ]
-    return [
-        {
-            "id": str(action.pk),
-            "trigger_status": action.trigger_status,
-            "action_type": action.action_type,
-            "config": action.config or {},
-        }
-        for action in AISTLaunchConfigAction.objects.filter(
-            launch_config_id=launch_config_id,
-            trigger_status=trigger_status,
-        ).order_by("pk")
-    ]
-
-
-def _mark_one_off_done(pipeline_id: str, action_id: str) -> None:
-    with transaction.atomic():
-        locked = lock_pipeline(pipeline_id)
-        if not locked:
-            return
-        ld = PipelineLaunchData(locked.launch_data)
-        done_ids = set(ld.one_off_actions_done)
-        done_ids.add(action_id)
-        ld.one_off_actions_done = list(done_ids)
-        locked.launch_data = ld.as_dict()
-        locked.save(update_fields=["launch_data"])
-
-
 @receiver(pipeline_status_changed)
 def on_pipeline_status_changed(sender, pipeline_id=None, old_status=None, new_status=None, **kwargs):
+    """Claim the actions the pipeline runs on ``new_status`` and run each in a worker."""
     if not pipeline_id or not new_status:
         return
-
-    pipeline = AISTPipeline.objects.filter(id=pipeline_id).first()
-    if not pipeline:
-        return
-
-    launch_config_id = _get_launch_config_id_from_pipeline(pipeline)
-    if launch_config_id:
-        action_payloads = _launch_config_action_payloads(
-            pipeline,
-            launch_config_id=launch_config_id,
-            trigger_status=new_status,
-        )
-        for action_payload in action_payloads:
-            action = build_one_off_action(action_payload)
-            if not action:
-                continue
-            key = f"lc:{action.id}:{new_status}"
-            if not _claim_action_run(
-                pipeline_id=pipeline_id,
-                key=key,
-                action_type=action.action_type,
-                trigger_status=new_status,
-                source=ActionRunSource.LAUNCH_CONFIG,
-            ):
-                continue
-            handler = get_action_handler(action)
-            if not handler:
-                record_action_run(
-                    pipeline_id=pipeline_id,
-                    key=key,
-                    action_type=action.action_type,
-                    trigger_status=new_status,
-                    source=ActionRunSource.LAUNCH_CONFIG,
-                    status=ActionRunStatus.FAILED,
-                    error="Handler not found",
-                )
-                continue
-            try:
-                handler.run(pipeline=pipeline, new_status=new_status)
-                record_action_run(
-                    pipeline_id=pipeline_id,
-                    key=key,
-                    action_type=action.action_type,
-                    trigger_status=new_status,
-                    source=ActionRunSource.LAUNCH_CONFIG,
-                    status=ActionRunStatus.PERFORMED,
-                )
-            except Exception as exc:
-                record_action_run(
-                    pipeline_id=pipeline_id,
-                    key=key,
-                    action_type=action.action_type,
-                    trigger_status=new_status,
-                    source=ActionRunSource.LAUNCH_CONFIG,
-                    status=ActionRunStatus.FAILED,
-                    error=str(exc),
-                )
-
-    # One-off actions stored on pipeline.launch_data
-    locked = AISTPipeline.objects.filter(id=pipeline_id).first()
-    if not locked:
-        return
-
-    ld = PipelineLaunchData(locked.launch_data)
-    one_off_actions = ld.one_off_actions
-    done_ids = set(ld.one_off_actions_done)
-
-    for action_payload in one_off_actions:
-        if not isinstance(action_payload, dict):
-            continue
-        if action_payload.get("trigger_status") != new_status:
-            continue
-        action_id = action_payload.get("id")
-        if not action_id:
-            action_id = uuid.uuid4().hex
-            action_payload["id"] = action_id
-        if action_id in done_ids:
-            continue
-
-        key = f"one_off:{action_id}:{new_status}"
-        action_obj = build_one_off_action(action_payload)
-        if not action_obj:
-            record_action_run(
-                pipeline_id=pipeline_id,
-                key=key,
-                action_type=action_payload.get("action_type") or "",
-                trigger_status=new_status,
-                source=ActionRunSource.ONE_OFF,
-                status=ActionRunStatus.FAILED,
-                error="Invalid action payload",
-            )
-            _mark_one_off_done(pipeline_id, action_id)
-            continue
-
-        if not _claim_action_run(
-            pipeline_id=pipeline_id,
-            key=key,
-            action_type=action_obj.action_type,
-            trigger_status=new_status,
-            source=ActionRunSource.ONE_OFF,
-        ):
-            continue
-        handler = get_action_handler(action_obj)
-        if not handler:
-            record_action_run(
-                pipeline_id=pipeline_id,
-                key=key,
-                action_type=action_obj.action_type,
-                trigger_status=new_status,
-                source=ActionRunSource.ONE_OFF,
-                status=ActionRunStatus.FAILED,
-                error="Handler not found",
-            )
-            _mark_one_off_done(pipeline_id, action_id)
-            continue
-        try:
-            handler.run(pipeline=locked, new_status=new_status)
-            record_action_run(
-                pipeline_id=pipeline_id,
-                key=key,
-                action_type=action_obj.action_type,
-                trigger_status=new_status,
-                source=ActionRunSource.ONE_OFF,
-                status=ActionRunStatus.PERFORMED,
-            )
-        except Exception as exc:
-            record_action_run(
-                pipeline_id=pipeline_id,
-                key=key,
-                action_type=action_obj.action_type,
-                trigger_status=new_status,
-                source=ActionRunSource.ONE_OFF,
-                status=ActionRunStatus.FAILED,
-                error=str(exc),
-            )
-        _mark_one_off_done(pipeline_id, action_id)
+    for key in claim_status_actions(pipeline_id, new_status):
+        run_pipeline_action.delay(pipeline_id, key)

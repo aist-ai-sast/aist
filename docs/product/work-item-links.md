@@ -33,6 +33,11 @@ The provider pages describe credentials and provider-specific status mapping.
 A link-only provider does not need a separate synchronization backend to retain
 the URL and manually entered context.
 
+A Jira provider can also create tickets for new findings when a pipeline
+finishes. A created ticket becomes a link only when the provider is set to link
+created tickets; see [Jira integration](../integrations/jira.md#create-tickets-for-findings).
+A finding that already has any link is not filed again.
+
 ## Status refresh
 
 Creating a synchronized provider link queues its first refresh. Recurring work

@@ -9,8 +9,13 @@ from django.shortcuts import render
 from django.urls import reverse
 
 
+def _int_param_as(url: str, placeholder: str) -> str:
+    """``url``, reversed with 0 for its integer parameter, with that parameter written as ``placeholder``."""
+    return re.sub(r"/0(/|$)", lambda match: f"/{placeholder}{match.group(1)}", url, count=1)
+
+
 def _replace_int_placeholder(url: str, name: str) -> str:
-    return re.sub(r"/0(/|$)", rf"/{{{name}}}\1", url, count=1)
+    return _int_param_as(url, f"{{{name}}}")
 
 
 def _replace_str_placeholder(url: str, token: str, name: str) -> str:
@@ -186,7 +191,7 @@ def _build_routes() -> dict[str, Any]:
             "TYPE",
             "integration_type",
         ),
-        "ui_org_integrations_path": "/integrations",
+        "ui_org_integrations_path": reverse("client_integrations"),
         "org_members_url": _replace_int_placeholder(
             reverse("aist_api:org_member_list_create", kwargs={"org_id": 0}),
             "org_id",
@@ -238,7 +243,7 @@ def _build_routes() -> dict[str, Any]:
             "token_id",
         ),
         "admin_api_tokens_url": reverse("aist_api:admin_api_token_list"),
-        "ui_users_path": "/users",
+        "ui_users_path": reverse("client_users"),
         "work_item_providers_url": _replace_int_placeholder(
             reverse("aist_api:work_item_provider_list_create", kwargs={"org_id": 0}),
             "org_id",
@@ -254,6 +259,21 @@ def _build_routes() -> dict[str, Any]:
         "work_item_provider_validate_url": _replace_int_placeholder(
             reverse("aist_api:work_item_provider_validate", kwargs={"provider_id": 0}),
             "provider_id",
+        ),
+        "work_item_provider_ticket_options_url": _replace_int_placeholder(
+            reverse("aist_api:work_item_provider_ticket_options", kwargs={"provider_id": 0}),
+            "provider_id",
+        ),
+        "work_item_provider_ticket_options_status_url": _replace_str_placeholder(
+            _replace_int_placeholder(
+                reverse(
+                    "aist_api:work_item_provider_ticket_options_status",
+                    kwargs={"provider_id": 0, "task_id": "TASKID"},
+                ),
+                "provider_id",
+            ),
+            "TASKID",
+            "task_id",
         ),
         "work_item_provider_validate_status_url": _replace_str_placeholder(
             _replace_int_placeholder(
@@ -280,14 +300,14 @@ def _build_routes() -> dict[str, Any]:
             ),
             "link_id",
         ),
-        "ui_dashboard_path": "/dashboard",
+        "ui_dashboard_path": reverse("client_dashboard"),
         "ui_findings_path": reverse("findings"),
-        "ui_finding_detail_path": "/findings/:id",
-        "ui_products_path": "/products",
-        "ui_pipelines_path": "/pipelines",
-        "ui_calendar_path": "/calendar",
-        "ui_search_path": "/search",
-        "ui_settings_path": "/settings",
+        "ui_finding_detail_path": _int_param_as(reverse("client_finding_detail", kwargs={"finding_id": 0}), ":id"),
+        "ui_products_path": reverse("client_products"),
+        "ui_pipelines_path": reverse("client_pipelines"),
+        "ui_calendar_path": reverse("client_calendar"),
+        "ui_search_path": reverse("client_search"),
+        "ui_settings_path": reverse("client_settings"),
     }
 
 

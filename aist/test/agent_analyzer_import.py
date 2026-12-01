@@ -16,7 +16,7 @@ from pathlib import Path
 
 from dojo.models import Finding
 
-from aist.internal_upload import NO_EXCLUSION, upload_results_internal
+from aist.internal_upload import NO_CHECKOUT, upload_results_internal
 from aist.models import AISTAIFindingResponse, AISTAIResponse, AISTPipeline, AISTStatus
 from aist.test.analyzer_catalog import write_analyzers_config
 from aist.test.scan_import_helpers import write_generic_report
@@ -93,7 +93,7 @@ class AgentAnalyzerImportAndSync:
             analyzers_cfg_path=self.config_path,
             product=self.product,
             repo_path=str(self.repo_dir),
-            exclusion=NO_EXCLUSION,
+            checkout=NO_CHECKOUT,
             logger=logging.getLogger(__name__),
         )
 

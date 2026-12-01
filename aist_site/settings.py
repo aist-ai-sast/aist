@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -219,8 +220,12 @@ AIST_SCM_PROJECT_LISTING_THROTTLE_RATE = env("DD_AIST_SCM_PROJECT_LISTING_THROTT
 # Only command/create writes consume this budget; conversation and receipt polling do not.
 # Sized for interactive editing and uploads, configurable for automated onboarding clients.
 AIST_DAST_ONBOARDING_WRITE_THROTTLE_RATE = env("DD_AIST_DAST_ONBOARDING_WRITE_THROTTLE_RATE", default="240/hour")  # noqa: F405
+# Listing a tracker project's issue types and priorities reaches the tenant-supplied tracker URL, through the
+# provider's VPN sidecar when one is bound. Sized for an operator choosing an issue type and its priorities.
+AIST_TRACKER_PROBE_THROTTLE_RATE = os.environ.get("DD_AIST_TRACKER_PROBE_THROTTLE_RATE", "120/hour")
 REST_FRAMEWORK.setdefault("DEFAULT_THROTTLE_RATES", {}).update({  # noqa: F405
     "aist_dast_gateway_probe": AIST_DAST_GATEWAY_PROBE_THROTTLE_RATE,
+    "aist_tracker_probe": AIST_TRACKER_PROBE_THROTTLE_RATE,
     "aist_dast_onboarding_write": AIST_DAST_ONBOARDING_WRITE_THROTTLE_RATE,
     "aist_dast_queue": AIST_DAST_QUEUE_THROTTLE_RATE,
     "aist_dast_queue_poll": AIST_DAST_QUEUE_POLL_THROTTLE_RATE,

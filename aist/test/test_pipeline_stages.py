@@ -65,7 +65,7 @@ def _set_status(pipeline, status, **_kwargs):
 # ---- after_upload_enrich_and_watch ------------------------------------------
 
 
-def _call_after_upload_enrich(*, enriched_count_list, pipeline, test_ids, log_level="INFO"):
+def _call_after_upload_enrich(*, enriched_count_list, pipeline, log_level="INFO"):
     with patch("aist.tasks.enrich.install_pipeline_logging", return_value=DummyLogger()), \
          patch("aist.tasks.enrich.AISTPipeline") as mock_model, \
          patch("aist.tasks.enrich.lock_existing_pipeline", return_value=pipeline), \
@@ -78,7 +78,6 @@ def _call_after_upload_enrich(*, enriched_count_list, pipeline, test_ids, log_le
         _after_upload_enrich_and_watch(
             results=enriched_count_list,
             pipeline_id=pipeline.id,
-            test_ids=test_ids,
             log_level=log_level,
         )
         return mock_auto_push, mock_regression, pipeline
@@ -87,12 +86,10 @@ def _call_after_upload_enrich(*, enriched_count_list, pipeline, test_ids, log_le
 class AfterUploadEnrichTests(TestCase):
     def test_sets_waiting_confirmation_and_triggers_regression(self):
         pipeline = _mk_pipeline(status="FINDING_POSTPROCESSING")
-        test_ids = [10, 20, 30]
 
         mock_auto_push, mock_regression, pipeline = _call_after_upload_enrich(
             enriched_count_list=[1, 0, 1],
             pipeline=pipeline,
-            test_ids=test_ids,
         )
 
         self.assertEqual(pipeline.status, "WAITING_CONFIRMATION_TO_PUSH_TO_AI")
@@ -108,7 +105,6 @@ class AfterUploadEnrichTests(TestCase):
         mock_auto_push, _, pipeline = _call_after_upload_enrich(
             enriched_count_list=[1],
             pipeline=pipeline,
-            test_ids=[5],
         )
 
         self.assertEqual(pipeline.status, "WAITING_CONFIRMATION_TO_PUSH_TO_AI")
@@ -126,6 +122,7 @@ def _call_watch_dedup(*, pipeline, progress_qs=None, remaining_counts=None, dupl
          patch("aist.tasks.dedup.AISTTestMeta") as mock_meta, \
          patch("aist.tasks.dedup.Finding") as mock_finding, \
          patch("aist.tasks.dedup.set_pipeline_status", side_effect=_set_status), \
+         patch("aist.tasks.dedup._correlate_by_source"), \
          patch("aist.tasks.enrich.make_enrich_chord", return_value=mock_chord_sig):
         mock_model.objects.get.return_value = pipeline
         if progress_qs is None:
@@ -140,7 +137,7 @@ def _call_watch_dedup(*, pipeline, progress_qs=None, remaining_counts=None, dupl
         if remaining_counts is None:
             remaining_counts = [0]
         mock_meta_qs = MagicMock()
-        mock_meta_qs.count.side_effect = [*remaining_counts, remaining_counts[-1]]
+        mock_meta_qs.exists.side_effect = [count > 0 for count in [*remaining_counts, remaining_counts[-1]]]
         mock_meta.objects.filter.return_value = mock_meta_qs
         mock_meta.objects.bulk_create.return_value = []
         if duplicate_exists_seq is None:

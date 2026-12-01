@@ -19,12 +19,11 @@ from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from dojo.models import DojoMeta, Finding
 
-from aist.dedupe.evolution import AIST_LHASH_META_NAME
+from aist.dedupe.evolution import AIST_LHASH_META_NAME, annotate_line_fingerprints
 from aist.link_builder import SOURCEFILE_LINK_META_NAME, LinkBuilder, store_source_link
 from aist.management.commands.backfill_evolution_dedup import Command, _fetch_file_lines
 from aist.models import AISTPipeline, AISTProjectVersion, RepositoryInfo, ScmType
 from aist.parser_overrides import SEMGREP_SCAN_TYPE
-from aist.tasks.enrich import annotate_line_hash_batch
 from aist.test.pipeline_execution_helpers import make_test_with_finding
 from aist.test.source_version_fixtures import COMMIT, OUTSIDE_CONTENT, FakeScmHost, SourceVersionMixin
 from aist.test.test_api import AISTApiBase
@@ -169,7 +168,7 @@ class AnnotatePhaseTests(_SourceVersionsBase):
     def test_archive_backfill_matches_import_time_fingerprint(self):
         pv = self.archive_version(SOURCE_FILES)
         finding = self._finding_with_source_link(pv)
-        annotate_line_hash_batch([finding.id], str(pv.ensure_extracted()))
+        annotate_line_fingerprints([finding.id], str(pv.ensure_extracted()))
         import_time = self._stored_lhash(finding)
         DojoMeta.objects.filter(finding=finding, name=AIST_LHASH_META_NAME).delete()
 

@@ -7,9 +7,8 @@ from dataclasses import dataclass
 from django.db import transaction
 
 from aist.execution.contracts import DastPipelineOutcomeCode
-from aist.launch_data import PipelineLaunchData
 from aist.models import AISTPipeline, PipelineExecutionType
-from aist.services.pipeline_lifecycle import lock_existing_pipeline
+from aist.services.pipeline_lifecycle import LaunchDataEdit, lock_existing_pipeline
 from aist.utils.pipeline_imports import _import_sast_pipeline_package
 
 _import_sast_pipeline_package()
@@ -86,15 +85,13 @@ def record_dast_pipeline_outcome(pipeline_id: str, code: DastPipelineOutcomeCode
         if pipeline.execution_type != PipelineExecutionType.DAST:
             msg = "DAST outcomes can be recorded only on standalone DAST pipelines."
             raise ValueError(msg)
-        launch_data = PipelineLaunchData(pipeline.launch_data)
-        launch_data.merge({
-            "dast_outcome": {
-                "version": "1",
-                "code": code.value,
-            },
-        })
-        pipeline.launch_data = launch_data.as_dict()
-        pipeline.save(update_fields=["launch_data", "updated"])
+        with LaunchDataEdit(pipeline) as launch_data:
+            launch_data.merge({
+                "dast_outcome": {
+                    "version": "1",
+                    "code": code.value,
+                },
+            })
 
 
 def public_dast_outcome_code(pipeline: AISTPipeline) -> str | None:

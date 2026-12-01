@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -183,12 +182,7 @@ def _client_request_key_hash(
 
 def _launch_config_actions_snapshot(launch_config: AISTProjectLaunchConfig) -> list[dict]:
     return [
-        {
-            "id": str(action.pk),
-            "trigger_status": action.trigger_status,
-            "action_type": action.action_type,
-            "config": deepcopy(action.config or {}),
-        }
+        action.as_action_payload()
         for action in AISTLaunchConfigAction.objects.filter(launch_config=launch_config).order_by("pk")
     ]
 

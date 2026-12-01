@@ -19,6 +19,7 @@ urlpatterns = [
     path("start/", pipelines.start_pipeline, name="start_pipeline"),
     path("pipelines/<str:pipeline_id>/", pipelines.pipeline_detail, name="pipeline_detail"),
     path("pipelines/<str:pipeline_id>/stop/", pipelines.stop_pipeline_view, name="pipeline_stop"),
+    path("pipelines/<str:pipeline_id>/actions/run/", pipelines.pipeline_action_run_view, name="pipeline_action_run"),
 
     path("products/<int:product_id>/analyzers.json", ai.product_analyzers_json, name="product_analyzers_json"),
     path("findings/search.json", ai.search_findings_json, name="search_findings_json"),

@@ -128,40 +128,47 @@ def ensure_engagement(product: Product, name: str, repo_params: RepoParams, stat
 
 
 @dataclass(frozen=True)
-class FindingExclusion:
+class ScanCheckout:
 
     """
-    The findings a project profile keeps out of one scan import.
+    The checkout one scan report describes: its root, and the project profile applied to its findings.
 
-    Path patterns match the finding's path relative to the checkout root, written with a leading ``/`` so a
-    pattern may anchor at the root.
+    A finding's path is stored relative to the root, however the analyzer wrote it, so hash, deduplication and
+    line fingerprints compare it with earlier findings of the project. Profile path patterns match that relative
+    path written with a leading ``/``, so a pattern may anchor at the root.
     """
 
     profile: ProjectProfile = field(default_factory=ProjectProfile)
-    checkout_root: str = ""
+    root: str = ""
 
-    def excludes(self, file_path: str, severity: str) -> bool:
-        rooted_path = "/" + checkout_relative_path(file_path, self.checkout_root).lstrip("/")
-        return self.profile.excludes_finding(rooted_path, severity)
+    def relative_path(self, file_path: str) -> str:
+        return checkout_relative_path(file_path, self.root)
+
+    def excludes(self, relative_path: str, severity: str) -> bool:
+        return self.profile.excludes_finding("/" + relative_path.lstrip("/"), severity)
 
 
-NO_EXCLUSION = FindingExclusion()
+NO_CHECKOUT = ScanCheckout()
 
 
-class ProfileExcludingImporter(DefaultImporter):
+class ScanCheckoutImporter(DefaultImporter):
 
-    """DefaultImporter that leaves out every parsed finding `exclusion` excludes, before any is saved."""
+    """
+    DefaultImporter that, before any finding is saved, stores each parsed finding's path relative to `checkout`
+    and leaves out the findings its profile excludes.
+    """
 
-    def __init__(self, *, exclusion: FindingExclusion, **kwargs):
+    def __init__(self, *, checkout: ScanCheckout, **kwargs):
         super().__init__(**kwargs)
-        self.exclusion = exclusion
+        self.checkout = checkout
 
     def process_findings(self, parsed_findings: list[Finding], **kwargs) -> list[Finding]:
-        kept = [
-            finding
-            for finding in parsed_findings or []
-            if not self.exclusion.excludes(finding.file_path or "", self.sanitize_severity(finding).severity)
-        ]
+        kept = []
+        for finding in parsed_findings or []:
+            if finding.file_path:
+                finding.file_path = self.checkout.relative_path(finding.file_path)
+            if not self.checkout.excludes(finding.file_path or "", self.sanitize_severity(finding).severity):
+                kept.append(finding)
         return super().process_findings(kept, **kwargs)
 
 
@@ -173,7 +180,7 @@ def import_scan_via_default_importer(
     repo_params: RepoParams,
     minimum_severity: str,
     lead=None,
-    exclusion: FindingExclusion = NO_EXCLUSION,
+    checkout: ScanCheckout = NO_CHECKOUT,
 ) -> tuple[Test, list[Finding]]:
     """Import the report at `report_path` through :func:`import_scan_file_via_default_importer`."""
     with Path(report_path).open("rb") as report_file:
@@ -185,7 +192,7 @@ def import_scan_via_default_importer(
             repo_params=repo_params,
             minimum_severity=minimum_severity,
             lead=lead,
-            exclusion=exclusion,
+            checkout=checkout,
         )
 
 
@@ -197,17 +204,18 @@ def import_scan_file_via_default_importer(
     repo_params: RepoParams,
     minimum_severity: str,
     lead=None,
-    exclusion: FindingExclusion = NO_EXCLUSION,
+    checkout: ScanCheckout = NO_CHECKOUT,
 ) -> tuple[Test, list[Finding]]:
     """
     Import an open report stream into a new Test and return it with its saved findings.
 
-    The platform's import service runs :class:`ProfileExcludingImporter`, so a finding ``exclusion`` excludes is
-    never saved. Deduplication always runs asynchronously: the pipeline watches it, whatever the lead prefers.
+    The platform's import service runs :class:`ScanCheckoutImporter`, so findings are saved with paths relative to
+    ``checkout`` and a finding its profile excludes is never saved. Deduplication always runs asynchronously: the
+    pipeline watches it, whatever the lead prefers.
     """
     result = import_scan(
-        importer_class=ProfileExcludingImporter,
-        exclusion=exclusion,
+        importer_class=ScanCheckoutImporter,
+        checkout=checkout,
         user=lead,
         lead=lead,
         engagement=engagement,
@@ -236,11 +244,11 @@ def upload_report_internal(
     report_path: Path,
     repo_params: RepoParams,
     cfg: ImportConfig,
-    exclusion: FindingExclusion,
+    checkout: ScanCheckout,
     logger,
     lead=None,
 ) -> ImportResult:
-    """Import one analyzer's report into its engagement of ``product``, leaving out the findings ``exclusion`` excludes."""
+    """Import one analyzer's report of ``checkout`` into its engagement of ``product``."""
     eng_name = derive_engagement_name(analyzer_name, repo_params.branch_tag, repo_params.commit_hash, cfg.name_mode)
     engagement = ensure_engagement(product, eng_name, repo_params, cfg.engagement_status)
     logger.info("Using engagement '%s' (id=%s)", eng_name, engagement.id)
@@ -252,7 +260,7 @@ def upload_report_internal(
         repo_params=repo_params,
         minimum_severity=cfg.minimum_severity,
         lead=lead,
-        exclusion=exclusion,
+        checkout=checkout,
     )
     logger.info("Import finished for %s, %d findings", analyzer_name, len(findings))
     return ImportResult(
@@ -268,7 +276,7 @@ def upload_results_internal(
     output_dir: str,
     product: Product,
     repo_path: str,
-    exclusion: FindingExclusion,
+    checkout: ScanCheckout,
     logger,
 ) -> list[ImportResult]:
     """
@@ -312,7 +320,7 @@ def upload_results_internal(
                 report_path=report_path,
                 repo_params=repo_params,
                 cfg=cfg,
-                exclusion=exclusion,
+                checkout=checkout,
                 logger=logger,
                 lead=lead,
             ))
