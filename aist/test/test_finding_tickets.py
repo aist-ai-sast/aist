@@ -15,6 +15,7 @@ from io import StringIO
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlsplit
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -186,6 +187,17 @@ class FindingTicketsTests(AISTApiBase):
         self.assertEqual((run["key"], run["source"], run["status"]), (self.integration_key, "integration", "performed"))
         self.assertEqual(run["detail"], "created 1, already filed 0, failed 0 (APPSEC-1)")
         self.assertFalse(WorkItemLink.objects.exists())
+
+    def test_the_finding_link_a_ticket_carries_opens_the_finding_page(self):
+        pipeline = self._pipeline("pipe-link")
+        make_ai_finding_response(pipeline, self._finding("SQL Injection"))
+        self._finish(pipeline)
+        link = self.tracker.issues[0]["draft"].description.splitlines()[1]
+
+        response = self.client.get(urlsplit(link).path)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "aist/client_portal.html")
 
     def test_the_automatic_run_files_findings_with_a_verdict_and_counts_the_rest(self):
         pipeline = self._pipeline("pipe-partly-triaged")
@@ -474,7 +486,10 @@ class FilingLockTests(TransactionTestCase):
     def test_a_filing_that_starts_while_another_is_filing_finds_its_ticket_instead_of_filing_again(self):
         with ThreadPoolExecutor(2) as pool:
             first = pool.submit(self._file)
-            self.assertTrue(self.first_create_started.wait(timeout=10))
+            while not self.first_create_started.wait(timeout=0.05):
+                if first.done():
+                    first.result()
+                    self.fail("The first filing ended without filing a ticket.")
             second = pool.submit(self._file)
             self.assertTrue(self._second_filing_waits_for_the_lock())
             self.release_first_create.set()

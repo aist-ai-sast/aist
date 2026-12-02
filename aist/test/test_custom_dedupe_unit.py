@@ -244,7 +244,7 @@ class ApplyCandidateDecisionTests(SimpleTestCase):
         finding = DummyFinding(id=2, title="cand", vuln_id_from_tool="", file_path="", line=1)
         summary = self._make_summary()
         decisions = self._make_decision(2, 1)
-        with patch("aist.dedupe.custom.set_duplicate"):
+        with patch("aist.dedupe.custom.mark_duplicate"):
             _apply_candidate_decision(finding, root, summary, decisions, should_write=True, apply_candidates=True)
         self.assertEqual(summary.promoted_candidates, 1)
         self.assertEqual(summary.applied_duplicates, 1)
@@ -255,7 +255,7 @@ class ApplyCandidateDecisionTests(SimpleTestCase):
         finding = DummyFinding(id=2, title="cand", vuln_id_from_tool="", file_path="", line=1)
         summary = self._make_summary()
         decisions = self._make_decision(2, 1)
-        with patch("aist.dedupe.custom.set_duplicate", side_effect=RuntimeError("DB error")):
+        with patch("aist.dedupe.custom.mark_duplicate", side_effect=RuntimeError("DB error")):
             _apply_candidate_decision(finding, root, summary, decisions, should_write=True, apply_candidates=True)
         self.assertEqual(summary.conflicts, 1)
         self.assertEqual(summary.promoted_candidates, 0)
@@ -267,7 +267,7 @@ class ApplyCandidateDecisionTests(SimpleTestCase):
         finding.tags = MagicMock()
         summary = self._make_summary()
         decisions = self._make_decision(2, 1)
-        with patch("aist.dedupe.custom.set_duplicate") as mock_set:
+        with patch("aist.dedupe.custom.mark_duplicate") as mock_set:
             _apply_candidate_decision(finding, root, summary, decisions, should_write=True, apply_candidates=False)
         mock_set.assert_not_called()
         finding.tags.add.assert_called_with(AIST_DEDUPE_CANDIDATE_TAG)

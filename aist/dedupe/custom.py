@@ -11,7 +11,6 @@ from django.conf import settings
 from django.db import connection, transaction
 from django.db.models import Q, prefetch_related_objects
 from dojo.finding import deduplication as dedupe_mod
-from dojo.finding.deduplication import set_duplicate
 from dojo.models import Endpoint, Finding
 from dojo.vulnerability.models import FindingVulnerabilityReference
 
@@ -29,6 +28,7 @@ from aist.dedupe.canonical import (
     location_strength,
     score_signatures,
 )
+from aist.dedupe.marking import mark_duplicate
 from aist.logging_transport import scoped_pipeline_logging
 from aist.models import AISTPipeline, DastTestBinding
 from aist.parser_overrides import (
@@ -856,7 +856,7 @@ def _apply_duplicate_decision(
                 )
                 return
             _carry_severity_to_active_root(finding, root)
-            set_duplicate(finding, _prepare_root_for_set_duplicate(root))
+            mark_duplicate(finding, _prepare_root_for_set_duplicate(root))
             _clear_tag(finding, AIST_DEDUPE_CANDIDATE_TAG)
             _set_tag(finding, AIST_DEDUPE_AUTO_TAG)
             summary.applied_duplicates += 1
@@ -884,7 +884,7 @@ def _apply_candidate_decision(
             summary.candidates += 1
             return
         try:
-            set_duplicate(finding, _prepare_root_for_set_duplicate(root))
+            mark_duplicate(finding, _prepare_root_for_set_duplicate(root))
             summary.promoted_candidates += 1
             summary.applied_duplicates += 1
             _clear_tag(finding, AIST_DEDUPE_CANDIDATE_TAG)
@@ -1355,7 +1355,7 @@ def _run_fallback_for_ineligible_targets(
                 summary.conflicts += 1
             if apply and not dry_run:
                 try:
-                    set_duplicate(finding, best_root)
+                    mark_duplicate(finding, best_root)
                     summary.applied_duplicates += 1
                 except Exception:
                     summary.conflicts += 1

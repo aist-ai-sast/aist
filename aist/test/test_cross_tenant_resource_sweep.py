@@ -35,6 +35,8 @@ from aist.models import (
     AISTProjectVersion,
     DastProjectBinding,
     DastTarget,
+    DastTargetOnboarding,
+    DastTargetOnboardingCommand,
     LaunchSchedule,
     Organization,
     OrgIntegration,
@@ -90,6 +92,12 @@ class Tenant:
         self.dast_binding = DastProjectBinding.objects.create(
             project=self.project, target=self.dast_target,
         )
+        self.dast_onboarding = DastTargetOnboarding.objects.create(
+            project=self.project, integration=self.org_integration,
+        )
+        self.dast_onboarding_command = DastTargetOnboardingCommand.objects.create(
+            task=self.dast_onboarding, action="attach", descriptor_digest="descriptor",
+        )
         self.engagement = Engagement.objects.create(
             name=f"eng-{label}", target_start=timezone.now(), target_end=timezone.now(),
             product=self.product,
@@ -114,6 +122,8 @@ class Tenant:
             AISTProject: self.project,
             AISTProjectVersion: self.version,
             DastProjectBinding: self.dast_binding,
+            DastTargetOnboarding: self.dast_onboarding,
+            DastTargetOnboardingCommand: self.dast_onboarding_command,
             AISTPipeline: self.pipeline,
             AISTProjectLaunchConfig: self.launch_config,
             AISTLaunchConfigAction: self.launch_config_action,

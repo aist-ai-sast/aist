@@ -7,13 +7,13 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('aist', '0067_alter_dasttargetonboarding_next_refresh_at'),
+        ("aist", "0067_alter_dasttargetonboarding_next_refresh_at"),
     ]
 
     operations = [
         migrations.AlterField(
-            model_name='dasttargetonboarding',
-            name='project',
-            field=models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='dast_onboarding_tasks', to='aist.aistproject'),
+            model_name="dasttargetonboarding",
+            name="project",
+            field=models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="dast_onboarding_tasks", to="aist.aistproject"),
         ),
     ]

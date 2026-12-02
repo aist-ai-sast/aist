@@ -59,11 +59,13 @@ class BackendRegistryTests(TestCase):
             get_backend(provider)
 
     def test_register_backend_adds_to_registry(self):
-        @register_backend("_TEST_ONLY_")
-        class _FakeBackend:
-            pass
+        with patch.dict("aist.work_items.backends.registry._BACKENDS"):
+            @register_backend("_TEST_ONLY_")
+            class _FakeBackend:
+                pass
 
-        self.assertTrue(has_backend("_TEST_ONLY_"))
+            self.assertTrue(has_backend("_TEST_ONLY_"))
+        self.assertFalse(has_backend("_TEST_ONLY_"))
 
 
 # ---------------------------------------------------------------------------

@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from django.db.models import Q
-from dojo.finding.deduplication import set_duplicate
 from dojo.models import DojoMeta, Finding
 
+from aist.dedupe.marking import mark_duplicate
 from aist.utils.archive import safe_join
 
 if TYPE_CHECKING:
@@ -203,7 +203,7 @@ def _ancestor_index(findings_with_hash: Sequence[tuple[Finding, str]], test_ids:
 def _mark_evolved(finding: Finding, ancestor: Finding, pipeline_id: str, logger: logging.Logger) -> bool:
     """Mark ``finding`` a duplicate of ``ancestor`` and tag it as evolved; False, logged, when that fails."""
     try:
-        set_duplicate(finding, ancestor)
+        mark_duplicate(finding, ancestor)
         finding.tags.add(AIST_EVOLUTION_TAG)
     except Exception:
         logger.exception("Evolution dedup failed for finding %d (pipeline=%s)", finding.id, pipeline_id)

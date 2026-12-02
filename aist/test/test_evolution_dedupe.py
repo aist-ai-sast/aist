@@ -283,7 +283,7 @@ class RunEvolutionDedupTests(SimpleTestCase):
             .order_by.return_value = [ancestor_meta]
 
         set_dup_mock = MagicMock()
-        with patch("aist.dedupe.evolution.set_duplicate", set_dup_mock):
+        with patch("aist.dedupe.evolution.mark_duplicate", set_dup_mock):
             result = run_evolution_dedup(
                 pipeline_id="pipe-2",
                 test_ids=[200],
@@ -317,7 +317,7 @@ class RunEvolutionDedupTests(SimpleTestCase):
             .order_by.return_value = [ancestor_meta]
 
         set_dup_mock = MagicMock()
-        with patch("aist.dedupe.evolution.set_duplicate", set_dup_mock):
+        with patch("aist.dedupe.evolution.mark_duplicate", set_dup_mock):
             result = run_evolution_dedup(
                 pipeline_id="pipe-3",
                 test_ids=[200],
@@ -345,7 +345,7 @@ class RunEvolutionDedupTests(SimpleTestCase):
             .order_by.return_value = [ancestor_meta]
 
         mock_logger = MagicMock()
-        with patch("aist.dedupe.evolution.set_duplicate", side_effect=RuntimeError("db")):
+        with patch("aist.dedupe.evolution.mark_duplicate", side_effect=RuntimeError("db")):
             result = run_evolution_dedup(
                 pipeline_id="pipe-4",
                 test_ids=[200],
@@ -378,7 +378,7 @@ class RunEvolutionDedupTests(SimpleTestCase):
             .order_by.return_value = metas
 
         set_dup_mock = MagicMock()
-        with patch("aist.dedupe.evolution.set_duplicate", set_dup_mock):
+        with patch("aist.dedupe.evolution.mark_duplicate", set_dup_mock):
             result = run_evolution_dedup(
                 pipeline_id="pipe-5",
                 test_ids=[300],
@@ -413,7 +413,7 @@ class RunEvolutionDedupTests(SimpleTestCase):
             .order_by.return_value = [ancestor_meta]
 
         set_dup_mock = MagicMock()
-        with patch("aist.dedupe.evolution.set_duplicate", set_dup_mock):
+        with patch("aist.dedupe.evolution.mark_duplicate", set_dup_mock):
             result = run_evolution_dedup(
                 pipeline_id="pipe-8",
                 test_ids=[200],
@@ -445,7 +445,7 @@ class RunEvolutionDedupTests(SimpleTestCase):
             .order_by.return_value = [ancestor_meta]
 
         set_dup_mock = MagicMock()
-        with patch("aist.dedupe.evolution.set_duplicate", set_dup_mock):
+        with patch("aist.dedupe.evolution.mark_duplicate", set_dup_mock):
             result = run_evolution_dedup(
                 pipeline_id="pipe-6",
                 test_ids=[200],

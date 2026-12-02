@@ -311,7 +311,8 @@ def _build_routes() -> dict[str, Any]:
     }
 
 
-def client_portal_index(request):
+def client_portal_index(request, **_route_params):
+    """The client portal page; every route serves it, and the client reads its own route's parameters."""
     routes = _build_routes()
     csrf_token = get_token(request)
     return render(

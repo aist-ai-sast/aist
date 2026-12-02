@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from django.utils import timezone
+from dojo.finding.deduplication import set_duplicate
 from dojo.models import DojoMeta, Engagement, Finding, Test, Test_Type
 
 from aist.dedupe.evolution import AIST_EVOLUTION_TAG, AIST_LHASH_META_NAME, run_evolution_dedup
@@ -238,6 +239,20 @@ class EvolutionDedupeInDeduplicationWindowTests(AISTApiBase):
             new_finding.finding_meta.get(name=AIST_LHASH_META_NAME).value,
             TOKEN_LINE_FINGERPRINT,
         )
+
+    def test_a_repeat_whose_scan_reported_it_twice_leaves_no_duplicate_without_an_original(self):
+        self._reviewed_ancestor()
+        current_scan = self._scan("current scan")
+        repeat = self._logger_finding(current_scan, file_path=BILLING_SERVICE)
+        DojoMeta.objects.create(finding=repeat, name=AIST_LHASH_META_NAME, value=TOKEN_LINE_FINGERPRINT)
+        twin = self._logger_finding(current_scan, file_path=BILLING_SERVICE)
+        set_duplicate(twin, repeat)
+
+        run_evolution_dedup(pipeline_id="pipe-twins", test_ids=[current_scan.id])
+
+        twin.refresh_from_db()
+        self.assertEqual((twin.duplicate, twin.duplicate_finding_id), (True, repeat.id))
+        self.assertFalse(Finding.objects.filter(duplicate=True, duplicate_finding__isnull=True).exists())
 
     def test_findings_without_a_source_tree_keep_their_path_and_finish(self):
         self._reviewed_ancestor()
