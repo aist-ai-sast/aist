@@ -28,6 +28,7 @@ from aist.models.dast_onboarding import (
     DastTargetOnboarding,
     DastTargetOnboardingCommand,
 )
+from aist.models.history import register_history
 from aist.models.launching import (
     AISTLaunchConfigAction,
     AISTProjectLaunchConfig,
@@ -170,4 +171,5 @@ __all__ = [
     "WorkItemProvider",
     "WorkItemProviderType",
     "WorkItemStatusCategory",
+    "register_history",
 ]

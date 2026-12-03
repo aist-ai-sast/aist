@@ -55,6 +55,7 @@ distinguishes synchronized providers from link-only providers.
 ## Operate AIST
 
 - [Deployment and recovery](runbooks/deployment-and-recovery.md)
+- [Read and operate model history](runbooks/model-history.md)
 - [Recompute canonical duplicates](runbooks/canonical-deduplication-recompute.md)
 - [DAST operations](runbooks/dast-operations.md)
 - [DAST staging compatibility canary](runbooks/dast-staging-canary.md)

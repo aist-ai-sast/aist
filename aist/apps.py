@@ -6,6 +6,7 @@ class AistConfig(AppConfig):
     verbose_name = "AIST Integration"
 
     def ready(self):
+        self.models_module.register_history()
         # import modules that register Celery signals
         from . import (  # noqa: PLC0415
             celery_signals,  # noqa: F401,
