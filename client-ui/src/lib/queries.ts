@@ -355,7 +355,7 @@ function mapFindingApiToUi(item: FindingApi): Finding {
   };
 }
 
-function normalizeTags(raw?: FindingApi["tags"]) {
+function normalizeTags(raw?: unknown) {
   if (!raw) return [];
   if (Array.isArray(raw)) {
     return raw
@@ -419,7 +419,7 @@ export function useProductSummaries() {
           mitigated: item.risk?.mitigated ?? 0,
         },
         riskScore: item.risk_score ?? undefined,
-        lastPipeline: item.last_pipeline ?? null,
+        lastPipeline: item.last_pipeline ?? undefined,
         lastSync: item.last_sync ?? null,
       }));
     },
@@ -454,6 +454,7 @@ export function useFindingsWithFilters(filters: FindingFilters) {
   const limit = filters.limit ?? 50;
   return useInfiniteQuery({
     queryKey: ["findings", filters],
+    initialPageParam: 0,
     queryFn: async ({ pageParam = 0 }) => {
       const params = buildFindingsParams(filters, { limit, offset: pageParam });
       const payload = await fetchJson<ListResponse<FindingApi>>(

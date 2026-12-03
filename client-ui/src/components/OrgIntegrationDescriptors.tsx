@@ -363,6 +363,20 @@ type PayloadContribution<T extends IntegrationType> = T extends "DAST"
 export const ORG_INTEGRATION_DESCRIPTORS: {
   [T in IntegrationType]: IntegrationDescriptor<PayloadContribution<T>>;
 } = {
+  GOOGLE_AUTH: {
+    renderFields: (props) => (
+      <>
+        <ConfigTextField {...props} label="Client ID" configKey="client_id" placeholder="Your client ID.apps.googleusercontent.com" />
+        <SecretTokenField {...props} label="Client Secret" />
+        <p className="text-xs leading-relaxed text-slate-400 sm:col-span-2">
+          Use a Google OAuth Web application client. Register {window.location.origin}/auth/google/callback/ as its redirect URI.
+          Workspace domains and access approval are managed by a platform administrator under Organization sign-in.
+        </p>
+      </>
+    ),
+    payload: (form) => form.secret.trim() ? { secret: form.secret.trim() } : {},
+    isComplete: (form, editing) => !!form.config.client_id?.trim() && (!!form.secret.trim() || !!editing?.has_secret),
+  },
   GITLAB: {
     renderFields: (props) => (
       <>

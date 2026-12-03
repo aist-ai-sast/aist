@@ -160,6 +160,7 @@ rules:
       - aist/api/**
       - aist/authz/**
       - aist/members/**
+      - aist/sso/**
       - aist/auth_backends.py
       - aist/authentication.py
       - aist/queries.py

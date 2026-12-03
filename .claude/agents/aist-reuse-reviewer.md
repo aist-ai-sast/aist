@@ -1,6 +1,6 @@
 ---
 name: aist-reuse-reviewer
-description: Reads its slice of the reuse read set in full, inventories what every definition does, and rules each definition in the change a duplicate, an extension or new — catching semantic duplicates under another name, a second mechanism beside an existing one, and hand-written code where a maintained library or a `vendor/` definition already does the job. Use when `python3 .sdlc/route.py` lists this reviewer for a change, before that change is ready to commit.
+description: Reviews only its assigned final diff, including new files, for duplicated behavior and existing framework or library solutions. Reads unchanged code only as targeted context for a concrete reuse candidate. Never inventories the whole repository or reviews a draft. Use when the router lists this reviewer for a completed change.
 tools: Read, Grep, Glob, Bash
 model: opus
 effort: high

@@ -353,6 +353,9 @@
                         <div x-show="open" x-transition.duration.200ms x-cloak class="overflow-hidden">
                             {% if "auth.view_user"|has_configuration_permission:request %}
                                 <a href="{% url 'users' %}" class="block py-1.5 ps-12 pe-4 text-sm">{% trans "Users" %}</a>
+                                {% if request.user.is_superuser %}
+                                <a href="{% url 'google_access_requests' %}" class="block py-1.5 ps-12 pe-4 text-sm">{% trans "Access requests" %}</a>
+                                {% endif %}
                             {% endif %}
                             {# Pro restores the Groups link by overriding this block. #}
                             {% block groups_submenu_link %}{% endblock %}

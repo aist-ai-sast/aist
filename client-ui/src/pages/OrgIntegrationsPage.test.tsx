@@ -374,6 +374,42 @@ describe("OrgIntegrationsPage — DAST integration", () => {
   });
 });
 
+describe("OrgIntegrationsPage — Google Auth", () => {
+  beforeEach(() => {
+    mockIntegrations = [];
+    mockProjects = [];
+    mockOverrides = [];
+    canManage = true;
+    vi.clearAllMocks();
+  });
+  afterEach(cleanup);
+
+  it("creates an organization Google client with the secret outside public config", async () => {
+    renderPage();
+    startNewIntegration("Google Auth", "Corporate Google");
+    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "corp.apps.googleusercontent.com" } });
+    fireEvent.change(screen.getByLabelText("Client Secret"), { target: { value: "oauth-test-secret" } });
+    expect(screen.queryByText("VPN Integration")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(createIntegrationMutateAsync).toHaveBeenCalledWith({
+      integration_type: "GOOGLE_AUTH", name: "Corporate Google", is_active: true,
+      config: { client_id: "corp.apps.googleusercontent.com" }, secret: "oauth-test-secret",
+    }));
+  });
+
+  it("edits the client without resubmitting its stored secret", async () => {
+    mockIntegrations = [{ id: 21, name: "Corporate Google", integration_type: "GOOGLE_AUTH", is_active: true,
+      has_secret: true, config: { client_id: "corp.apps.googleusercontent.com" }, vpn_integration: null }];
+    renderPage();
+    fireEvent.click(within(orgSection()).getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText(/Client Secret/)).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(updateIntegrationMutateAsync).toHaveBeenCalled());
+    expect(updateIntegrationMutateAsync.mock.calls[0][0]).not.toHaveProperty("payload.secret");
+  });
+});
+
 describe("OrgIntegrationsPage — admin-only target onboarding", () => {
   afterEach(() => cleanup());
   it("never offers target onboarding, binding editing, or catalog synchronization in the client portal", () => {

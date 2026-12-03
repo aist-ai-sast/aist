@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from celery import states
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.http import Http404
@@ -25,6 +26,7 @@ from aist.integrations.dast_validation import (
     mark_vpn_linked_dast_validations_pending,
     schedule_dast_validation,
 )
+from aist.integrations.google import validate_google_credentials
 from aist.integrations.vpn import split_ovpn_pem_blocks
 from aist.models import (
     AISTProject,
@@ -391,6 +393,22 @@ class OrgIntegrationSerializer(serializers.ModelSerializer):
         """Gerrit needs an HTTP username (in config) alongside the HTTP password (secret)."""
         self._require_config_key(attrs, "username", "Gerrit integration requires a 'username' in config.")
 
+    def _validate_google_attrs(self, attrs):
+        secret = attrs.get("secret", self.instance.secret if self.instance else "")
+        try:
+            validate_google_credentials(self._effective_config(attrs), secret)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.message_dict) from exc
+        if attrs.get("vpn_integration") is not None:
+            raise serializers.ValidationError({"vpn_integration": "Google Auth does not use a project VPN."})
+        org = self.context.get("organization") or (self.instance.organization if self.instance else None)
+        if org is not None:
+            conflicting = org.integrations.filter(integration_type=OrgIntegrationType.GOOGLE_AUTH)
+            if self.instance:
+                conflicting = conflicting.exclude(pk=self.instance.pk)
+            if conflicting.exists():
+                raise serializers.ValidationError({"integration_type": "This organization already has a Google Auth integration. Edit that integration."})
+
     def _validate_gitea_attrs(self, attrs):
         """Gitea is always self-hosted — there is no public default like gitlab.com."""
         self._require_config_key(attrs, "base_url", "Gitea integration requires a 'base_url' in config.")
@@ -551,6 +569,9 @@ class OrgIntegrationSerializer(serializers.ModelSerializer):
 
 
 _INTEGRATION_TYPE_SPECS: dict[OrgIntegrationType, _IntegrationTypeSpec] = {
+    OrgIntegrationType.GOOGLE_AUTH: _IntegrationTypeSpec(
+        vpn_routable=False, validate_attrs=OrgIntegrationSerializer._validate_google_attrs,
+    ),
     OrgIntegrationType.VPN: _IntegrationTypeSpec(
         nested="vpn_secret",
         vpn_routable=False,
@@ -581,6 +602,16 @@ _INTEGRATION_TYPE_SPECS: dict[OrgIntegrationType, _IntegrationTypeSpec] = {
 _GENERIC_SPEC = _IntegrationTypeSpec()
 # Fields shown only for the type that owns them.
 _TYPE_FIELDS = frozenset().union(*(spec.shown_fields for spec in _INTEGRATION_TYPE_SPECS.values()))
+
+
+def _integration_conflict_response(exc):
+    for constraint, message in (
+        ("one_active_dast_integration_per_org", "Only one active DAST integration is allowed per organization."),
+        ("one_google_auth_integration_per_org", "Only one Google Auth integration is allowed per organization."),
+    ):
+        if constraint in str(exc):
+            return Response({"detail": message}, status=status.HTTP_409_CONFLICT)
+    raise exc
 
 
 def _spec_for(integration_type: str | None) -> _IntegrationTypeSpec:
@@ -662,12 +693,7 @@ class OrgIntegrationListCreateAPI(AISTAPIView):
             with transaction.atomic():
                 serializer.save(organization=org, created_by=request.user)
         except IntegrityError as exc:
-            if "one_active_dast_integration_per_org" not in str(exc):
-                raise
-            return Response(
-                {"detail": "Only one active DAST integration is allowed per organization."},
-                status=status.HTTP_409_CONFLICT,
-            )
+            return _integration_conflict_response(exc)
         if serializer.instance.integration_type == OrgIntegrationType.DAST:
             audit_event(
                 "dast_integration_imported",
@@ -733,12 +759,7 @@ class OrgIntegrationDetailAPI(AISTAPIView):
             with transaction.atomic():
                 serializer.save()
         except IntegrityError as exc:
-            if "one_active_dast_integration_per_org" not in str(exc):
-                raise
-            return Response(
-                {"detail": "Only one active DAST integration is allowed per organization."},
-                status=status.HTTP_409_CONFLICT,
-            )
+            return _integration_conflict_response(exc)
         return Response(serializer.data)
 
     @extend_schema(
@@ -911,7 +932,7 @@ class ProjectIntegrationOverrideDetailAPI(AISTAPIView):
     # (Product_Edit / Maintainer+); reads stay Product_View.
     authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
 
-    _VALID_TYPES = {t.value for t in OrgIntegrationType}
+    _VALID_TYPES = {t.value for t in OrgIntegrationType if t != OrgIntegrationType.GOOGLE_AUTH}
 
     def _get_project(self, project_id: int):
         return self.resolve(pk=project_id)

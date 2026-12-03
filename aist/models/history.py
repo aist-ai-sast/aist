@@ -5,6 +5,7 @@ import pghistory
 from django.db import models
 
 from aist.models.dast import DastProjectBinding, DastTestBinding
+from aist.models.google_access import GoogleAccessRequest, GoogleAccountPolicy
 from aist.models.launching import AISTLaunchConfigAction, AISTProjectLaunchConfig, LaunchSchedule, PipelineLaunchRequest
 from aist.models.organizations import Organization, OrgIntegration, OrgIntegrationBuildEnvVar, OrgIntegrationVPNSecret
 from aist.models.pipelines import AISTPipeline
@@ -51,7 +52,10 @@ def _track(model, fields: tuple[str, ...], *, credentials: tuple[str, ...] = (),
 
 def register_history() -> None:
     """Register regardless of ENABLE_AUDITLOG, keeping migration state deterministic."""
-    _track(Organization, ("id", "name", "description", "product_type", "ai_default_filter"), unrecorded=("metadata",))
+    _track(Organization, ("id", "name", "description", "product_type", "ai_default_filter",
+                          "google_login_mode", "google_workspace_domains", "google_allowed_emails", "google_accept_requests"), unrecorded=("metadata",))
+    _track(GoogleAccessRequest, ("id", "uid", "email", "hosted_domain", "organization", "status", "user", "decided_by", "created", "decided_at"))
+    _track(GoogleAccountPolicy, ("id", "user", "organization", "link_email", "link_expires_at", "prepared_by"))
     _track(AISTProject, (
         "id", "product", "supported_languages", "compilable", "repository", "ai_default_filter",
     ), unrecorded=("profile",))

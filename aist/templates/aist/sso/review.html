@@ -1,0 +1,55 @@
+{% extends "aist/sso/admin_base.html" %}
+{% block title %}Review access request{% endblock %}
+{% block access_content %}
+<dl class="access-summary">
+  <div><dt>Google account</dt><dd><strong>{{ application.email }}</strong><br>{{ application.first_name }} {{ application.last_name }}</dd></div>
+  <div><dt>Google Workspace</dt><dd>{{ application.hosted_domain|default:"Personal / external account" }}</dd></div>
+  <div><dt>Status</dt><dd>{% include "aist/sso/request_status.html" %}</dd></div>
+</dl>
+{% if existing %}<div class="alert alert-warning">Existing account: <a href="{% url 'view_user' existing.pk %}">{{ existing.username }}</a>.
+  {% if existing.is_superuser %}It already has full platform administrator access.{% endif %}
+  {% if not existing.is_active %}This account is disabled.{% endif %}
+  Linking requires explicit confirmation below. Existing permissions are preserved unless additional access is selected.
+  {% if not application.hosted_domain %}Independently confirm that this Google identity belongs to the account owner before linking.{% endif %}
+</div>{% endif %}
+{% if pending %}
+<form method="post" class="access-form">{% csrf_token %}
+  <div id="approval-fields" aria-live="polite">
+    {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+    <fieldset class="access-section"><legend>1. Organization and sign-in policy</legend>
+      {% include "aist/sso/field.html" with field=form.organization %}
+      <p class="help-block">This organization's Google sign-in policy must allow the applicant.</p>
+    </fieldset>
+    <fieldset class="access-section"><legend>2. Access level</legend>
+      {% include "aist/sso/field.html" with field=form.access %}
+      {% if form.access.value == 'superuser' %}
+        <div class="alert alert-warning" role="note"><strong>Full platform access.</strong> This user will manage every organization and all of AIST administration.</div>
+      {% elif form.access.value == 'keep' %}
+        <p class="help-block">Existing organization memberships, project permissions and administrator privileges will stay unchanged.</p>
+      {% else %}
+        {% include "aist/sso/field.html" with field=form.role %}
+        {% if form.access.value == 'restricted' %}
+          {% include "aist/sso/field.html" with field=form.projects %}
+          <p class="help-block">The selected role applies to each chosen project. Other projects remain inaccessible.</p>
+        {% else %}<p class="help-block">The selected role applies across this organization, subject to existing project restrictions.</p>{% endif %}
+      {% endif %}
+    </fieldset>
+    {% if existing %}<fieldset class="access-section"><legend>3. Confirm account connection</legend>
+      {% include "aist/sso/field.html" with field=form.link_existing %}
+      <p class="help-block">Password sign-in will be disabled and existing browser sessions will end.</p>
+    </fieldset>{% endif %}
+    <button class="btn btn-default btn-sm" type="submit" name="decision" value="{{ decisions.PROJECTS }}" formnovalidate><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Update available fields</button>
+    <span class="htmx-indicator access-muted" id="access-loading" role="status">Updating choices…</span>
+  </div>
+  <div class="access-actions">
+    <button class="btn btn-primary" type="submit" name="decision" value="{{ decisions.APPROVE }}"><i class="fa-solid fa-check" aria-hidden="true"></i> Approve access</button>
+    <a class="btn btn-default" href="{% url 'google_access_requests' %}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to requests</a>
+    <button class="btn btn-default access-reject" type="submit" name="decision" value="{{ decisions.REJECT }}" formnovalidate><i class="fa-solid fa-xmark" aria-hidden="true"></i> Reject request</button>
+  </div>
+</form>
+{% else %}
+  <p>Decided by <strong>{{ application.decided_by }}</strong> at {{ application.decided_at }}.</p>
+  {% if application.user_id %}<a class="btn btn-primary" href="{% url 'edit_user' application.user_id %}#aist-user-access-root"><i class="fa-solid fa-user-gear" aria-hidden="true"></i> Manage user access</a>{% endif %}
+  <a class="btn btn-default" href="{% url 'google_access_requests' %}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to requests</a>
+{% endif %}
+{% endblock %}

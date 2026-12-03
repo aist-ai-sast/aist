@@ -116,11 +116,6 @@ const HISTORY_BADGE_LABEL: Record<FindingTimelineEvent["eventType"], string> = {
   finding_note_added: "Comment",
 };
 
-function formatScore(value?: number) {
-  if (typeof value !== "number" || Number.isNaN(value)) return "n/a";
-  return Number.isInteger(value) ? String(value) : value.toFixed(2);
-}
-
 type RiskBadge = { value: string; label: string; className: string };
 
 function formatEpss(value?: number): RiskBadge | null {
@@ -197,7 +192,6 @@ function FindingReferences({ value }: { value: string }) {
 
 export default function FindingDetailTabs({
   finding,
-  permissionProductId,
   permissionOrganizationId,
   aiResponse,
   embedded = false,

@@ -7,6 +7,7 @@ from django.http import HttpResponse
 from django.test import TestCase
 from django.test.client import RequestFactory
 from django.test.utils import override_settings
+from django.urls import reverse
 from django.utils.crypto import get_random_string
 from dojo.models import Product_Type
 from rest_framework.authentication import BaseAuthentication
@@ -42,12 +43,27 @@ class AistAdminGuardMiddlewareTests(TestCase):
         )
 
     def test_allows_admin_auth_pages_for_anonymous(self):
-        for path in ("/aist-admin/login/", "/aist-admin/logout/"):
+        for path in ("/aist-admin/login", "/aist-admin/login/", "/aist-admin/logout", "/aist-admin/logout/"):
             with self.subTest(path=path):
                 request = self.factory.get(path)
                 request.user = AnonymousUser()
                 response = self.middleware(request)
                 self.assertEqual(response.status_code, 200)
+
+    def test_superuser_can_sign_in_through_both_admin_login_urls(self):
+        password = _make_password()
+        user = get_user_model().objects.create_superuser("security-admin", "security@example.test", password)
+        self.assertEqual(settings.LOGIN_URL, reverse("login"))
+        for path in (reverse("login"), reverse("login") + "/"):
+            with self.subTest(path=path):
+                self.client.logout()
+                response = self.client.get(path, {"next": reverse("google_access_requests")})
+                self.assertContains(response, 'name="username"')
+                response = self.client.post(path, {
+                    "username": user.username, "password": password, "next": reverse("google_access_requests"),
+                })
+                self.assertRedirects(response, reverse("google_access_requests"))
+                self.assertEqual(int(self.client.session["_auth_user_id"]), user.pk)
 
     def test_allows_public_github_hook_for_anonymous(self):
         request = self.factory.post("/aist-admin/aist/github_hook/")

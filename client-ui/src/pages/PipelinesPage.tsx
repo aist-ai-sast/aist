@@ -18,7 +18,6 @@ import DastRunPanels, { DastRunChips } from "../components/DastRunPanels";
 import {
   describePipelinesFilters,
   type PipelinesFilterChip,
-  type PipelinesFilterState,
 } from "../lib/pipelinesActiveFilters";
 import { useFilterPanelOpen } from "../lib/useFilterPanelOpen";
 

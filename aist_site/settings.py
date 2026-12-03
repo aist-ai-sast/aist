@@ -65,6 +65,30 @@ extra_apps = [
 if extra_apps:
     INSTALLED_APPS = [*extra_apps, *INSTALLED_APPS]  # noqa: F405
 
+# Organization OAuth clients live in encrypted integrations. Env credentials are
+# the instance fallback for personal Gmail addresses without an organization client.
+INSTALLED_APPS += ["allauth", "allauth.account", "allauth.socialaccount", "allauth.socialaccount.providers.google"]
+MIDDLEWARE.insert(MIDDLEWARE.index("django.contrib.auth.middleware.AuthenticationMiddleware") + 1, "allauth.account.middleware.AccountMiddleware")
+AUTHENTICATION_BACKENDS = ("aist.sso.backends.GooglePasswordGuard", *AUTHENTICATION_BACKENDS)
+ACCOUNT_ADAPTER = "aist.sso.adapters.AccountAdapter"
+SOCIALACCOUNT_ADAPTER = "aist.sso.adapters.GoogleAdmissionAdapter"
+ACCOUNT_EMAIL_VERIFICATION = "none"
+SOCIALACCOUNT_EMAIL_AUTHENTICATION = False
+SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = False
+SOCIALACCOUNT_STORE_TOKENS = False
+SOCIALACCOUNT_LOGIN_ON_GET = False
+AIST_GOOGLE_CLIENT_ID = env("AIST_GOOGLE_CLIENT_ID", default="")  # noqa: F405
+AIST_GOOGLE_CLIENT_SECRET = env("AIST_GOOGLE_CLIENT_SECRET", default="")  # noqa: F405
+AIST_GOOGLE_LINK_TTL = env.int("AIST_GOOGLE_LINK_TTL", default=86400)  # noqa: F405
+AIST_GOOGLE_SESSION_AGE = env.int("AIST_GOOGLE_SESSION_AGE", default=28800)  # noqa: F405
+SOCIALACCOUNT_PROVIDERS = {
+    "google": {
+        "SCOPE": ["openid", "email", "profile"],
+        "AUTH_PARAMS": {"access_type": "online", "prompt": "select_account"},
+        "OAUTH_PKCE_ENABLED": True,
+    },
+}
+
 # AIST paths and feature flags.
 AIST_PIPELINE_CODE_PATH = env(  # noqa: F405
     "AIST_PIPELINE_CODE_PATH",
@@ -86,7 +110,7 @@ DJANGO_VITE = {
 }
 
 # Ensure admin auth redirects stay within the protected prefix.
-LOGIN_URL = "/aist-admin/login/"
+LOGIN_URL = "/aist-admin/login"
 LOGIN_REDIRECT_URL = "/aist-admin/"
 
 AIST_PROJECTS_BUILD_DIR = env("AIST_PROJECTS_BUILD_DIR", default="/tmp/aist/projects")  # noqa: F405,S108
@@ -108,6 +132,7 @@ if AIST_PIPELINE_TASK_TIME_LIMIT < 0:
     msg = "AIST_PIPELINE_TASK_TIME_LIMIT must be non-negative (0 disables the limit)."
     raise ValueError(msg)
 PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", default=SITE_URL)  # noqa: F405
+AIST_EMAIL_LOGO_URL = env("AIST_EMAIL_LOGO_URL", default="")  # noqa: F405
 AIST_AI_TRIAGE_WEBHOOK_URL = env(  # noqa: F405
     "AIST_AI_TRIAGE_WEBHOOK_URL",
     default="",

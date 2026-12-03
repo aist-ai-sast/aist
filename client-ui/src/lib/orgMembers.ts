@@ -29,6 +29,21 @@ export type OrgMember = {
   denied_project_ids: number[];
 };
 
+export type RoleByProject = Record<number, number | null>;
+
+export function buildRoleByProject(
+  member: Pick<OrgMember, "membership_type" | "role_id" | "project_grants" | "denied_project_ids">,
+  orgProjects: { id: number }[],
+): RoleByProject {
+  const map: RoleByProject = {};
+  if (member.membership_type === "full") {
+    orgProjects.forEach((project) => { map[project.id] = member.role_id; });
+  }
+  member.project_grants.forEach((grant) => { map[grant.project_id] = grant.role_id; });
+  member.denied_project_ids.forEach((projectId) => { map[projectId] = null; });
+  return map;
+}
+
 // Platform role ids. Reader/Writer/Maintainer/Owner are the roles an org admin
 // assigns; API_Importer is intentionally omitted from the management UI.
 export const ROLE_OPTIONS = [

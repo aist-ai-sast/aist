@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import TextInput from "../components/TextInput";
 import { loginWithSession } from "../lib/auth";
+import { getRoutes } from "../lib/routes";
 import { useToast } from "../components/ToastProvider";
 
 export default function LoginPage({ onSuccess }: { onSuccess: () => void }) {
@@ -9,6 +10,7 @@ export default function LoginPage({ onSuccess }: { onSuccess: () => void }) {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const toast = useToast();
+  const googleLoginUrl = getRoutes()?.google_login_url;
 
   return (
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-night-800 px-6">
@@ -42,6 +44,22 @@ export default function LoginPage({ onSuccess }: { onSuccess: () => void }) {
             Use your organization credentials to access the client UI.
           </p>
 
+          {googleLoginUrl && (
+            <a
+              className="aist-google-button mt-6"
+              href={googleLoginUrl}
+            >
+              <img src="/static/aist/img/google-g.png" alt="" width="20" height="20" />
+              <span>Continue with Google</span>
+            </a>
+          )}
+          {googleLoginUrl && (
+            <div className="mt-6 flex items-center gap-3 text-xs text-slate-500">
+              <span className="h-px flex-1 bg-night-500" />
+              <span>or use your password</span>
+              <span className="h-px flex-1 bg-night-500" />
+            </div>
+          )}
           <form
             className="mt-6 space-y-4"
             onSubmit={async (event) => {

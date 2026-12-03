@@ -4,6 +4,23 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig(({ mode }) => {
+  if (mode === "admin-access") {
+    return {
+      plugins: [react()],
+      define: { "process.env.NODE_ENV": JSON.stringify("production") },
+      publicDir: false,
+      build: {
+        outDir: "../aist/static/aist/js", emptyOutDir: false,
+        lib: { entry: "src/admin/access/index.tsx", formats: ["iife"], name: "AistUserAccess", fileName: () => "user-access.js" },
+        rollupOptions: { output: {
+          assetFileNames: "user-access.[ext]",
+          banner: "/*! Generated from client-ui/src/admin/access; do not edit.\n" +
+            readFileSync("node_modules/react/LICENSE", "utf8") + "\n" +
+            readFileSync("node_modules/antd/LICENSE", "utf8") + " */",
+        } },
+      },
+    };
+  }
   if (mode === "admin-queue") {
     return {
       plugins: [react()],
@@ -74,6 +91,7 @@ export default defineConfig(({ mode }) => {
       sourcemap: true,
       minify: false,
       rollupOptions: {
+        input: { portal: "index.html", public: "src/public.ts" },
         output: {
           entryFileNames: "assets/[name]-[hash].js",
           chunkFileNames: "assets/chunk-[name]-[hash].js",

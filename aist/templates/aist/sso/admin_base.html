@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% load aist_google %}
+{% block content %}
+  {% google_access_tabs %}
+  <main class="google-access">
+    <div class="panel panel-default">
+      <div class="panel-heading"><h3>{% block title %}Google access{% endblock %}</h3></div>
+      <div class="panel-body">{% block access_content %}{% endblock %}</div>
+    </div>
+  </main>
+{% endblock %}
+{% block extra_javascript %}
+  {{ block.super }}
+  <script>
+    function enhanceAccessControls() {
+      document.querySelectorAll('.google-access select').forEach(function (select) {
+        // Django renders validation errors; a hidden required select cannot receive browser focus.
+        if (select.required && select.form) select.form.noValidate = true;
+        window.aistEnhanceSelect(select, {
+          width: '100%', disable_search_threshold: 10,
+          placeholder_text_multiple: 'Search and select projects', search_contains: true
+        });
+        if (select.hasAttribute('hx-post') && !select.dataset.accessChangeBound) {
+          select.dataset.accessChangeBound = 'true';
+          window.aistOnSelectChange(select, function (event) {
+            // Chosen emits a jQuery event; HTMX listens for the native event.
+            if (event.isTrigger) select.dispatchEvent(new Event('change', { bubbles: true }));
+          });
+        }
+      });
+    }
+    document.addEventListener('DOMContentLoaded', enhanceAccessControls);
+    // HTMX restores class/style attributes while settling; enhance only afterwards.
+    document.addEventListener('htmx:afterSettle', enhanceAccessControls);
+  </script>
+{% endblock %}

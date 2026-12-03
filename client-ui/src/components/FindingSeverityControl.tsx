@@ -24,7 +24,6 @@ type Props = {
 
 export default function FindingSeverityControl({
   finding,
-  permissionProductId,
   permissionOrganizationId,
   onChanged,
   isLocked = false,

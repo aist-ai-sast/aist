@@ -53,7 +53,7 @@ export default function OrgIntegrationsSection({ orgId }: { orgId: number }) {
       onDone: (data) => {
         toast.push(
           data.valid
-            ? "Credentials are valid."
+            ? (data.detail || "Credentials are valid.")
             : `Validation failed: ${data.detail || "Check integration configuration."}`,
           data.valid ? "success" : "error",
         );
@@ -151,7 +151,7 @@ export default function OrgIntegrationsSection({ orgId }: { orgId: number }) {
   return (
     <SectionCard
       title="Org Integrations"
-      description="GitLab, GitHub, Gerrit, Gitea, Slack, and Email accounts and credentials shared across all projects. The first active integration per type is used by default."
+      description="Manage this organization's connections and encrypted credentials, including Google sign-in. Project integrations use the first active connection of each type."
     >
       {integrationsQuery.isLoading && <div className="text-sm text-slate-400">Loading...</div>}
       {integrationsQuery.isError && (

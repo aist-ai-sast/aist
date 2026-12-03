@@ -1,0 +1,3 @@
+{% extends "dojo/users.html" %}
+{% load aist_google %}
+{% block content %}{% google_access_tabs %}{{ block.super }}{% endblock %}

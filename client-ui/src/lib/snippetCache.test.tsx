@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, fetchFileContent, SourceWarmingError } from "./api";
 import { useFileSnippet } from "./snippetCache";
@@ -16,6 +16,12 @@ vi.mock("./api", async (importOriginal) => {
 });
 
 const mockedFetchFileContent = vi.mocked(fetchFileContent);
+
+afterEach(() => {
+  // Unmount observers so a previous tunnel's retries cannot consume the next test's responses.
+  cleanup();
+  mockedFetchFileContent.mockReset();
+});
 
 function withQueryClient(children: ReactNode) {
   const client = new QueryClient({
@@ -70,8 +76,8 @@ describe("useFileSnippet", () => {
   });
 
   it("reports isWarming while the VPN egress tunnel warms up (202)", async () => {
-    // retryAfter is tiny so the bounded retries elapse quickly in the test.
-    mockedFetchFileContent.mockRejectedValue(new SourceWarmingError(0.001));
+    // Keep the tunnel warming long enough to overlap the next scenario if it is not unmounted.
+    mockedFetchFileContent.mockRejectedValue(new SourceWarmingError(0.05));
     const { result } = renderHook(
       () => useFileSnippet({ sourceFileLink: "/warming.txt", line: 5 }),
       { wrapper: ({ children }) => withQueryClient(children) },
@@ -83,7 +89,7 @@ describe("useFileSnippet", () => {
 
   it("recovers once the tunnel is warm (202 then content)", async () => {
     mockedFetchFileContent
-      .mockRejectedValueOnce(new SourceWarmingError(0.001))
+      .mockRejectedValueOnce(new SourceWarmingError(0.2))
       .mockResolvedValueOnce("a\nb\nc\nd\ne");
     const { result } = renderHook(
       () => useFileSnippet({ sourceFileLink: "/recover.txt", line: 3 }),
@@ -93,6 +99,8 @@ describe("useFileSnippet", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true), { timeout: 3000 });
     expect(result.current.snippet).not.toBeNull();
     expect(result.current.isWarming).toBe(false);
+    expect(mockedFetchFileContent).toHaveBeenCalledTimes(2);
+    expect(mockedFetchFileContent.mock.calls.every(([url]) => url === "/recover.txt")).toBe(true);
   });
   // Production scenario: the organization's GitLab PAT expired and the blob endpoint
   // answers 502 {"code":"scm_auth_failed"}. The body arrives as text (blobs are fetched

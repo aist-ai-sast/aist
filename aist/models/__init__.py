@@ -28,6 +28,7 @@ from aist.models.dast_onboarding import (
     DastTargetOnboarding,
     DastTargetOnboardingCommand,
 )
+from aist.models.google_access import GoogleAccessRequest, GoogleAccountPolicy, GoogleRequestStatus
 from aist.models.history import register_history
 from aist.models.launching import (
     AISTLaunchConfigAction,
@@ -137,6 +138,9 @@ __all__ = [
     "DastTargetOnboarding",
     "DastTargetOnboardingCommand",
     "DastTestBinding",
+    "GoogleAccessRequest",
+    "GoogleAccountPolicy",
+    "GoogleRequestStatus",
     "LaunchSchedule",
     "LocalTriageBatch",
     "LocalTriageBatchState",

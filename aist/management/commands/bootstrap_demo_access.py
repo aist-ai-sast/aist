@@ -47,6 +47,7 @@ from aist.models import (
     DastQueueSnapshot,
     DastRunMetadata,
     DastTarget,
+    GoogleAccessRequest,
     LaunchSchedule,
     Organization,
     OrgIntegration,
@@ -636,6 +637,10 @@ class Command(BaseCommand):
         self._ensure_tag_inheritance_settings()
         users_by_username = self._ensure_demo_users(user_model, password=password)
         organizations = self._ensure_organizations()
+        GoogleAccessRequest.objects.get_or_create(
+            uid="demo-google-access-applicant",
+            defaults={"email": "google-applicant@example.test", "organization": organizations[0]},
+        )
 
         self._bind_roles_via_product_type(organizations=organizations, users_by_username=users_by_username)
         self._ensure_demo_projects(organizations=organizations, users_by_username=users_by_username)

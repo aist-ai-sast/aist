@@ -30,6 +30,8 @@ else
   NGINX_CONFIG="/tmp/nginx.conf"
 fi
 
+# envsubst needs the literal variable name so nginx variables remain untouched.
+# shellcheck disable=SC2016
 envsubst '$AIST_DOMAIN' < "$NGINX_CONFIG_SOURCE" > "$NGINX_CONFIG"
 
 if [ "${USE_TLS}" = true ] && [ "${SSL_CERT_PATH}" != "/etc/nginx/ssl/nginx.crt" ]; then

@@ -137,7 +137,7 @@ class AistAdminGuardMiddleware:
     admin_swagger_prefixes = ("/aist-admin/api/v2/oa3/schema/", "/aist-admin/api/v2/oa3/swagger-ui/")
     admin_static_prefix = "/aist-admin/static/"
     admin_public_paths = {"/aist-admin/aist/github_hook/"}
-    login_paths = {"/aist-admin/login/", "/aist-admin/logout/"}
+    login_paths = {"/aist-admin/login", "/aist-admin/login/", "/aist-admin/logout", "/aist-admin/logout/"}
 
     def __init__(self, get_response):
         self.get_response = get_response

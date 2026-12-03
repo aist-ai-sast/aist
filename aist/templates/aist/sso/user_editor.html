@@ -1,0 +1,5 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'aist/js/user-access.css' %}">
+{{ access_bootstrap|json_script:"aist-user-access-data" }}
+<div id="aist-user-access-root"><p role="status">Loading AIST access controls…</p></div>
+<noscript>Enable JavaScript to manage organization and project access.</noscript>

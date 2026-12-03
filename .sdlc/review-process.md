@@ -41,6 +41,7 @@ Run this once the author believes the change is complete and has run the tests t
    Each dispatch adds `paths:` — the changed paths `route.py --json` lists for that reviewer. A reviewer judges
    the units of those paths under "Findings and scope"; the rest of the diff is context it reads, not a subject
    it rules on. A rubric that needs more names its extra keys; the dispatcher supplies them beside the brief.
+   For `reuse`, section 8 partitions this brief: each pass reads only its assigned portion of the diff.
 
 The diff is fixed before the first dispatch and does not change until every reviewer has answered. Any later
 edit, including a formatting fix, makes a new diff with a new id.
@@ -179,29 +180,29 @@ and the normal fix loop runs.
 This section is the one statement of what `reuse` reads; `.sdlc/reviewers/reuse.md` names it and states what a
 pass does with it. `python3 .sdlc/read_set.py` derives it, so no pass chooses its own coverage.
 
-1. **Membership.** Every file `git grep -I` lists — git searches only tracked files and classifies text as
-   `.gitattributes` directs — that `scope.yaml` assigns to a part whose reviewers include `reuse`. Built from
-   git's index, never by walking directories, so untracked material never enters a read set. A source file that carries a
-   NUL byte on purpose is marked `diff` in `.gitattributes`, or git counts it binary and no pass reads it.
+1. **Membership.** Only text files in the completed diff, including staged, unstaged and non-ignored new
+   files, that `scope.yaml` routes to `reuse`, less `reuse_excludes`. The dispatcher freezes that same set
+   with the final review brief. `.sdlc/read_set.py` classifies only these paths using git's text rules and
+   `.gitattributes`; it does not scan the repository. Deleted files are reviewed through their diff.
 2. **Out.** The paths a part's `reuse_excludes` lists, and what no reuse-routed part claims. `vendor/` is out
    because the part that claims it does not route to `reuse`; a vendored path a reuse part ever claims goes in
    that part's `reuse_excludes`. `vendor/` is still part of the codebase for `CR8`; a pass searches it by name
    and behaviour, the floor `CR8` states, rather than reading it whole.
-3. **Coverage is whole.** Every review reads the whole set. A duplicate of what a change adds sits as often in a
-   part the change does not touch as in one it does.
+3. **Coverage is the final diff.** Review changed definitions and added files. Read unchanged code only as
+   targeted context for a concrete reuse candidate: an import, caller, existing service, component or library
+   API. Do not inventory the repository, read unchanged packages wholesale, or launch passes for them.
 4. **Slices.** The set is cut into slices of at most 409,600 bytes, in sorted path order. A file is never split,
    and a file larger than that is a slice of its own. A slice's id is the lowest-sorting path it contains.
-5. **The leading slices** carry the read-set files that share a directory with a changed file, cut by the same
-   size; the rest of the set follows in slices of its own.
-6. **Every pass carries the changed files, the diff and the clone report** beside its own slice, so each pass
-   rules every definition the change adds against what it read.
+5. **All slices contain changed files only.** Unchanged neighbors are not added to fill a slice.
+6. **Each pass receives its assigned portion of the final diff**, new file contents and relevant clone
+   report entries. It rules only the changed definitions assigned to it, without repeating other slices.
 7. **Dispatch.** Every slice is dispatched as its own pass, told the other ids as `unread`. A review with a slice
    that was never dispatched, or that returned nothing, is incomplete, not clean.
-8. **Merging the passes.** One definition collects one ruling per pass; the merged ruling is the strongest any
-   pass returned — `duplicate` over `extends` over `new` — with the slice id and `nearest` that produced it.
+8. **Merging the passes.** Collect the rulings for their assigned changed definitions. Do not launch an
+   additional whole-repository pass to merge them.
 9. **The clone report** is
-   `pylint --exit-zero --disable=all --enable=duplicate-code --min-similarity-lines=4 <package>` over each
-   Python package the diff touches, cut to entries that name a changed file. It is navigation and rules nothing.
+   `pylint --exit-zero --disable=all --enable=duplicate-code --min-similarity-lines=4 <changed Python files>`.
+   It is optional navigation and rules nothing. A package-wide or repository-wide clone scan is not required.
    On a change with no Python the key carries that reason.
 
 ## 9. The review record

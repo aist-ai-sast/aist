@@ -33,6 +33,8 @@ from aist.models import (
     DastProjectBinding,
     DastQueueSnapshot,
     DastRunMetadata,
+    GoogleAccessRequest,
+    GoogleRequestStatus,
     LaunchSchedule,
     Organization,
     OrgIntegration,
@@ -71,6 +73,10 @@ class BootstrapDemoAccessCommandTests(TestCase):
         call_command("bootstrap_demo_access", "--demo", "--skip-admin", "--password", self.password)
 
         self.assertFalse(Organization.objects.filter(name__in=ORG_NAMES, product_type__isnull=True).exists())
+        application = GoogleAccessRequest.objects.get(uid="demo-google-access-applicant")
+        self.assertEqual(application.status, GoogleRequestStatus.PENDING)
+        self.assertIsNone(application.user_id)
+        self.assertEqual(application.organization.name, ORG_NAMES[0])
 
         projects = AISTProject.objects.filter(
             product__name__in=[spec.product_name for spec in DEMO_PROJECTS],

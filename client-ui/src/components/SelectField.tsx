@@ -1,6 +1,7 @@
 import { useCallback, useId, useMemo, useState } from "react";
 import * as Select from "@radix-ui/react-select";
 import { Command } from "cmdk";
+import { Select as AdminSelect } from "antd";
 
 import TagComboboxPopover from "./TagComboboxPopover";
 
@@ -17,6 +18,7 @@ const TRIGGER_CLASS =
   "flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-night-500 bg-night-600 px-3 text-left text-sm text-white outline-none transition focus-visible:border-brand-600 focus-visible:ring-2 focus-visible:ring-brand-600/60 data-[state=open]:border-brand-600 data-[state=open]:ring-2 data-[state=open]:ring-brand-600/60";
 
 type SelectFieldProps = {
+  appearance?: "portal" | "admin";
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -135,6 +137,7 @@ function SearchableSelect({
 }
 
 export default function SelectField({
+  appearance = "portal",
   label,
   value,
   onChange,
@@ -153,6 +156,27 @@ export default function SelectField({
   const withSearch = searchable ?? options.length >= SEARCHABLE_OPTION_THRESHOLD;
   const choices = clearable && !options.some((option) => option.value === "")
     ? [{ value: "", label: clearLabel }, ...options] : options;
+
+  if (appearance === "admin") {
+    return (
+      <div className="aist-admin-select">
+        {hideLabel ? null : <label htmlFor={labelId}>{label}</label>}
+        <AdminSelect
+          id={labelId}
+          aria-label={label}
+          value={choices.some((option) => option.value === value) ? value : undefined}
+          onChange={onChange}
+          options={choices}
+          disabled={disabled}
+          placeholder={placeholder}
+          showSearch={withSearch}
+          optionFilterProp="label"
+          virtual={false}
+          style={{ width: "100%" }}
+        />
+      </div>
+    );
+  }
 
   // JSON encoding keeps provider values distinct from Radix's reserved empty selection.
   function handleChange(v: string) {

@@ -9,7 +9,7 @@ vi.mock("../lib/snippetCache", () => ({
   useFileSnippet: vi.fn(),
 }));
 
-const mockedUseFileSnippet = vi.mocked(useFileSnippet);
+const mockedUseFileSnippet = vi.mocked(useFileSnippet, { partial: true });
 
 describe("FindingSnippetPreview", () => {
   it("shows preview for line=0 with sourceFileLink", () => {
@@ -26,7 +26,7 @@ describe("FindingSnippetPreview", () => {
       isError: false,
       isSourceUnavailable: false,
       error: null,
-    } as ReturnType<typeof useFileSnippet>);
+    });
 
     render(<FindingSnippetPreview sourceFileLink="/file.txt" line={0} />);
 
@@ -45,8 +45,8 @@ describe("FindingSnippetPreview", () => {
       isSourceUnavailable: false,
       isWarming: false,
       scmErrorMessage: "The repository rejected the organization's SCM integration token.",
-      error: null,
-    } as ReturnType<typeof useFileSnippet>);
+      error: new Error("Source request failed"),
+    });
 
     const { container } = render(<FindingSnippetPreview sourceFileLink="/settings.py" line={10} />);
     const view = within(container);

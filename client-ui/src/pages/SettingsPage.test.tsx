@@ -54,7 +54,7 @@ afterEach(() => {
 describe("SettingsPage — organization membership name is rendered as literal text, not markup", () => {
   it("renders a malicious organization_name as escaped text", () => {
     const xssName = "<script>alert(1)</script>";
-    mockAuthData = { user: { username: "jane.doe" } };
+    mockAuthData = { username: "jane.doe" };
     mockAccountData = {
       username: "jane.doe",
       first_name: "Jane",

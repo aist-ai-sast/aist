@@ -103,6 +103,7 @@ describe("buildFindingsFilterSearch", () => {
       status: "Active",
       risk: ["mitigated", "risk_accepted"],
       aiStatus: "ai_u",
+      workItemStatus: "all",
     });
 
     expect(query.toString()).toBe(

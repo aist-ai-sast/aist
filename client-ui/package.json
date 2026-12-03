@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build --mode csrf-runtime && vite build --mode admin-dast && vite build --mode admin-queue && vite build",
+    "build": "vite build --mode csrf-runtime && vite build --mode admin-dast && vite build --mode admin-queue && vite build --mode admin-access && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
     "test": "vitest run src",
@@ -51,6 +51,7 @@
     "@playwright/test": "1.54.2",
     "@testing-library/jest-dom": "6.8.0",
     "@testing-library/react": "16.3.0",
+    "@types/dompurify": "3.0.5",
     "@types/react": "18.3.5",
     "@types/react-dom": "18.3.0",
     "@vitejs/plugin-react": "4.3.2",

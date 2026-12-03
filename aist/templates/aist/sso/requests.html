@@ -1,0 +1,26 @@
+{% extends "aist/sso/admin_base.html" %}
+{% block title %}Access requests{% endblock %}
+{% block access_content %}
+<p class="access-muted">Review Google sign-in requests and assign access. New users have no access until you approve them.</p>
+<form method="get" class="access-filter">
+  {% include "aist/sso/field.html" with field=filters.q %}
+  {% include "aist/sso/field.html" with field=filters.status %}
+  {% include "aist/sso/field.html" with field=filters.page_size %}
+  <button class="btn btn-primary" type="submit"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filter requests</button>
+  <a class="btn btn-default" href="{% url 'google_access_requests' %}"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Reset</a>
+</form>
+<div class="access-table">
+<table class="table table-striped">
+  <thead><tr><th>Email</th><th>Workspace</th><th>Organization</th><th>Status</th><th>Requested</th><th>Action</th></tr></thead>
+  <tbody>{% for application in applications %}<tr>
+    <td><a href="{% url 'google_access_review' application.pk %}">{{ application.email }}</a></td>
+    <td>{{ application.hosted_domain|default:"Personal / external" }}</td><td>{{ application.organization.name|default:"Choose on approval" }}</td>
+    <td>{% include "aist/sso/request_status.html" %}</td><td>{{ application.created|date:"M j, Y H:i" }}</td>
+    <td><a class="btn btn-default btn-sm" href="{% url 'google_access_review' application.pk %}"><i class="fa-solid fa-eye" aria-hidden="true"></i> {% if application.status == 'pending' %}Review{% else %}View decision{% endif %}</a></td>
+  </tr>{% empty %}<tr><td colspan="6"><div class="access-empty"><strong>No matching requests</strong><br>New requests appear here after a user signs in with Google.</div></td></tr>{% endfor %}</tbody>
+</table>
+</div>
+<div class="access-pagination">
+  {% include "dojo/paging_snippet.html" with page=applications page_size=False %}
+</div>
+{% endblock %}

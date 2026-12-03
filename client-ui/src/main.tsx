@@ -40,14 +40,14 @@ const queryClient = new QueryClient({
 
 const router = createBrowserRouter(
   [{ path: "*", element: <App /> }],
-  { future: { v7_relativeSplatPath: true, v7_startTransition: true } },
+  { future: { v7_relativeSplatPath: true } },
 );
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <RouterProvider router={router} />
+        <RouterProvider router={router} future={{ v7_startTransition: true }} />
       </ToastProvider>
     </QueryClientProvider>
   </React.StrictMode>,

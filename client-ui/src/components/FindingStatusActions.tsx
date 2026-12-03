@@ -74,7 +74,6 @@ type FindingStatusActionsProps = {
 
 export default function FindingStatusActions({
   finding,
-  permissionProductId,
   permissionOrganizationId,
   onApplied,
   onReopened,
@@ -192,7 +191,7 @@ export default function FindingStatusActions({
                 onError: (error) => {
                   // The finding is already closed — warn but don't treat as full failure
                   const message = error instanceof Error ? error.message : String(error);
-                  toast.push(`Closed as duplicate, but linking failed: ${message}`, "warning");
+                  toast.push(`Closed as duplicate, but linking failed: ${message}`, "error");
                   onApplied?.(reason);
                 },
               },

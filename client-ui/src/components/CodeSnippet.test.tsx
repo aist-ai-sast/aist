@@ -14,7 +14,7 @@ vi.mock("../lib/snippetCache", () => ({
 
 import { useFileSnippet } from "../lib/snippetCache";
 
-const mockedUseFileSnippet = vi.mocked(useFileSnippet);
+const mockedUseFileSnippet = vi.mocked(useFileSnippet, { partial: true });
 
 describe("CodeSnippet", () => {
   it("shows snippet for line=0 without highlight/jump", async () => {
@@ -31,7 +31,7 @@ describe("CodeSnippet", () => {
       isError: false,
       isSourceUnavailable: false,
       error: null,
-    } as ReturnType<typeof useFileSnippet>);
+    });
 
     render(<CodeSnippet sourceFileLink="/file.txt" filePath="src/a.js" line={0} />);
 
@@ -55,7 +55,7 @@ describe("CodeSnippet", () => {
       isError: false,
       isSourceUnavailable: false,
       error: null,
-    } as ReturnType<typeof useFileSnippet>);
+    });
 
     render(<CodeSnippet sourceFileLink="/file.txt" filePath="src/a.js" line={13} />);
 
@@ -73,8 +73,8 @@ describe("CodeSnippet", () => {
       isLoading: false,
       isError: true,
       isSourceUnavailable: true,
-      error: null,
-    } as ReturnType<typeof useFileSnippet>);
+      error: new Error("Source request failed"),
+    });
 
     render(<CodeSnippet sourceFileLink="/missing.txt" filePath="src/a.js" line={10} />);
     expect(screen.getByText("Source file is unavailable for this project version.")).toBeTruthy();
@@ -86,8 +86,8 @@ describe("CodeSnippet", () => {
       isError: true,
       isSourceUnavailable: false,
       scmErrorMessage: "The repository rejected the organization's SCM integration token.",
-      error: null,
-    } as ReturnType<typeof useFileSnippet>);
+      error: new Error("Source request failed"),
+    });
 
     const { container } = render(
       <CodeSnippet sourceFileLink="/settings.py" filePath="cloud/settings.py" line={10} fallback="Custom fallback" />,

@@ -25,6 +25,7 @@ Membership model (org membership REQUIRED, per-project overrides are LOCAL):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
@@ -50,6 +51,9 @@ from aist.queries import (
     require_product_permission,
 )
 from aist.roles import role_rank
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 User = get_user_model()
 
@@ -77,6 +81,12 @@ class ProjectGrantView:
     project_name: str
     role_id: int
     role_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectAccessGrant:
+    project_id: int
+    role_id: int
 
 
 @dataclass(slots=True)
@@ -175,6 +185,29 @@ class OrganizationMembershipService:
         )
 
     @transaction.atomic
+    def provision_google_user(self, *, email: str, first_name: str = "", last_name: str = "") -> tuple[User, bool]:
+        """Allocate an account using the same email lock and username rules as invitations."""
+        if not self.actor.is_superuser:
+            msg = "Only a platform administrator can provision Google accounts."
+            raise PermissionDenied(msg)
+        return self._get_or_create_user(email, first_name, last_name)
+
+    @transaction.atomic
+    def assign_member(self, user: User, *, role_id: int | None = None, project_grants: list[ProjectAccessGrant] | None = None) -> None:
+        """Assign a new membership without changing the user's credentials or sending an invitation."""
+        require_organization_permission(self.product_type, Permissions.Product_Type_Manage_Members, user=self.actor)
+        self._require_full_or_restricted(role_id, project_grants)
+        if Product_Type_Member.objects.filter(product_type=self.product_type, user=user).exists():
+            msg = "This user is already a member. Edit their existing access instead."
+            raise ValidationError(msg)
+        role = self._role_or_400(role_id) if role_id is not None else None
+        if role is not None:
+            self._require_actor_can_assign(role.id)
+        self._assign_initial_access(user, role, project_grants)
+        self._record_history(target_user=user, action=OrgMembershipAction.INVITED, previous_role=None,
+                             new_role=role_id if role_id is not None else Roles.Reader.value)
+
+    @transaction.atomic
     def invite_member(
         self,
         *,
@@ -189,9 +222,10 @@ class OrganizationMembershipService:
         if requested_role is not None:
             self._require_actor_can_assign(requested_role.id)
         user, created = self._get_or_create_user(email, first_name, last_name)
-        # A deactivated user only got that way by remove_member finding them
-        # orphaned (no membership left in ANY org) — an active user of another
-        # org already has working credentials and must not be re-emailed.
+        # Reinviting an inactive local account requires a fresh password. An
+        # active account already has credentials and receives no password email.
+        # Google-managed accounts cannot use this reactivation path: the shared
+        # password-mail helper rejects it and rolls back the invitation.
         is_reactivation = not created and not user.is_active
         if is_reactivation:
             # Treated exactly like a brand-new invite: force them through the
@@ -201,23 +235,8 @@ class OrganizationMembershipService:
             user.set_password(get_random_string(50))
             user.save(update_fields=["is_active", "password"])
 
-        if role_id is not None:
-            # Full member: org-wide role, sees every project in the org. Set
-            # explicitly (not just relying on "no scope row yet") in case this
-            # email previously belonged to a restricted member of this same
-            # org who was removed — remove_member clears the scope row, but
-            # being explicit here doesn't depend on that invariant holding.
-            self._set_org_role(user, requested_role)
-            self._set_restricted(user, restricted=False)
-        else:
-            # Restricted member: MUST still be an org member (baseline Reader), then
-            # per-project grants narrow access to the chosen projects. Marked
-            # restricted explicitly (not inferred from grant count) so this
-            # stays true even if every grant is later revoked.
-            self._ensure_org_membership(user)
-            self._set_restricted(user, restricted=True)
-            for grant in project_grants or []:
-                self._grant_project(user, grant["project_id"], grant["role_id"])
+        grants = [ProjectAccessGrant(project_id=grant["project_id"], role_id=grant["role_id"]) for grant in project_grants or []]
+        self._assign_initial_access(user, requested_role, grants)
 
         if created or is_reactivation:
             send_set_password_email(user)
@@ -231,6 +250,16 @@ class OrganizationMembershipService:
             new_role=role_id if role_id is not None else Roles.Reader.value,
         )
         return user, outcome
+
+    def _assign_initial_access(self, user, role, project_grants: Sequence[ProjectAccessGrant] | None):
+        if role is not None:
+            self._set_org_role(user, role)
+            self._set_restricted(user, restricted=False)
+        else:
+            self._ensure_org_membership(user)
+            self._set_restricted(user, restricted=True)
+            for grant in project_grants or []:
+                self._grant_project(user, grant.project_id, grant.role_id)
 
     @transaction.atomic
     def change_role(self, *, user_id: int, role_id: int) -> None:
@@ -634,7 +663,7 @@ class OrganizationMembershipService:
         )
 
     @staticmethod
-    def _require_full_or_restricted(role_id: int | None, project_grants: list[dict] | None) -> None:
+    def _require_full_or_restricted(role_id: int | None, project_grants: Sequence[object] | None) -> None:
         has_role = role_id is not None
         has_grants = bool(project_grants)
         if has_role == has_grants:

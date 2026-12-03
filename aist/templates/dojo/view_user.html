@@ -1,0 +1,5 @@
+{% extends "dojo/view_user.html" %}
+{% load aist_google %}
+{% block content %}{% google_access_tabs %}{{ block.super }}{% endblock %}
+{% block user_product_types_panel %}{% google_user_access user %}{% endblock %}
+{% block user_products_panel %}{% endblock %}

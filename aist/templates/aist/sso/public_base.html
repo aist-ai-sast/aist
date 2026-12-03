@@ -1,0 +1,8 @@
+{% extends "aist/public_shell.html" %}
+{% block page_title %}Google sign-in{% endblock %}
+{% block public_content %}
+<div class="text-left">
+  {% block google_content %}{% endblock %}
+  <p class="mt-6 text-sm"><a class="text-slate-400 underline hover:text-white" href="{% url 'client_login' %}">Back to sign in</a></p>
+</div>
+{% endblock %}

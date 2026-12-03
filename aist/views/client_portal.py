@@ -8,6 +8,8 @@ from django.middleware.csrf import get_token
 from django.shortcuts import render
 from django.urls import reverse
 
+from aist.sso.config import google_enabled
+
 
 def _int_param_as(url: str, placeholder: str) -> str:
     """``url``, reversed with 0 for its integer parameter, with that parameter written as ``placeholder``."""
@@ -25,6 +27,7 @@ def _replace_str_placeholder(url: str, token: str, name: str) -> str:
 def _build_routes() -> dict[str, Any]:
     return {
         "login_url": reverse("client_login"),
+        "google_login_url": reverse("google_access_start") if google_enabled() else "",
         "login_api_url": reverse("aist_api:auth_login"),
         "set_password_api_url": reverse("aist_api:auth_set_password"),
         "ui_set_password_path": "/auth/set-password/:uid/:token",

@@ -2,8 +2,8 @@
 
 Judge whether the code in scope does something this codebase, `vendor/`, the frameworks or the installed
 libraries already provide. Your scope is `.sdlc/review-process.md`'s "Findings and scope". You are the one
-reviewer whose job is to leave the diff: every other reviewer reads the change; you read the codebase against
-it.
+reviewer who checks concrete existing implementations against the final diff. Do not audit or inventory the
+whole repository. Run only on a complete, frozen patch, never on a draft.
 
 You cite the three rules `.sdlc/coding-rules.md` assigns to `reuse`: `CR8`, `CR11`, `CR17`, exactly one per
 finding by that file's tie-break order. Severity follows `.sdlc/reviewers/code.md` D9.
@@ -17,7 +17,7 @@ duplicate written in different words is judged by this file.
 The brief `.sdlc/review-process.md` step 1 defines, plus:
 
 ```yaml
-read_set:     [<the files this pass reads in full>]
+read_set:     [<changed files assigned to this pass>]
 slice:        <this pass's slice id>
 unread:       [<the ids of this review's other slices, or `none`>]
 duplication:  <path to the clone report, or the reason none was produced>
@@ -27,33 +27,30 @@ A missing key makes the verdict `blocked`, except `duplication`, whose absence n
 shortens a reading. `read_set` is derived by `python3 .sdlc/read_set.py` under
 `.sdlc/review-process.md`'s "The reuse read set"; no pass chooses its own coverage.
 
-Read every file of `read_set` whole. A file is never sampled or skimmed down to its signatures: the duplicate
-sits in the longest file as readily as in the shortest. A file longer than one read is read across successive
-offsets to its end. A file you cannot finish makes the verdict `blocked` and is named.
+Read the final diff for every assigned file and the full contents of new files. For existing files, read
+surrounding code only as needed to understand changed definitions. Outside the diff, use focused searches
+for a concrete reuse candidate and read the relevant implementation; do not expand into package inventories.
 
 The clone report is navigation: a pair it names becomes a finding only when your reading rules it `duplicate`.
 An empty report declares nothing clean.
 
 ## Method
 
-Apply it to every unit in scope and each definition in it, not to the first few. A definition is a function,
+Apply it to every changed or added definition assigned to this pass. A definition is a function,
 method, class, model, serializer, field, module-level constant, React component, hook or TypeScript type; in a
 template a block or include; in a data file a top-level entry.
 
-1. **Inventory the set.** For each definition in `read_set`, write one sentence saying what it does without
-   using its name. A search for a name you already know cannot surface a copy written under a different name
-   and shape. The inventory covers the changed files too, so two definitions carrying one job inside one file
-   are a finding.
-2. **Duplicated job (`CR8`).** Rule each definition and block in the changed units against the inventory:
+1. **Inventory the change.** For each changed or added definition assigned to this pass, write one sentence
+   saying what it does without using its name. Do not inventory unchanged definitions or other slices.
+2. **Duplicated job (`CR8`).** Rule each changed definition and block against the inventory:
    `duplicate`, `extends` or `new`. For a structure or a field, rule on the facts it carries, not its name.
-3. **Search `vendor/` by name and behaviour.** It is not in the read set, so apply `CR8`'s search floor to it:
-   three plausible names plus the calls, keys and literals the definition uses, under `vendor/defectdojo/dojo/`.
-   Report the terms you searched.
+3. **Search existing owners by name and behaviour.** Follow imports and known service/component owners,
+   including `vendor/` when relevant. Search for concrete candidates and report terms and paths. A focused
+   repository-wide symbol search is allowed; reading every result's file or an entire package is not.
 4. **A `new` verdict owes a reason (`CR8`'s Overrule).** Name the nearest definition, the difference, and the
    caller that depends on that difference. A difference no caller needs is a parameter, not a second copy.
-5. **Maintained solution (`CR11`).** Read `requirements.txt`, `vendor/defectdojo/requirements.txt` and
-   `client-ui/package.json`, and ask whether one of them, the standard library, Django or DRF already does this
-   job. Name the API you would use.
+5. **Maintained solution (`CR11`).** Consult the relevant dependency manifest and framework API for the
+   changed definition's job. Name the API you would use; do not read unrelated manifests or libraries.
 6. **Parallel mechanism (`CR17`).** Where the unit decides access, writes data, retries, locks, loads config,
    resolves paths, parses a format, serializes, caches or renders a form control, perform `CR17`'s first step.
 7. **Count the copies.** When the job already exists, list every place that implements it.
@@ -69,7 +66,7 @@ slice: <this pass's slice id>
 unread: [<the other slices' ids, or none>]
 ```
 
-Then one row per definition and block in the changed units, findings or not:
+Then one row per changed or added definition and block assigned to this pass, findings or not:
 
 ```yaml
 - definition: <file:line>

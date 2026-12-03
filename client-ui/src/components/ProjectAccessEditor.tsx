@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
+import { CheckOutlined, FolderOutlined } from "@ant-design/icons";
 
 import SelectField from "./SelectField";
-import { ROLE_OPTIONS } from "../lib/orgMembers";
+import { ROLE_OPTIONS, type RoleByProject } from "../lib/orgMembers";
 import { roleRank } from "../lib/permissions";
 
-export type RoleByProject = Record<number, number | null>;
+export type { RoleByProject } from "../lib/orgMembers";
 
 type ProjectOption = { id: number; name: string };
 
@@ -24,6 +25,7 @@ const ACCESS_OPTIONS = [
  * the Manage-access drawer.
  */
 export default function ProjectAccessEditor({
+  appearance = "portal",
   projects,
   roleByProject,
   onSetRole,
@@ -31,9 +33,10 @@ export default function ProjectAccessEditor({
   maxRoleId = null,
   emptyLabel = "This organization has no projects.",
 }: {
+  appearance?: "portal" | "admin";
   projects: ProjectOption[];
   roleByProject: RoleByProject;
-  onSetRole: (projectId: number, roleId: number | null) => void | Promise<void>;
+  onSetRole: (projectId: number, roleId: number | null) => void | boolean | Promise<void | boolean>;
   disabled?: boolean;
   // A full member's per-project role is a downgrade-only override — the
   // backend rejects granting a role above their org-wide role (see
@@ -97,7 +100,7 @@ export default function ProjectAccessEditor({
     setApplying(true);
     try {
       for (const projectId of targets) {
-        await onSetRole(projectId, roleId);
+        if (await onSetRole(projectId, roleId) === false) break;
       }
     } finally {
       setApplying(false);
@@ -105,23 +108,25 @@ export default function ProjectAccessEditor({
   }
 
   if (!projects.length) {
-    return <p className="text-xs text-slate-400">{emptyLabel}</p>;
+    return <p className="project-access-empty text-xs text-slate-400">{emptyLabel}</p>;
   }
 
   return (
-    <div className="space-y-3">
+    <div className={appearance === "admin" ? "aist-project-access--admin" : "space-y-3"}>
       <input
         type="text"
-        className="h-9 w-full rounded-lg border border-night-500 bg-night-800 px-3 text-xs text-slate-200 outline-none focus:border-brand-600"
+        className="project-access-search h-9 w-full rounded-lg border border-night-500 bg-night-800 px-3 text-xs text-slate-200 outline-none focus:border-brand-600"
+        aria-label="Search projects"
         placeholder="Search projects..."
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
 
-      <div className="max-h-80 overflow-y-auto rounded-xl border border-night-500/70">
-        <div className="grid grid-cols-[2rem_1fr_9rem] items-center gap-2 border-b border-night-500/70 px-3 py-2 text-[11px] uppercase tracking-wide text-slate-400">
+      <div className="project-access-table max-h-80 overflow-y-auto rounded-xl border border-night-500/70">
+        <div className="project-access-header grid grid-cols-[2rem_1fr_9rem] items-center gap-2 border-b border-night-500/70 px-3 py-2 text-[11px] uppercase tracking-wide text-slate-400">
           <input
             type="checkbox"
+            aria-label="Select all visible projects"
             className="accent-brand-500"
             checked={allVisibleSelected}
             onChange={toggleAllVisible}
@@ -135,17 +140,21 @@ export default function ProjectAccessEditor({
           return (
             <div
               key={project.id}
-              className="grid grid-cols-[2rem_1fr_9rem] items-center gap-2 border-b border-night-500/40 px-3 py-2 last:border-0"
+              className="project-access-row grid grid-cols-[2rem_1fr_9rem] items-center gap-2 border-b border-night-500/40 px-3 py-2 last:border-0"
             >
               <input
                 type="checkbox"
+                aria-label={`Select ${project.name}`}
                 className="accent-brand-500"
                 checked={selected.has(project.id)}
                 onChange={() => toggle(project.id)}
                 disabled={rowsDisabled}
               />
-              <span className="min-w-0 truncate text-sm text-slate-100">{project.name}</span>
+              <span className="project-access-name min-w-0 truncate text-sm text-slate-100">
+                {appearance === "admin" ? <FolderOutlined aria-hidden /> : null}{project.name}
+              </span>
               <SelectField
+                appearance={appearance}
                 label={`Access for ${project.name}`}
                 hideLabel
                 value={current === null ? NO_ACCESS : String(current)}
@@ -157,15 +166,16 @@ export default function ProjectAccessEditor({
           );
         })}
         {filtered.length === 0 ? (
-          <div className="px-3 py-4 text-xs text-slate-400">No projects match “{query}”.</div>
+          <div className="project-access-empty px-3 py-4 text-xs text-slate-400">No projects match “{query}”.</div>
         ) : null}
       </div>
 
       {selected.size > 0 ? (
-        <div className="flex items-center gap-2 rounded-xl border border-night-500/70 bg-night-800/60 px-3 py-2">
+        <div className="project-access-bulk flex items-center gap-2 rounded-xl border border-night-500/70 bg-night-800/60 px-3 py-2">
           <span className="text-xs text-slate-300">{selected.size} selected</span>
-          <div className="w-40">
+          <div className="project-access-bulk-select w-40">
             <SelectField
+              appearance={appearance}
               label="Bulk role"
               hideLabel
               value={bulkRole}
@@ -174,7 +184,8 @@ export default function ProjectAccessEditor({
               onChange={setBulkRole}
             />
           </div>
-          <button type="button" className="aist-icon-button" disabled={rowsDisabled} onClick={applyBulk}>
+          <button type="button" className={appearance === "admin" ? "btn btn-primary" : "aist-icon-button"} disabled={rowsDisabled} onClick={applyBulk}>
+            {appearance === "admin" ? <CheckOutlined aria-hidden /> : null}
             Apply to selected
           </button>
         </div>

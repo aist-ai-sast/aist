@@ -1,7 +1,7 @@
 from django.urls import include, path, re_path
 from django.views.generic import RedirectView
 from django_github_app.views import AsyncWebhookView
-from dojo.user.views import logout_view
+from dojo.user.views import login_view, logout_view
 from dojo.utils import get_system_setting
 
 from aist.views.auth import logout_all_devices_view
@@ -11,6 +11,7 @@ from aist_site import views as aist_site_views
 from aist_site.openapi import build_schema_custom_settings
 
 urlpatterns = [
+    path("", include("aist.sso.urls")),
     path(
         "",
         RedirectView.as_view(pattern_name="client_dashboard", permanent=False),
@@ -95,6 +96,8 @@ urlpatterns = [
         ),
         name="admin_schema_oa3_dojo",
     ),
+    path("aist-admin/login/", login_view),
+    path("aist-admin/logout/", logout_view),
     path("aist-admin/", include("dojo.urls")),
     path(
         "api/v2/oa3/schema/",

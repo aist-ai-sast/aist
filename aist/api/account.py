@@ -21,6 +21,7 @@ from single_session.signals import remove_all_sessions
 
 from aist.api.schema import AISTApiTag
 from aist.authz import PUBLIC, AISTAPIView
+from aist.models.google_access import GoogleAccountPolicy
 from aist.queries import get_visible_aist_organizations, user_has_write_capability
 from aist.roles import role_rank
 
@@ -234,9 +235,11 @@ _FORM_FIELD_TO_SERIALIZER_FIELD = {
 
 def _password_form_errors(form) -> dict[str, list[str]]:
     remapped: dict[str, list[str]] = {}
-    for field, messages in form.errors.items():
+    for field, errors in form.errors.as_data().items():
         key = _FORM_FIELD_TO_SERIALIZER_FIELD.get(field, field)
-        remapped.setdefault(key, []).extend(messages)
+        for error in errors:
+            messages = ["New passwords do not match."] if error.code == "password_mismatch" else error.messages
+            remapped.setdefault(key, []).extend(messages)
     return remapped
 
 
@@ -246,10 +249,9 @@ class AISTChangePasswordSerializer(serializers.Serializer):
     new_password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
 
     def validate(self, attrs):
-        if attrs["new_password"] != attrs["new_password_confirm"]:
-            msg = "New passwords do not match."
-            raise serializers.ValidationError({"new_password_confirm": msg})
-
+        if GoogleAccountPolicy.objects.filter(user=self.context["request"].user).exists():
+            msg = "This account uses Google sign-in."
+            raise serializers.ValidationError(msg)
         request = self.context["request"]
         form = PasswordChangeForm(
             user=request.user,
@@ -287,11 +289,8 @@ class AISTSetPasswordSerializer(serializers.Serializer):
     new_password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
 
     def validate(self, attrs):
-        if attrs["new_password"] != attrs["new_password_confirm"]:
-            msg = "New passwords do not match."
-            raise serializers.ValidationError({"new_password_confirm": msg})
         user = self._user_from_uid(attrs["uid"])
-        if user is None or not default_token_generator.check_token(user, attrs["token"]):
+        if user is None or GoogleAccountPolicy.objects.filter(user=user).exists() or not default_token_generator.check_token(user, attrs["token"]):
             msg = "This link is invalid or has expired."
             raise serializers.ValidationError({"token": msg})
         form = SetPasswordForm(

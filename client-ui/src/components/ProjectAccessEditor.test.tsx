@@ -65,6 +65,16 @@ describe("ProjectAccessEditor", () => {
     expect(paymentsRow.textContent).toContain("Owner");
   });
 
+  it("stops bulk changes when a row reports a failure so later successes cannot hide the error", async () => {
+    const onSetRole = vi.fn().mockResolvedValue(false);
+    render(<ProjectAccessEditor projects={PROJECTS} roleByProject={{}} onSetRole={onSetRole} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all visible projects" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply to selected" }));
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select all visible projects" })).toHaveProperty("disabled", false));
+    expect(onSetRole).toHaveBeenCalledTimes(1);
+    expect(onSetRole).toHaveBeenCalledWith(1, null);
+  });
+
   it("applies bulk changes one at a time, not as an unbounded fan-out of concurrent calls", async () => {
     // Regression test: "select all" + bulk apply used to fire one onSetRole
     // call per row synchronously via Array.forEach, with no concurrency limit
@@ -148,6 +158,6 @@ describe("ProjectAccessEditor", () => {
     const nameNode = screen.getByText(xssName);
     expect(nameNode.textContent).toBe(xssName);
     expect(document.querySelector("script")).toBeNull();
-    expect(document.body.innerHTML).not.toContain("<script>alert(1)</script>");
+    expect(screen.getByRole("checkbox", { name: `Select ${xssName}` }).getAttribute("aria-label")).toBe(`Select ${xssName}`);
   });
 });

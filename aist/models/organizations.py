@@ -7,7 +7,9 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from django.conf import settings
+from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
+from django.core.validators import DomainNameValidator
 from django.db import models, transaction
 from dojo.models import Product_Type
 from encrypted_model_fields.fields import EncryptedCharField
@@ -16,12 +18,20 @@ from aist.integrations.dast_config import (
     DastConfigError,
     DastIntegrationConfig,
 )
+from aist.integrations.google import validate_google_credentials
 from aist.integrations.resolver import ResolvedIntegration
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 logger = logging.getLogger(__name__)
+
+
+class GoogleLoginMode(models.TextChoices):
+    DISABLED = "disabled", "Disabled"
+    WORKSPACE = "workspace", "Selected Google Workspaces"
+    EMAILS = "emails", "Selected email addresses"
+    ANY = "any", "Any Google account (approval required)"
 
 
 class Organization(models.Model):
@@ -48,12 +58,25 @@ class Organization(models.Model):
     )
 
     ai_default_filter = models.JSONField(null=True, blank=True, default=None)
+    google_login_mode = models.CharField(max_length=16, choices=GoogleLoginMode.choices, default=GoogleLoginMode.DISABLED)
+    google_workspace_domains = ArrayField(
+        models.CharField(max_length=253, validators=[DomainNameValidator()]), default=list, blank=True,
+    )
+    google_allowed_emails = ArrayField(models.EmailField(), default=list, blank=True)
+    google_accept_requests = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["name"]
 
     def __str__(self) -> str:
         return self.name
+
+    def clean(self):
+        super().clean()
+        if self.google_login_mode == GoogleLoginMode.WORKSPACE and not self.google_workspace_domains:
+            raise ValidationError({"google_workspace_domains": "Enter at least one Workspace domain."})
+        if self.google_login_mode == GoogleLoginMode.EMAILS and not self.google_allowed_emails:
+            raise ValidationError({"google_allowed_emails": "Enter at least one email address."})
 
     def ensure_product_type(self) -> Product_Type:
         if self.product_type_id:
@@ -75,6 +98,7 @@ class OrgIntegrationType(models.TextChoices):
     GITEA = "GITEA", "Gitea"
     DAST = "DAST", "DAST"
     BUILD_ENV = "BUILD_ENV", "Build environment"
+    GOOGLE_AUTH = "GOOGLE_AUTH", "Google Auth"
 
 
 class VpnLinkViolation(models.TextChoices):
@@ -155,6 +179,10 @@ class OrgIntegration(models.Model):
         unique_together = [("organization", "integration_type", "name")]
         ordering = ["organization", "integration_type", "name"]
         constraints = [
+            models.UniqueConstraint(
+                fields=["organization"], condition=models.Q(integration_type="GOOGLE_AUTH"),
+                name="one_google_auth_integration_per_org",
+            ),
             # Claude integrations are single-credential per org by design
             # (OAuth-token model with one active subscription). Other
             # integration types intentionally allow multiple active rows
@@ -178,6 +206,10 @@ class OrgIntegration(models.Model):
     def clean(self):
         super().clean()
         errors = {}
+        if self.integration_type == OrgIntegrationType.GOOGLE_AUTH:
+            validate_google_credentials(self.config, self.secret)
+            if self.vpn_integration_id is not None:
+                errors["vpn_integration"] = "Google Auth does not use a project VPN."
         if self.integration_type == OrgIntegrationType.DAST:
             try:
                 DastIntegrationConfig.from_snapshot(self.config or {})

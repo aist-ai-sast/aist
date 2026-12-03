@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from dojo.authorization.roles_permissions import Roles
@@ -73,6 +74,9 @@ def _upload(payload: object, name: str = "generic-aist-report.json") -> SimpleUp
 
 class PipelineImportAPITests(TestCase):
     def setUp(self):
+        # File cleanup assertions must not include uploads from parallel test workers.
+        media_root = self.enterContext(TemporaryDirectory())
+        self.enterContext(override_settings(MEDIA_ROOT=media_root))
         # The throttle cache persists across test methods within the same process,
         # so a prior test's requests could push this test straight to a spurious 429.
         cache.clear()

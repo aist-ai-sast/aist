@@ -1,0 +1,44 @@
+/* User administration uses the platform's existing controls and color tokens. */
+.google-access { max-width: 1100px; }
+.google-access .panel-body { padding: 24px; }
+.google-access h3, .google-access h4 { margin: 0; }
+.google-access p { margin: 0 0 16px; line-height: 1.6; }
+.google-access .access-muted { color: var(--color-text-muted); }
+.google-access .access-form { max-width: 760px; }
+.google-access .access-field { margin-bottom: 20px; }
+.google-access .access-field > label { display: block; margin-bottom: 8px; font-weight: 600; }
+.google-access .access-field .form-control { width: 100%; }
+.google-access .access-field .help-block { margin: 8px 0 0; font-size: 13px; line-height: 1.5; }
+.google-access .access-field input[type=checkbox] { margin-right: 8px; }
+.google-access .access-field select[multiple] { min-height: 140px; }
+.google-access .access-field .chosen-container { font-size: 14px; }
+.google-access .access-section { border: 0; padding: 0; margin: 24px 0; min-width: 0; }
+.google-access .access-section legend { font-size: 16px; font-weight: 600; padding-bottom: 12px; margin-bottom: 20px; border-bottom: 1px solid var(--color-border); width: 100%; }
+.google-access .access-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 20px; margin-top: 24px; border-top: 1px solid var(--color-border); }
+.google-access .access-actions .access-reject { margin-left: auto; }
+.google-access .access-summary { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 0 0 24px; padding: 20px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-ground); }
+.google-access .access-summary dt { font-size: 12px; font-weight: 500; color: var(--color-text-muted); margin-bottom: 6px; }
+.google-access .access-summary dd { margin: 0; overflow-wrap: anywhere; }
+.google-access .access-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 24px; }
+.google-access .access-filter .access-field { margin-bottom: 0; min-width: 180px; flex: 1; }
+.google-access .access-empty { padding: 40px 16px; text-align: center; color: var(--color-text-muted); }
+.google-access .access-table { overflow-x: auto; }
+.google-access .access-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; font-size: 14px; line-height: 1.5; }
+.google-access .access-pagination > .pull-left, .google-access .access-pagination > .pull-right { float: none; }
+.google-access .access-pagination .pagination { margin: 0; }
+.google-access .table { margin-bottom: 0; }
+.google-access .table th, .google-access .table td { padding: 14px 16px; vertical-align: middle; }
+.google-access .access-status { display: inline-flex; align-items: center; gap: 6px; border-radius: 16px; padding: 4px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--color-ground); border: 1px solid var(--color-border); }
+.google-access .access-status--pending { color: var(--color-text); background: var(--color-severity-medium-bg); }
+.google-access .access-status--approved { color: var(--color-panel-green); }
+.google-access .access-status--rejected { color: var(--color-panel-red); }
+.google-access .access-link { overflow-wrap: anywhere; }
+.google-access .htmx-indicator { display: none; }
+.google-access .htmx-request.htmx-indicator { display: inline; }
+.google-access-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+.google-access-nav [aria-current=page] { background: var(--color-ground); border-color: var(--color-dd-interactive-700); font-weight: 600; }
+@media (max-width: 640px) {
+  .google-access .panel-body { padding: 16px; }
+  .google-access .access-actions > .btn { width: 100%; }
+  .google-access .access-actions .access-reject { margin-left: 0; }
+}

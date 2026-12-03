@@ -34,4 +34,5 @@ export const PROVIDER_ICON_PATHS: Record<string, string> = {
   // Anthropic brand mark (stylised "A"), CC0 — source: simpleicons.org/icons/anthropic.
   // Same provenance as the other provider glyphs in this map (GitHub, GitLab, Slack, Jira).
   CLAUDE_CODE: "M17.3041 3.541H13.3848L20.4944 20.459H24.4137L17.3041 3.541ZM6.6959 3.541L0 20.459H4.0019L5.0238 17.4612H12.4244L13.4463 20.459H17.4482L10.7523 3.541H6.6959ZM6.3082 14.0382L8.7241 6.97L11.1399 14.0382H6.3082Z",
+  GOOGLE_AUTH: "",
 } satisfies Record<IntegrationType, string> & Record<string, string>;

@@ -1,0 +1,33 @@
+{% extends "dojo/login.html" %}
+{% load aist_google static i18n get_banner %}
+{% block content %}
+<div class="login-wrapper"><div class="login-card">
+  <div class="login-logo"><img src="{% static 'dojo/img/logo.svg' %}" alt="AIST"></div>
+  <div class="login-title">{% trans "Welcome back" %}</div>
+  <div class="login-subtitle">{% trans "Sign in to your account" %}</div>
+  {% if "banner_enable"|get_banner_conf %}<div class="alert alert-info">{{ "banner_message"|get_banner_conf }}</div>{% endif %}
+  {% google_enabled as has_google %}
+  {% if has_google %}
+    <a class="btn btn-default login-btn" href="{% url 'google_access_start' %}">
+      <img src="{% static 'aist/img/google-g.png' %}" alt="" width="20" height="20" style="object-fit: contain; margin-right: 10px; vertical-align: middle;">
+      Continue with Google
+    </a>
+    <hr>
+  {% endif %}
+  <form method="post">{% csrf_token %}
+    {% include "dojo/form_fields.html" with form=form %}
+    {% if CLASSIC_AUTH_ENABLED %}
+      <div class="form-group">
+        <button class="btn" id="toggleBox" onclick="togglePassVisibility()" type="button">
+          <i class="fa-solid fa-eye"></i> {% trans "Show Password" %}
+        </button>
+      </div>
+      <button class="btn btn-primary login-btn" type="submit">{% trans "Login" %}</button>
+      <div class="login-links">
+        {% if FORGOT_PASSWORD %}<a id="reset-password" href="{% url 'password_reset' %}">{% trans "Forgot password?" %}</a>{% endif %}
+        {% if FORGOT_USERNAME %}<a id="forgot-username" href="{% url 'forgot_username' %}">{% trans "Forgot username?" %}</a>{% endif %}
+      </div>
+    {% endif %}
+  </form>
+</div></div>
+{% endblock %}

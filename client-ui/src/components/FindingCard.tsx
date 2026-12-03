@@ -191,7 +191,7 @@ export default function FindingCard({
             className="aist-clickable-text inline-flex items-center gap-1"
             onClick={(event) => {
               event.stopPropagation();
-              onSelectProjectVersion?.(finding.projectVersion);
+              if (finding.projectVersion) onSelectProjectVersion?.(finding.projectVersion);
             }}
             title={finding.projectVersion}
           >

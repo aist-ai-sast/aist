@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import json
+
 from django.contrib.auth import get_user_model
-from django.test import Client, SimpleTestCase, TestCase, override_settings
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+
+from aist.models import Organization, OrgIntegration, OrgIntegrationType
+from aist.models.organizations import GoogleLoginMode
 
 DJANGO_VITE_TEST_SETTINGS = {
     "default": {
@@ -16,13 +22,29 @@ DJANGO_VITE_TEST_SETTINGS = {
 
 
 @override_settings(DJANGO_VITE=DJANGO_VITE_TEST_SETTINGS)
-class ClientPortalRouteTests(SimpleTestCase):
+class ClientPortalRouteTests(TestCase):
     def test_html_shell_has_no_store_cache_headers(self):
         response = self.client.get("/dashboard")
         self.assertEqual(response.status_code, 200)
         self.assertIn("no-store", response.get("Cache-Control", ""))
         self.assertEqual(response.get("Pragma"), "no-cache")
         self.assertEqual(response.get("Expires"), "0")
+
+    @override_settings(AIST_GOOGLE_CLIENT_ID="", AIST_GOOGLE_CLIENT_SECRET="")
+    def test_google_entry_reflects_organization_integration_without_instance_credentials(self):
+        response = self.client.get("/dashboard")
+        self.assertEqual(json.loads(response.context["routes_json"])["google_login_url"], "")
+        organization = Organization.objects.create(name="Workspace", google_login_mode=GoogleLoginMode.ANY)
+        integration = OrgIntegration.objects.create(
+            organization=organization, integration_type=OrgIntegrationType.GOOGLE_AUTH, name="Google sign-in",
+            config={"client_id": "portal.apps.googleusercontent.com"}, secret="portal-fixture",  # noqa: S106
+        )
+        response = self.client.get("/dashboard")
+        self.assertEqual(json.loads(response.context["routes_json"])["google_login_url"], reverse("google_access_start"))
+        integration.is_active = False
+        integration.save(update_fields=["is_active"])
+        response = self.client.get("/dashboard")
+        self.assertEqual(json.loads(response.context["routes_json"])["google_login_url"], "")
 
 
 @override_settings(DJANGO_VITE=DJANGO_VITE_TEST_SETTINGS)

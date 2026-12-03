@@ -324,7 +324,7 @@ test("an older provider keeps its cards and controls without invented phase tota
   await page.goto(path);
   await expect(
     page.getByText(
-      "DAST has not provided phase summaries or current token usage.",
+      "DAST has not provided phase progress or token usage for this snapshot.",
       {
         exact: true,
       },
@@ -524,6 +524,8 @@ test("the selected phase is visible in the narrow sequence without changing phas
   await page.route(endpoint, (route) => route.fulfill({ json: payload }));
   await page.goto(path);
   const selected = page.locator('[data-phase="opaque-8"]');
+  // Bring the queue into view vertically without scrolling its selected phase horizontally.
+  await page.locator(".wb-sequence").scrollIntoViewIfNeeded();
   await expect(selected).toBeInViewport();
   expect((await selected.boundingBox())!.width).toBeGreaterThanOrEqual(66);
   const counts = selected.locator(".wb-phase-counts > span");

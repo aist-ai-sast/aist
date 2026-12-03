@@ -1,0 +1,22 @@
+<div class="panel panel-default google-access">
+  <div class="panel-heading"><h4>Sign-in and AIST access</h4></div>
+  <div class="panel-body">
+    {% if identity %}
+      <p>Google connected. Password sign-in is disabled.</p>
+    {% elif policy %}
+      <p>Google connection prepared for {{ policy.link_email }} until {{ policy.link_expires_at }}. Password sign-in is disabled.</p>
+    {% else %}<p>Local account.</p>{% endif %}
+    {% if policy %}<p>Sign-in policy: {{ policy.organization.name }}</p>{% endif %}
+    <div class="access-actions">
+      <a class="btn btn-primary" href="{% url 'edit_user' target_user.pk %}#aist-user-access-root"><i class="fa-solid fa-user-gear" aria-hidden="true"></i> Manage access</a>
+      {% if not identity %}<a class="btn btn-default" href="{% url 'google_prepare_user' target_user.pk %}"><i class="fa-solid fa-link" aria-hidden="true"></i> Set up Google sign-in</a>{% endif %}
+    </div>
+    {% if target_user.is_superuser %}<p><strong>Platform administrator: full access to all organizations and administration.</strong></p>{% endif %}
+    <fieldset class="access-section"><legend>Organization memberships</legend>
+    {% for item in memberships %}
+      <p><strong>{{ item.organization.name }}</strong>: {{ item.member.role_name }} ({{ item.member.membership_type }})</p>
+      <ul>{% for grant in item.member.project_grants %}<li>{{ grant.project_name }} — {{ grant.role_name }}</li>{% endfor %}</ul>
+    {% empty %}<p>No direct organization memberships.</p>{% endfor %}
+    </fieldset>
+  </div>
+</div>

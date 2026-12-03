@@ -1,5 +1,6 @@
 type RouteMap = {
   login_url: string;
+  google_login_url: string;
   login_api_url: string;
   set_password_api_url: string;
   ui_set_password_path: string;
@@ -91,7 +92,7 @@ declare global {
   }
 }
 
-function getRoutes(): RouteMap | undefined {
+export function getRoutes(): RouteMap | undefined {
   if (typeof window === "undefined") {
     return undefined;
   }

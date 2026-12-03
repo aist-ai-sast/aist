@@ -29,6 +29,7 @@ external system. Runbooks contain commands, diagnostics, and recovery.
 
 ## Configure an integration
 
+- Identity: [Google sign-in](integrations/google-sign-in.md)
 - Source control: [GitHub](integrations/github.md),
   [GitLab](integrations/gitlab.md), [Gerrit](integrations/gerrit.md), and
   [Gitea](integrations/gitea.md)

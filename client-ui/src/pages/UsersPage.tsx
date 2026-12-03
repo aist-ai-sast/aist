@@ -11,6 +11,7 @@ import { getRoleBadgeClass, getRoleIcon } from "../lib/roleBadge";
 import { useManageableOrgs, useProjects } from "../lib/queries";
 import {
   ROLE_OPTIONS,
+  buildRoleByProject,
   type OrgMember,
   inviteResultMessage,
   useChangeMemberRole,
@@ -31,18 +32,7 @@ const roleSelectOptions = ROLE_OPTIONS.map((role) => ({ value: String(role.id), 
 // for a restricted member) and explicit denials override individual rows —
 // touching one project never affects any other project's row. Exported for
 // direct testing.
-export function buildRoleByProject(
-  member: Pick<OrgMember, "membership_type" | "role_id" | "project_grants" | "denied_project_ids">,
-  orgProjects: { id: number }[],
-): RoleByProject {
-  const map: RoleByProject = {};
-  if (member.membership_type === "full") {
-    orgProjects.forEach((project) => { map[project.id] = member.role_id; });
-  }
-  member.project_grants.forEach((grant) => { map[grant.project_id] = grant.role_id; });
-  member.denied_project_ids.forEach((projectId) => { map[projectId] = null; });
-  return map;
-}
+export { buildRoleByProject } from "../lib/orgMembers";
 
 export default function UsersPage() {
   const orgsQuery = useManageableOrgs();

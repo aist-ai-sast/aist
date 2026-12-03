@@ -10,6 +10,7 @@ export const ORG_INTEGRATION_TYPES = [
   "CLAUDE_CODE",
   "DAST",
   "BUILD_ENV",
+  "GOOGLE_AUTH",
 ] as const;
 
 export type IntegrationType = (typeof ORG_INTEGRATION_TYPES)[number];

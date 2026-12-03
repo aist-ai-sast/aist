@@ -24,7 +24,8 @@
               <table role="presentation" cellpadding="0" cellspacing="0">
                 <tr>
                   <td style="vertical-align:middle; padding-right:12px;">
-                    <img src="{{ '/static/aist/logo.jpg'|full_url }}" alt="AIST" width="34" height="34" style="display:block; border-radius:8px; width:34px; height:34px;">
+                    {% firstof 'AIST_EMAIL_LOGO_URL'|setting_enabled '/static/aist/logo.jpg'|full_url as email_logo_url %}
+                    <img src="{{ email_logo_url }}" alt="AIST" width="34" height="34" style="display:block; border-radius:8px; width:34px; height:34px;">
                   </td>
                   <td style="vertical-align:middle;">
                     <div style="font-size:13px; font-weight:600; color:#ffffff;">AIST</div>

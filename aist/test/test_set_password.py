@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -131,11 +131,28 @@ class SetPasswordEmailTests(TestCase):
         html = next(content for content, mimetype in message.alternatives if mimetype == "text/html")
         self.assertIn("/auth/set-password/", html)
         self.assertNotIn("DefectDojo", html)
+        self.assertIn("This link expires for security reasons.", html)
+        self.assertIn("This link expires for security reasons.", message.body)
 
     def test_reset_email_uses_reset_copy(self):
         send_set_password_email(self.user, purpose="reset")
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("Reset your", mail.outbox[0].subject)
+
+    @override_settings(
+        PUBLIC_BASE_URL="https://localhost:8443", SITE_URL="https://localhost:8443",
+        AIST_EMAIL_LOGO_URL="https://brand.example.test/static/aist/logo.jpg",
+    )
+    def test_invite_and_reset_actions_use_the_instance_not_the_shared_logo_host(self):
+        for purpose in ("invite", "reset"):
+            with self.subTest(purpose=purpose):
+                send_set_password_email(self.user, purpose=purpose)
+                message = mail.outbox[-1]
+                html = message.alternatives[0].content
+                self.assertIn("https://localhost:8443/auth/set-password/", message.body)
+                self.assertIn('href="https://localhost:8443/auth/set-password/', html)
+                self.assertIn('src="https://brand.example.test/static/aist/logo.jpg"', html)
+                self.assertNotIn('href="https://brand.example.test', html)
 
     def test_email_has_logo_and_no_dead_box_shadow(self):
         send_set_password_email(self.user, purpose="invite")

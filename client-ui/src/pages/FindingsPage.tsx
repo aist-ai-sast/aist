@@ -96,7 +96,7 @@ export default function FindingsPage() {
   );
 
   const aiVerdictMap = useMemo(() => {
-    const map = new Map<number, string>();
+    const map = new Map<number, NonNullable<Finding["aiVerdict"]>>();
     for (const [findingId, aiResponse] of aiResponsesQuery.data ?? new Map()) {
       if (aiResponse.verdict) {
         map.set(findingId, aiResponse.verdict);
@@ -163,7 +163,7 @@ export default function FindingsPage() {
 
   const applyCloseState = (
     findingId: number,
-    reason: FindingCloseReason,
+    reason: FindingCloseReason | "risk_accepted",
   ) => {
     setFindingOverrides((current) => ({
       ...current,

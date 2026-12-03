@@ -20,7 +20,7 @@ type DetailPanelProps = {
   onTagFilterChange?: (value: TagFilterValue) => void;
   selectedCwe?: string;
   onToggleCwe?: (cwe: string) => void;
-  onCloseApplied?: (findingId: number, reason: FindingCloseReason) => void;
+  onCloseApplied?: (findingId: number, reason: FindingCloseReason | "risk_accepted") => void;
   onReopened?: (findingId: number) => void;
   onSeverityChanged?: (findingId: number, severity: "Critical" | "High" | "Medium" | "Low" | "Info") => void;
   isStatusEditLocked?: boolean;

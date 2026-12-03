@@ -114,6 +114,42 @@
   padding-top: 12px;
 }
 
+/* Google mark: https://developers.google.com/identity/branding-guidelines */
+.aist-google-button {
+  display: inline-flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid #747775;
+  border-radius: 12px;
+  background: #fff;
+  color: #1f1f1f;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  text-decoration: none;
+  transition: background-color 150ms;
+}
+
+.aist-google-button:hover {
+  background: #f2f2f2;
+}
+
+.aist-google-button:focus-visible {
+  outline: 2px solid #4dd4ff;
+  outline-offset: 4px;
+}
+
+.aist-google-button img {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
 .aist-card {
   border: 1px solid rgba(32, 56, 94, 0.9);
   border-radius: 1rem;

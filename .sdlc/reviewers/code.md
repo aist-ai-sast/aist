@@ -48,7 +48,8 @@ or spans several changes. State what someone else must check. It does not block 
 state:** check the call sites — including `client-ui` calls to a changed endpoint and `sast-pipeline` calls to
 a changed platform API. Name the risk and what you checked.
 
-Otherwise do not crawl the codebase. Searching it for an existing implementation is the `reuse` reviewer's job.
+Otherwise do not crawl the codebase. Targeted searches for existing implementations belong to `reuse`;
+that reviewer also works from the final diff rather than auditing the repository.
 
 ## D7 — A rationale never lowers a severity
 

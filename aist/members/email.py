@@ -9,7 +9,6 @@ page, rendered with AIST-branded HTML templates. Distinct copy per purpose
 """
 from __future__ import annotations
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import EmailMultiAlternatives
@@ -17,6 +16,9 @@ from django.template.loader import render_to_string
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework.exceptions import ValidationError
+
+from aist.models.google_access import GoogleAccountPolicy
+from aist.utils.urls import public_url
 
 User = get_user_model()
 
@@ -45,6 +47,9 @@ def send_set_password_email(user: User, *, purpose: str = "invite") -> None:
     admin-triggered reset). Raises ``ValidationError`` if the user has no email
     or delivery fails, so the caller surfaces the problem instead of hiding it.
     """
+    if GoogleAccountPolicy.objects.filter(user=user).exists():
+        msg = "This account uses Google sign-in. Password invitations and resets are disabled."
+        raise ValidationError({"email": msg})
     if not user.email:
         msg = "User has no email address to send the link to."
         raise ValidationError({"email": msg})
@@ -52,7 +57,7 @@ def send_set_password_email(user: User, *, purpose: str = "invite") -> None:
     copy = _PURPOSES.get(purpose, _PURPOSES["invite"])
     uid = urlsafe_base64_encode(force_bytes(user.pk))
     token = default_token_generator.make_token(user)
-    link = f"{settings.SITE_URL.rstrip('/')}/auth/set-password/{uid}/{token}/"
+    link = public_url(f"/auth/set-password/{uid}/{token}/")
 
     context = {
         "heading": copy["heading"],

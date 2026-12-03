@@ -1,0 +1,10 @@
+{% extends "aist/sso/admin_base.html" %}
+{% block title %}Organization sign-in{% endblock %}
+{% block access_content %}
+<p class="access-muted">Configure eligible Google accounts separately for each organization.</p>
+<div class="access-table"><table class="table table-striped"><thead><tr><th>Organization</th><th>Google policy</th><th>Accept requests</th></tr></thead>
+<tbody>{% for organization in organizations %}<tr>
+<td><a href="{% url 'google_organization_policy' organization.pk %}">{{ organization.name }}</a></td>
+<td>{{ organization.get_google_login_mode_display }}</td><td>{{ organization.google_accept_requests|yesno:"Yes,No" }}</td>
+</tr>{% empty %}<tr><td colspan="3">Create an organization before configuring sign-in.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

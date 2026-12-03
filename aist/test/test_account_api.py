@@ -283,6 +283,17 @@ class AISTAccountAPITests(AISTApiBase):
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("N3wPass!123"))
 
+    def test_change_password_mismatch_preserves_message_and_credentials(self):
+        response = self.client.post(
+            reverse("aist_api:me_change_password"),
+            data={"current_password": "pass", "new_password": "StrongPassword123!", "new_password_confirm": "DifferentPassword123!"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["new_password_confirm"], ["New passwords do not match."])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("pass"))
+
     def test_change_password_rejects_wrong_current_password(self):
         response = self.client.post(
             reverse("aist_api:me_change_password"),

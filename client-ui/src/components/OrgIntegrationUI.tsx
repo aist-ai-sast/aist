@@ -15,6 +15,7 @@ export const TYPE_LABELS: Record<string, string> = {
   CLAUDE_CODE: "Claude Code",
   DAST: "DAST",
   BUILD_ENV: "Build environment",
+  GOOGLE_AUTH: "Google Auth",
   JIRA: "Jira",
   YOUTRACK: "YouTrack",
   LINEAR: "Linear",
@@ -38,9 +39,11 @@ const TYPE_BADGE_CLASSES: Record<string, string> = {
   CLAUDE_CODE: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   DAST: "border-rose-500/40 bg-rose-500/10 text-rose-300",
   BUILD_ENV: "border-teal-500/40 bg-teal-500/10 text-teal-300",
+  GOOGLE_AUTH: "border-blue-500/40 bg-blue-500/10 text-blue-300",
 } satisfies Record<IntegrationType, string> & Record<string, string>;
 
 export function ProviderIcon({ type }: { type: string }) {
+  if (type === "GOOGLE_AUTH") return <img src="/static/aist/img/google-g.png" alt="" className="h-3 w-3 shrink-0" />;
   const d = PROVIDER_ICON_PATHS[type];
   if (!d) return null;
   return (

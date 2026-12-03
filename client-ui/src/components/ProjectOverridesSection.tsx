@@ -86,7 +86,7 @@ export default function ProjectOverridesSection({ orgId }: { orgId: number }) {
               You can view this project&apos;s overrides; changing them requires Maintainer or Owner on the project.
             </div>
           )}
-          {ORG_INTEGRATION_TYPES.map((type) => {
+          {ORG_INTEGRATION_TYPES.filter((type) => type !== "GOOGLE_AUTH").map((type) => {
             const typeIntegrations = getIntegrationsOfType(type);
             const override = getOverride(type);
 
@@ -148,7 +148,7 @@ export default function ProjectOverridesSection({ orgId }: { orgId: number }) {
               </div>
             );
           })}
-          {ORG_INTEGRATION_TYPES.every((type) => getIntegrationsOfType(type).length === 0) && (
+          {ORG_INTEGRATION_TYPES.filter((type) => type !== "GOOGLE_AUTH").every((type) => getIntegrationsOfType(type).length === 0) && (
             <div className="text-xs text-slate-500">
               No org integrations configured. Add them above first.
             </div>

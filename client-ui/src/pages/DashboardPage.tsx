@@ -691,7 +691,7 @@ export default function DashboardPage() {
   const kpi = dashboard.data?.kpi;
   const severityDist = dashboard.data?.severity_distribution ?? {};
   const topProjects = dashboard.data?.top_projects ?? [];
-  const statusBreakdown = dashboard.data?.finding_status_breakdown ?? {};
+  const statusBreakdown = dashboard.data?.finding_status_breakdown;
   const agingHeatmap = dashboard.data?.findings_aging_heatmap;
   const riskTrend = dashboard.data?.risk_trend ?? [];
   const cweDistribution = dashboard.data?.cwe_distribution ?? [];
@@ -827,7 +827,7 @@ export default function DashboardPage() {
         stack: "total",
         barMaxWidth: 32,
         itemStyle: { color: STATUS_COLORS[k] },
-        data: [statusBreakdown[k] ?? 0],
+        data: [statusBreakdown?.[k] ?? 0],
       })),
     }),
     [statusBreakdown],

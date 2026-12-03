@@ -14,7 +14,7 @@ import { calendarViewToApiView, mapCalendarEventToUi } from "../lib/calendar";
 import { formatCalendarSummary } from "../lib/calendarEventUi";
 import { useCalendarEventDetail, useCalendarEvents, useProjects } from "../lib/queries";
 import { resolveClientTimeZone } from "../lib/timezone";
-import type { CalendarEvent, CalendarEventType, CalendarView } from "../types";
+import type { CalendarEventType, CalendarView } from "../types";
 
 const EVENT_TYPE_META = [
   {
@@ -58,8 +58,6 @@ const EVENT_TYPE_META = [
 ] as const;
 
 const ALL_EVENT_TYPES = Array.from(new Set(EVENT_TYPE_META.map((item) => item.value))) as CalendarEventType[];
-
-type EventTypeMeta = (typeof EVENT_TYPE_META)[number];
 
 function EventTypeSelector({
   selected,
@@ -116,7 +114,7 @@ function shortDate(date: Date): string {
 
 function parseMetaIds(raw: string | null): string[] {
   if (!raw) return EVENT_TYPE_META.map((item) => item.id);
-  const allowed = new Set(EVENT_TYPE_META.map((item) => item.id));
+  const allowed = new Set<string>(EVENT_TYPE_META.map((item) => item.id));
   const parsed = raw
     .split(",")
     .map((item) => item.trim())
@@ -166,8 +164,8 @@ export default function CalendarPage() {
     () =>
       new Set(
         selectedMeta
-          .map((item) => item.pipelineStatus)
-          .filter((status): status is string => Boolean(status)),
+          .map((item) => "pipelineStatus" in item ? item.pipelineStatus : undefined)
+          .filter((status) => status !== undefined),
       ),
     [selectedMeta],
   );

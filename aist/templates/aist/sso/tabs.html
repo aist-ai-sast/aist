@@ -1,0 +1,9 @@
+{% load static %}
+{% if request.user.is_superuser %}
+<link rel="stylesheet" href="{% static 'aist/css/google-access.css' %}">
+<nav aria-label="User administration" class="google-access-nav">
+  <a class="btn btn-default" {% if request.resolver_match.url_name == 'users' or request.resolver_match.url_name == 'view_user' or request.resolver_match.url_name == 'edit_user' or request.resolver_match.url_name == 'google_prepare_user' %}aria-current="page"{% endif %} href="{% url 'users' %}"><i class="fa-solid fa-users" aria-hidden="true"></i> Users</a>
+  <a class="btn btn-default" {% if request.resolver_match.url_name == 'google_access_requests' or request.resolver_match.url_name == 'google_access_review' %}aria-current="page"{% endif %} href="{% url 'google_access_requests' %}"><i class="fa-solid fa-user-clock" aria-hidden="true"></i> Access requests <span class="badge">{{ pending_count }}</span></a>
+  <a class="btn btn-default" {% if request.resolver_match.url_name == 'google_organization_policies' or request.resolver_match.url_name == 'google_organization_policy' %}aria-current="page"{% endif %} href="{% url 'google_organization_policies' %}"><i class="fa-solid fa-building-shield" aria-hidden="true"></i> Organization sign-in</a>
+</nav>
+{% endif %}

@@ -1,0 +1,42 @@
+{% extends "aist/sso/public_base.html" %}
+{% load static %}
+{% block google_content %}
+<div class="inline-flex rounded-xl border border-night-500 bg-night-900 p-3 {% if error or application.status == 'rejected' %}text-danger-500{% else %}text-brand-500{% endif %}" aria-hidden="true">
+  {% if error or application.status == 'rejected' %}{% include "aist/sso/icon.html" %}
+  {% elif application.status == 'pending' %}{% include "aist/sso/icon.html" with icon="clock" %}
+  {% elif application.status == 'approved' and application.user_id %}{% include "aist/sso/icon.html" with icon="check" %}
+  {% else %}{% include "aist/sso/icon.html" with icon="user" %}{% endif %}
+</div>
+{% if error %}
+  <h1 class="mt-3 text-2xl font-semibold text-white">Unable to sign in</h1>
+  <p role="alert" class="mt-3 text-sm leading-relaxed text-danger-500">{{ error }}</p>
+{% elif application.status == 'pending' %}
+  <h1 class="mt-3 text-2xl font-semibold text-white">Request submitted</h1>
+  <p class="mt-3 text-sm leading-relaxed text-slate-400">Your request has been submitted. An administrator will review it and assign access.</p>
+  <p class="mt-3 break-words text-sm font-medium text-slate-100">{{ application.email }}</p>
+  <ol aria-label="Access request progress" class="mt-6 space-y-3 rounded-xl border border-night-500 bg-night-900/80 p-5 text-left text-sm">
+    <li class="flex gap-3 text-slate-300"><span aria-hidden="true" class="text-brand-500">✓</span> Google account verified</li>
+    <li aria-current="step" class="flex gap-3 text-brand-500"><span aria-hidden="true">2.</span> Waiting for administrator approval</li>
+    <li class="flex gap-3 text-slate-500"><span aria-hidden="true">3.</span> Sign in to your workspace</li>
+  </ol>
+  <a class="aist-icon-button mt-6 inline-flex justify-center" href="{% url 'google_access_status' %}">Check request status</a>
+{% elif application.status == 'rejected' %}
+  <h1 class="mt-3 text-2xl font-semibold text-white">Request declined</h1>
+  <p class="mt-3 text-sm leading-relaxed text-slate-400">Your request was declined. Contact your administrator if you need access.</p>
+{% elif application.status == 'approved' and not application.user_id %}
+  <h1 class="mt-3 text-2xl font-semibold text-white">Request access again</h1>
+  <p class="mt-3 text-sm leading-relaxed text-slate-400">Your previous AIST account was removed. Sign in with Google to submit your request for administrator approval again.</p>
+{% elif application.status == 'approved' %}
+  <h1 class="mt-3 text-2xl font-semibold text-white">You are ready to go</h1>
+  <p class="mt-3 text-sm leading-relaxed text-slate-400">Your request is approved. Sign in again to start using AIST.</p>
+{% else %}
+  <h1 class="mt-3 text-2xl font-semibold text-white">Sign in to AIST</h1>
+  <p class="mt-3 text-sm leading-relaxed text-slate-400">Sign in with Google to check your access or submit a request.</p>
+{% endif %}
+{% if not error and application.status != 'pending' and application.status != 'rejected' %}
+  <a class="aist-google-button mt-6" href="{% url 'google_access_start' %}">
+    <img src="{% static 'aist/img/google-g.png' %}" alt="" width="20" height="20">
+    <span>Sign in with Google</span>
+  </a>
+{% endif %}
+{% endblock %}

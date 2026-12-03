@@ -18,11 +18,12 @@ for username-based lookup. It never duplicates or replaces that lookup.
 from __future__ import annotations
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.backends import ModelBackend
 
 User = get_user_model()
 
 
-class EmailBackend:
+class EmailBackend(ModelBackend):
     def authenticate(self, request, username=None, password=None, **kwargs):
         if not username or not password:
             return None
@@ -34,12 +35,6 @@ class EmailBackend:
             # countermeasure against timing-based user enumeration.
             User().set_password(password)
             return None
-        if not user.is_active or not user.check_password(password):
+        if not user.check_password(password) or not self.user_can_authenticate(user):
             return None
         return user
-
-    def get_user(self, user_id):
-        try:
-            return User.objects.get(pk=user_id)
-        except User.DoesNotExist:
-            return None

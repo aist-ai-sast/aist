@@ -1,0 +1,12 @@
+{{ heading }}
+
+{% if recipient_name %}Hi {{ recipient_name }},{% else %}Hello,{% endif %}
+
+{{ intro }}
+
+{{ cta }}:
+{{ action_url }}
+
+{% block action_notice %}{% endblock %}
+
+— AIST

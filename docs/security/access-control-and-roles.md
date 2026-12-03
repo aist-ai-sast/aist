@@ -50,6 +50,12 @@ does not require that exact username. See
 
 ## Role capability matrix
 
+Google sign-in authenticates the identity associated with an AIST user; it does
+not supply AIST roles. Pending applicants have no AIST principal or membership.
+Only a platform administrator can approve a connection and explicitly assign
+global administrator privileges. Organization identity restrictions and account
+linking are described in [Google sign-in](../integrations/google-sign-in.md).
+
 Every check mark assumes that the target object is inside the user's effective
 organization and project scope. A role never makes an object from another
 organization visible.
