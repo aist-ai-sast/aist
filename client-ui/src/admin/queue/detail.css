@@ -136,3 +136,10 @@
   overflow-wrap: anywhere;
   max-width: 100%;
 }
+#dq-bands:not(:empty),
+#dq-notices:not(:empty),
+#dq-command-status:not(:empty) {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}

@@ -39,17 +39,22 @@ test("the real admin preserves provider phase totals, active work, technical wor
   await expect(page.locator(".item-heading")).toHaveText("Job first");
 });
 
-test("live phase tokens update at the same command revision without losing selection", async ({
+test("live attempts and phase tokens update without losing selection", async ({
   page,
 }) => {
   const payload = queuePresentationFixture();
+  payload.page.items[0].attempt = 0;
   await page.route(endpoint, (route) => route.fulfill({ json: payload }));
   await page.goto(path);
+  const attempt = page.locator('[data-job-id="first"]').getByRole("cell").nth(-2);
+  await expect(page.getByRole("columnheader", { name: "Attempt", exact: true })).toBeVisible();
+  await expect(attempt).toHaveText("0");
   await expect(page.locator(".wb-token-chart").first()).toHaveAttribute(
     "aria-label",
     /1.234/,
   );
   payload.page.presentation.phases[1].metrics![0].values[0].value = 9876;
+  payload.page.items[0].attempt = 3;
   payload.fetched_at = new Date(Date.now() + 1000).toISOString();
   await expect(page.locator(".wb-token-chart").first()).toHaveAttribute(
     "aria-label",
@@ -57,10 +62,14 @@ test("live phase tokens update at the same command revision without losing selec
     { timeout: 10_000 },
   );
   await expect(page.locator("#dq-revision")).toHaveText("revision 7");
+  await expect(attempt).toHaveText("3");
   await expect(page.locator('[data-phase="checks-y"]')).toHaveAttribute(
     "aria-pressed",
     "true",
   );
+  await page.getByRole("button", { name: "All phases", exact: true }).click();
+  await expect(page.getByRole("columnheader", { name: "Phase", exact: true })).toBeVisible();
+  await expect(attempt).toHaveText("3");
 });
 
 test("an offered control submits its required field, item identity and captured revision", async ({
@@ -125,6 +134,43 @@ test("an offered control submits its required field, item identity and captured 
 });
 
 for (const width of [1440, 390]) {
+  test(`finished queue notices remain distinct without repeating the run status at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const payload = queuePresentationFixture();
+    delete (payload.page as { presentation?: unknown }).presentation;
+    payload.page.mutations_frozen = true;
+    payload.page.run_state = "failed_with_partial_results";
+    const runState = {
+      id: payload.page.run_state,
+      label: "Failed with partial results",
+      help: "Failed after delivering part of what it owed.",
+      icon: "alert", severity: "bad", group: "settled",
+    };
+    payload.descriptor.vocabulary.run_state = [runState];
+    await page.route(endpoint, (route) => route.fulfill({ json: payload }));
+    await page.goto(path);
+    const queue = page.locator("#dast-queue");
+    await expect(queue.getByText(/Failed with partial results/)).toHaveCount(1);
+    await expect(queue.getByText(runState.help, { exact: true })).toHaveCount(0);
+    await expect(queue.locator("#dq-state")).toHaveAttribute("title", runState.help);
+    const metricsNotice = queue.locator(".wb > .ant-alert").filter({ hasText: "DAST has not provided phase progress or token usage" });
+    await expect(metricsNotice).toBeVisible();
+    await expect(page.locator('[data-job-id="first"]')).toBeVisible();
+    const header = await queue.locator(".wb-header").boundingBox();
+    const notice = await metricsNotice.boundingBox();
+    expect(notice!.y - header!.y - header!.height).toBeGreaterThanOrEqual(12);
+    await queue.screenshot({ path: `/workspace/.sdlc/work/ui-dast-review/queue-notices-after-${width}.png` });
+
+    payload.page.dropped_rows = 2;
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    const warning = page.locator("#dq-bands");
+    await expect(warning).toContainText("2 row(s) could not be read.");
+    const warningBox = await warning.boundingBox();
+    const nextNotice = await metricsNotice.boundingBox();
+    expect(nextNotice!.y - warningBox!.y - warningBox!.height).toBeGreaterThanOrEqual(12);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  });
+
   test(`accepted queue layout keeps compact controls and visible telemetry at ${width}px`, async ({
     page,
   }) => {

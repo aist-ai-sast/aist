@@ -7,7 +7,10 @@
      data-command-url="{% url 'aist_api:pipeline_dast_queue_command' pipeline.id %}"
      data-outcome-url="{% url 'aist_api:pipeline_dast_queue_command_outcome' pipeline.id 'REQUEST_ID' %}">
     <header class="wb-header">
-        <div><h2>DAST queue</h2><span id="dq-state" class="label label-default">loading…</span></div>
+        <div>
+            <h2>DAST queue</h2>
+            <span id="dq-state" class="label label-default">loading…</span>
+        </div>
         <div class="dq-refresh-group">
             <span id="dq-revision" class="text-muted"></span>
             <span id="dq-fresh" class="text-muted"></span>
@@ -315,10 +318,6 @@
                  (lost ? lost + " — counted" : "They are counted")
                  + " in the totals but not listed here. The queue has probably gained a shape this "
                  + "page predates.");
-        }
-        if (state.page.mutations_frozen) {
-            band("info", term("run_state", state.page.run_state).label + ".",
-                 term("run_state", state.page.run_state).help);
         }
     }
 

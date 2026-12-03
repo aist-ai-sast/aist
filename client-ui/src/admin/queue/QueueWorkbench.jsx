@@ -228,6 +228,13 @@ export default function QueueWorkbench({ run, onCommand, header }) {
     },
     ...(!phase ? [{ title: "Phase", dataIndex: "phase", width: 65 }] : []),
     {
+      title: "Attempt",
+      dataIndex: "attempt",
+      width: 82,
+      align: "center",
+      render: value,
+    },
+    {
       title: "Actions",
       key: "controls",
       width: 150,
@@ -249,8 +256,7 @@ export default function QueueWorkbench({ run, onCommand, header }) {
         <Alert
           type="info"
           showIcon
-          message="DAST has not provided phase summaries or current token usage."
-          description="Queue items and available actions are shown below. Metrics are not calculated from a partial list."
+          message="DAST has not provided phase progress or token usage for this snapshot."
         />
       )}
       <section className="surface wb-sequence">
