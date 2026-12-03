@@ -31,7 +31,7 @@ from aist.integrations.dast_endpoint_policy import (
     DastEndpointPolicyError,
 )
 from aist.integrations.dast_http_adapter import PinnedGatewayAdapter
-from aist.integrations.dast_queue_contract import GATEWAY_API_PREFIX, validate_onboarding_href
+from aist.integrations.dast_queue_contract import GATEWAY_API_PREFIX, validate_onboarding_href, validate_relative_href
 from aist.integrations.dast_target_onboarding_contract import OnboardingMethod
 
 if TYPE_CHECKING:
@@ -273,7 +273,7 @@ class DastGatewayClient:
         return payload
 
     def onboarding_command(self, *, task_id: str, method: str, href: str, body: Mapping[str, Any],
-                           attachment=None) -> dict[str, Any]:
+                           attachment=None, attachment_content_type: str = "") -> dict[str, Any]:
         """Relay an action from a validated descriptor, restricted to its own conversation."""
         try:
             validate_onboarding_href(href, task_id=self._path_segment(task_id) if task_id else "")
@@ -284,8 +284,8 @@ class DastGatewayClient:
             query = urlencode({"command": json.dumps(body)})
             with attachment.open("rb") as source:
                 payload, _headers = self._request_json(
-                    method, f"{GATEWAY_API_PREFIX}{href}?{query}", raw_body=source,
-                    headers={"Content-Type": "application/octet-stream"}, policy=GatewayResponsePolicy(capture_refusal=True, success_statuses=(200, 202)),
+                    method, f"{GATEWAY_API_PREFIX}{href}" + ("" if attachment_content_type else f"?{query}"), raw_body=source,
+                    headers={"Content-Type": attachment_content_type or "application/octet-stream"}, policy=GatewayResponsePolicy(capture_refusal=True, success_statuses=(200, 202)),
                 )
             return payload
         payload, _headers = self._request_json(
@@ -313,6 +313,22 @@ class DastGatewayClient:
             operation="queue_page",
             path=f"{self._run_path(run_id)}/queue?{urlencode(query)}",
             etag=etag,
+        )
+
+    def queue_continuation(self, run_id: str, continuation: Mapping[str, Any]) -> DastQueueDocument:
+        """Follow the provider's read continuation within this run, keeping its parameters opaque."""
+        try:
+            href = validate_relative_href(continuation.get("href", ""))
+            parameters = continuation.get("parameters", {})
+            if (href != f"runs/{self._path_segment(run_id)}/queue"
+                    or not isinstance(parameters, dict)
+                    or any(not isinstance(key, str) or not isinstance(value, (str, int, bool))
+                           for key, value in parameters.items())):
+                raise _client_error(DastGatewayErrorCode.ENDPOINT_POLICY_REJECTED)
+        except (ValidationError, AttributeError, TypeError) as error:
+            raise _client_error(DastGatewayErrorCode.ENDPOINT_POLICY_REJECTED) from error
+        return self._queue_read(
+            operation="queue_page", path=f"{GATEWAY_API_PREFIX}{href}?{urlencode(parameters)}", etag="",
         )
 
     def queue_item(self, run_id: str, item_id: str) -> DastQueueDocument:

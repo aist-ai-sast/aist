@@ -222,6 +222,54 @@ class AdditiveChangeTests(SimpleTestCase):
         self.assertIn("escalation", normalised["vocabulary"])
         self.assertEqual(normalised["vocabulary"]["status"][-1]["icon"], "snowflake")
 
+    def test_provider_phase_metrics_survive_without_an_aist_schema_change(self):
+        page = _page()
+        presentation = {
+            "phases": [{"id": "investigation", "remaining": 17}],
+            "metrics": [{"id": "new-provider-meter", "value": None}],
+            "sample": {"observed_at": "2026-01-01T00:00:00Z", "complete": False},
+        }
+        page["presentation"] = presentation
+        page["items"][0]["presentation"] = {"collections": ["provider-defined-work"]}
+        page["counts"]["coverage"] = {"complete": False}
+        normalised = normalise_page(page)
+        self.assertEqual(normalised["presentation"], presentation)
+        self.assertEqual(normalised["items"][0]["presentation"], page["items"][0]["presentation"])
+        self.assertEqual(normalised["counts"]["coverage"], {"complete": False})
+
+    def test_provider_descriptor_extensions_survive_at_nested_levels(self):
+        descriptor = _descriptor()
+        descriptor["presentation"] = {"version": "next"}
+        descriptor["execution"]["observation"] = {"complete": False}
+        descriptor["vocabulary"]["phase"][0]["display"] = {"compact_label": "Depth"}
+        descriptor["action_catalog"]["cancel"]["confirmation"] = "Review affected work"
+        normalised = normalise_descriptor(descriptor)
+        self.assertEqual(normalised["presentation"], descriptor["presentation"])
+        self.assertEqual(normalised["execution"]["observation"], {"complete": False})
+        self.assertEqual(normalised["vocabulary"]["phase"][0]["display"], {"compact_label": "Depth"})
+        self.assertEqual(normalised["action_catalog"]["cancel"]["confirmation"], "Review affected work")
+
+    def test_extensions_cannot_override_action_validation_or_dropped_row_diagnostics(self):
+        page = _page()
+        page["dropped_rows"] = 0
+        page["dropped_ids"] = []
+        page["items"].append({"objective": "Missing address"})
+        page["items"][0]["actions"][0]["href"] = "https://attacker.example/steal"
+        page["items"][0]["presentation"] = {"href": "https://attacker.example/display-only"}
+        normalised = normalise_page(page)
+        self.assertEqual(normalised["items"][0]["actions"], [])
+        self.assertEqual(normalised["dropped_rows"], 1)
+        self.assertIsNone(find_affordance(actions=normalised["items"][0]["actions"], name="cancel"))
+
+    def test_extension_cannot_make_an_unsupported_form_field_writable(self):
+        page = _page()
+        page["items"][0]["actions"][0]["fields"] = [
+            _field("schedule", type="future-control", renderable=True, display={"width": "full"}),
+        ]
+        field = normalise_page(page)["items"][0]["actions"][0]["fields"][0]
+        self.assertFalse(field["renderable"])
+        self.assertEqual(field["display"], {"width": "full"})
+
     def test_a_cadence_outside_this_page_s_range_is_clamped_not_refused(self):
         descriptor = _descriptor()
         descriptor["client_hints"]["poll_interval_seconds"] = 900

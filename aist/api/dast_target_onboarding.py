@@ -58,7 +58,14 @@ class CommandReceiptSerializer(serializers.Serializer):
 
 class UploadCommandSerializer(serializers.Serializer):
     command = serializers.JSONField()
-    attachment = serializers.FileField()
+    attachment = serializers.FileField(required=False)
+    attachments = serializers.ListField(child=serializers.FileField(), required=False, default=list)
+
+    def validate(self, attrs):
+        if attrs.get("attachment") is not None and attrs["attachments"]:
+            msg = "Use one advertised upload transport."
+            raise serializers.ValidationError(msg)
+        return attrs
 
 
 def _dispatch(task):
@@ -124,12 +131,14 @@ class DastOnboardingTaskAPI(OnboardingWriteThrottleMixin, AISTAPIView):
         self.resolve(resource=OrgIntegration, action=Action.ORG_MANAGE, pk=task.integration_id,
                      organization_id=task.project.organization_id)
         attachment = None
+        attachments = None
         data = request.data
         if request.content_type.startswith("multipart/form-data"):
             upload = UploadCommandSerializer(data=data)
             upload.is_valid(raise_exception=True)
             data = upload.validated_data["command"]
-            attachment = upload.validated_data["attachment"]
+            attachment = upload.validated_data.get("attachment")
+            attachments = upload.validated_data["attachments"] if attachment is None else None
         serializer = CommandSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -137,6 +146,7 @@ class DastOnboardingTaskAPI(OnboardingWriteThrottleMixin, AISTAPIView):
                 task, requester=request.user,
                 api_token=request.auth if isinstance(request.auth, AISTApiToken) else None,
                 attachment=attachment,
+                attachments=attachments,
                 **serializer.validated_data,
             )
         except (OnboardingCommandError, TargetOnboardingContractError) as error:

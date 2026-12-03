@@ -31,7 +31,7 @@ export class Conversation {
       session: Conversation,
       action: OnboardingAction,
       values: Record<string, unknown>,
-      file?: File,
+      file?: File | File[],
     ) => Promise<void>,
   ) {
     this.task = task;
@@ -54,34 +54,42 @@ export class Conversation {
         shared: { bubble: { fontSize: "14px", lineHeight: "1.7" } },
         user: {
           bubble: {
-            backgroundColor: "#eaf1fa",
-            color: "#26364c",
+            backgroundColor: "var(--color-dd-interactive-50)",
+            color: "var(--color-text)",
             borderRadius: "10px 3px 10px 10px",
           },
         },
-        ai: { bubble: { backgroundColor: "transparent", color: "#344256" } },
+        ai: { bubble: { backgroundColor: "transparent", color: "var(--color-text)" } },
       },
     };
     this.chat.textInput = {
       placeholder: { text: "Reply or add instructions…" },
       styles: {
         container: {
-          border: "1px solid #ccd3dd",
+          border: "1px solid var(--color-border-strong)",
           borderRadius: "8px",
           minHeight: "76px",
-          paddingBottom: "24px",
+          paddingBottom: "42px",
         },
         text: { fontSize: "14px", padding: "10px 12px" },
       },
     };
-    this.chat.submitButtonStyles = { position: "inside-end" };
+    this.chat.submitButtonStyles = {
+      position: "inside-end", tooltip: { text: "Send message" },
+      submit: {
+        container: { default: { width: "32px", height: "32px", margin: "6px", color: "var(--color-dd-interactive-700)" } },
+        svg: { styles: { default: { width: "20px", height: "20px" } } },
+      },
+    };
     this.chat.customButtons = [
       {
         position: "inside-start",
         styles: {
           button: {
             default: {
+              container: { default: { width: "32px", height: "32px", margin: "6px", color: "var(--color-dd-interactive-700)" } },
               svg: {
+                styles: { default: { width: "20px", height: "20px" } },
                 content:
                   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-label="Attach a resource"><path d="M8 12v5a4 4 0 0 0 8 0V7a3 3 0 0 0-6 0v10a1 1 0 0 0 2 0V8"/></svg>',
               },
@@ -163,7 +171,7 @@ export class Conversation {
   async dispatch(
     action: OnboardingAction,
     values: Record<string, unknown>,
-    file?: File,
+    file?: File | File[],
   ): Promise<void> {
     if (!this.online || this.pending || !this.supported)
       throw new Error("Refresh the task before sending another command.");

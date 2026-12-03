@@ -252,3 +252,60 @@ test("a previous preset response cannot mark a newly opened preset as saved", as
   await expect(modal.locator("#btn-save-launch-config")).toBeEnabled();
   await expect(modal.locator(".aist-pipeline-scope[data-aist-project-id]")).toHaveAttribute("data-aist-launch-config-id", "");
 });
+
+test("editing a project renames its product through the existing product API", async ({ page }) => {
+  const names: string[] = [];
+  await page.route(/\/api\/v2\/products\/\d+\/$/, async route => {
+    expect(route.request().method()).toBe("PATCH");
+    const body = route.request().postDataJSON();
+    expect(Object.keys(body)).toEqual(["name"]);
+    names.push(body.name);
+    await route.fulfill({ json: { name: body.name } });
+  });
+  await openEnvironmentEditor(page, "#!/bin/bash\necho ready\n");
+  await page.locator("#aist-project-edit-form").getByLabel("Product name", { exact: true }).fill("Renamed project product");
+  await page.locator('#aist-project-edit-form button[type="submit"]').click();
+  await expect(page.locator("#aistProjectModal")).not.toBeVisible();
+  expect(names).toEqual(["Renamed project product"]);
+  const row = page.locator('[data-project-name="Renamed project product"]');
+  await expect(row.locator(".product-name")).toHaveText("Renamed project product");
+  await row.locator(".aist-project-edit-btn").click();
+  await expect(page.locator("#aist-project-edit-form").getByLabel("Product name", { exact: true })).toHaveValue("Renamed project product");
+});
+
+test("admin select menus remain readable and usable inside the project dialog", async ({ page }) => {
+  await openEnvironmentEditor(page, "#!/bin/bash\necho ready\n");
+  const dialog = page.locator("#aistProjectModal");
+  const select = dialog.locator("#ap-script-version");
+  await page.evaluate(() => window.aistEnhanceSelect(document.getElementById("ap-script-version") as HTMLSelectElement));
+  const widget = dialog.locator("#ap_script_version_chosen");
+  await widget.locator(".chosen-single").click();
+  const option = widget.locator(".chosen-results li.active-result").filter({ hasText: "release" });
+  await expect(option).toBeVisible();
+  await option.hover();
+  const geometry = await option.evaluate(node => {
+    const style = getComputedStyle(node);
+    return { height: node.getBoundingClientRect().height, color: style.color, background: style.backgroundColor };
+  });
+  expect(geometry.height).toBeGreaterThanOrEqual(30);
+  expect(geometry.color).not.toBe(geometry.background);
+  await option.click();
+  await expect(select).toHaveValue("1002");
+});
+
+test("Select2 on product forms matches the admin controls and keeps selected values", async ({ page }) => {
+  await loginByApi(page);
+  await page.goto("/aist-admin/product/add");
+  const select = page.locator("#id_regulations");
+  const widget = select.locator("xpath=following-sibling::span[contains(@class, 'select2-container')]");
+  const control = widget.locator(".select2-selection");
+  await expect(control).toBeVisible();
+  expect(await control.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(40);
+  await control.click();
+  const option = page.locator('.select2-results__option[aria-selected="false"]').first();
+  await expect(option).toBeVisible();
+  const name = await option.innerText();
+  await option.click();
+  await expect(widget.locator(".select2-selection__choice")).toContainText(name);
+  expect(await select.evaluate(element => (element as HTMLSelectElement).selectedOptions.length)).toBe(1);
+});

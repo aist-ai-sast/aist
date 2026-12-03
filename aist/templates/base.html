@@ -175,6 +175,7 @@
     </head>
 
     <body x-data="{ mobileMenu: false }"
+          @keydown.escape.window="if (mobileMenu) { mobileMenu = false; $refs.mobileNav.focus(); }"
           hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
           class="bg-ground text-text antialiased">
 
@@ -184,7 +185,9 @@
         {% block navigation %}
         {% if request.user.is_authenticated %}
             <!-- ===== Sidebar ===== -->
-            <aside id="dd-sidebar"
+            <button type="button" class="aist-nav-backdrop" :class="{ 'is-open': mobileMenu }"
+                    @click="mobileMenu = false; $refs.mobileNav.focus()" aria-label="{% trans 'Close navigation' %}"></button>
+            <aside id="dd-sidebar" :class="{ 'aist-mobile-open': mobileMenu }"
                    class="fixed inset-y-0 start-0 z-50 w-[var(--dd-sidebar-width)] bg-frame text-text overflow-y-auto flex flex-col">
 
                 <!-- Logo -->
@@ -459,6 +462,9 @@
             {% if request.user.is_authenticated %}
             <!-- ===== Topbar ===== -->
             <header class="sticky top-0 z-30 bg-frame border-b border-border h-[var(--dd-topbar-height)] flex items-center px-4 gap-4 flex-shrink-0">
+                <button type="button" class="aist-mobile-nav btn btn-secondary" x-ref="mobileNav"
+                        @click="mobileMenu = !mobileMenu" :aria-expanded="mobileMenu" aria-controls="dd-sidebar"
+                        aria-label="{% trans 'Main navigation' %}"><i class="fa-solid fa-bars" aria-hidden="true"></i></button>
                 <!-- Search -->
                 <form id="custom_search_form" method="get" action="{% url 'simple_search' %}" class="ms-auto w-full max-w-md">
                     <div class="flex">

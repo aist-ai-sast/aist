@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import shutil
+import tempfile
 import uuid
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
@@ -13,11 +16,13 @@ from threading import Event, Thread
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.files import File
 from django.db import DatabaseError, close_old_connections, connections, transaction
 from django.db.models import Q
 from django.utils import timezone
 from jsonschema import Draft7Validator
 from pydantic import TypeAdapter
+from requests_toolbelt import MultipartEncoder
 from rest_framework.exceptions import ValidationError as APIValidationError
 
 from aist.authz import Action, queryset_for_action
@@ -102,18 +107,33 @@ class ClaimResult:
 
 
 def enqueue_command(task, *, request_id, requester, api_token, action, descriptor_digest, values, context,
-                    attachment=None):
-    digest = ""
-    if attachment is not None:
-        digest = hashlib.file_digest(attachment, "sha256").hexdigest()
-        attachment.seek(0)
-    with ExitStack() as rollback_files:
+                    attachment=None, attachments=None):
+    with ExitStack() as files, ExitStack() as rollback_files:
+        content_type = ""
+        if attachments is not None:
+            body = {**context, "request_id": str(request_id), "values": values}
+            encoded = MultipartEncoder(
+                fields=[("command", json.dumps(body, sort_keys=True, separators=(",", ":"))),
+                        *(("attachments", (str(index), source, "application/octet-stream"))
+                          for index, source in enumerate(attachments))],
+                boundary=request_id.hex,
+            )
+            spool = files.enter_context(tempfile.TemporaryFile())
+            shutil.copyfileobj(encoded, spool)
+            spool.seek(0)
+            attachment = File(spool)
+            content_type = encoded.content_type
+        digest = ""
+        if attachment is not None:
+            digest = hashlib.file_digest(attachment, "sha256").hexdigest()
+            attachment.seek(0)
         with transaction.atomic():
             task = DastTargetOnboarding.objects.select_for_update().get(pk=task.pk)
             candidate = {
                 "task": task, "requester": requester, "api_token": api_token, "token_bound": api_token is not None,
                 "action": action, "descriptor_digest": descriptor_digest, "values": values, "context": context,
                 "attachment_sha256": digest,
+                "attachment_content_type": content_type,
             }
             existing = DastTargetOnboardingCommand.objects.filter(pk=request_id).first()
             if existing is not None:
@@ -126,7 +146,18 @@ def enqueue_command(task, *, request_id, requester, api_token, action, descripto
                 raise OnboardingCommandError(msg)
             document = normalise_document(task.document, task_id=task.provider_task_id)
             offered, body = _action_body(document, action, descriptor_digest, values, context, str(request_id))
-            if (offered.transport == OnboardingTransport.FILE) != (attachment is not None):
+            multipart = offered.transport == OnboardingTransport.MULTIPART
+            if multipart:
+                field = offered.file_input.field if offered.file_input else ""
+                if attachments is None or not field or len(values.get(field, [])) != len(attachments):
+                    msg = "Each declared attachment requires one file."
+                    raise OnboardingCommandError(msg)
+                if offered.input_key != "values":
+                    msg = "Multipart forms require a values envelope."
+                    raise OnboardingCommandError(msg)
+            if multipart != (attachments is not None) or (
+                not multipart and (offered.transport == OnboardingTransport.FILE) != (attachment is not None)
+            ):
                 msg = "This action requires exactly the advertised upload transport."
                 raise OnboardingCommandError(msg)
             command = DastTargetOnboardingCommand(
@@ -376,7 +407,9 @@ def _exchange(task, command, client) -> DeliveryOutcome:
     response = client.onboarding_command(
         task_id=task.provider_task_id, method=command.wire_method,
         href=command.wire_href, body=command.wire_body,
-        **({"attachment": command.attachment} if command.attachment_sha256 else {}),
+        **({"attachment": command.attachment,
+            **({"attachment_content_type": command.attachment_content_type} if command.attachment_content_type else {})}
+           if command.attachment_sha256 else {}),
     )
     if response.get("code"):
         return DeliveryOutcome(DastOnboardingCommandState.REFUSED, str(response["code"])[:64])

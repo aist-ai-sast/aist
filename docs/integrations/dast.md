@@ -175,7 +175,7 @@ TLS verification, endpoint policy and VPN routing.
 | Local project-to-provider conversation link and last validated display document | `DastTargetOnboarding` |
 | An operator's delivery intent, exact request and delivery receipt | `DastTargetOnboardingCommand` |
 | Broker delivery and recovery wakeups | Existing Celery workers and Beat |
-| HTTP forms and presentation | Admin templates, Deep Chat, the shared RJSF schema form and the existing htmx polling runtime |
+| HTTP forms and presentation | Admin templates, Deep Chat, the shared RJSF schema form with Ant Design controls, and the existing htmx polling runtime |
 | Target catalog and project bindings | Existing capability synchronization and `dast_targets` validation/save service |
 
 The browser renders provider fields and actions and sends operator input only to
@@ -191,6 +191,20 @@ React client portal. htmx refreshes conversations and delivery receipts while th
 editor is visible. Draft fields and chat input survive refreshes, and a changed
 proposal clears its confirmation. A lost submission response retains the same
 request identity for retry; the server outbox owns delivery and recovery.
+
+File actions open an Ant Design upload dialog. Before **Start investigation**,
+attachments stay in the existing form draft alongside the entered fields; the
+operator can add or remove them without creating a provider task. Submitting sends
+the fields and selected files together. DAST admits the task to its existing worker
+queue only after all initial resources are durably stored and the creation
+transaction commits. Later attachments use the same upload dialog and the offered
+conversation action. A failed submission retains the selection.
+
+Resource types, field requirements and available references remain provider schema
+data. DAST permits a hosted target to start from its address, with optional
+additional context; available resource and credential references are supplied as
+choices. AIST renders that schema without inventing identifiers or weakening
+provider validation.
 
 The local command record is an outbox, not a second investigation state machine.
 Enqueue validates the displayed provider action and freezes its method, address and
@@ -223,9 +237,11 @@ fields place a continuation beside its conversation and fold less frequent resou
 forms. File actions can declare a form field that receives the selected file's name.
 These remain generic presentation features; they do not encode DAST target policy.
 
-Attachments use the same scoped API and durable command outbox. Multipart input
-contains the command metadata and a separate file; delivery streams the file through
-the existing gateway client. Content hashes participate in retry identity. Private
+Attachments use the same scoped API and durable command outbox. Initial multipart
+input contains command metadata and ordered files. The outbox freezes the encoded
+body and its content type; delivery streams these exact bytes through the existing
+gateway client on every retry. Single-file conversation actions retain their offered
+transport. Content hashes participate in retry identity. Private
 uploads are not registered as downloadable DefectDojo attachments and are removed
 after confirmed delivery or refusal. The existing reconciler retries cleanup if a
 worker stopped after recording delivery. A credential attachment is an opaque private
@@ -317,6 +333,39 @@ example per kind of target — a finished run among them — under
 `contracts/examples/queue/`. Addresses inside the payload are relative to the
 gateway's own `/integrations/v2/` prefix.
 
+### Queue presentation
+
+The pipeline page mounts an isolated React view built with Ant Design and ECharts;
+it does not mount the client portal or create another queue API. Cards retain the
+row's fields, results, offered commands and any supplied history. A parent link
+opens the parent when it is present in the received snapshot.
+
+When the provider supplies a presentation document, it defines the ordered phase
+summaries, remaining work, current items, work collections, result badges and
+absolute metric series. Local filters select the provider's declared memberships;
+they do not recalculate phase totals. Current items in the snapshot remain visible
+above those filters. Technical work is hidden by default only when the provider
+declares that default collection. Input/output and cache charts render the supplied
+series and update with the snapshot even when the command revision is unchanged.
+DAST publishes those samples from its execution host through its existing usage
+report; neither AIST nor the DAST gateway needs the host’s private transcripts.
+
+DAST computes these summaries on each fresh read. Jobs and phases can change during
+execution: remaining work describes what is known now, and can increase when a job
+discovers more work. AIST follows provider-issued continuations to retrieve a complete
+read while that workflow continues. A delayed refresh cannot replace a snapshot
+that another refresh has already published. It does not reconstruct the queue or calculate
+business totals. The next refresh starts a fresh provider read. There is no new AIST
+metrics or phase API.
+
+These summaries depend on provider support. Without them, the page explicitly
+reports missing phase and token information and retains the ordinary rows and
+commands. It does not estimate remaining work or token usage from logs, reports
+or the visible subset. An older provider without read continuations can still return a
+partial page; this is labelled with the received and reported row counts. A completed
+read includes parents and active jobs beyond the first page. An expired continuation
+leaves the previous read visible until a fresh read completes.
+
 ### The page never reaches the gateway
 
 Gateway requests run in background workers, using a direct connection or the
@@ -399,7 +448,8 @@ is sent: AIST confirms it holds the decision, and the gateway's answer arrives
 afterwards under that same identifier, left where the process serving the page
 can collect it — see
 [runtime deployment](../architecture/runtime-deployment.md#state-and-queued-work).
-A refusal is shown as the gateway wrote it, including which field was at fault
+The command receipt remains visible across automatic refreshes until another
+command replaces it. A refusal is shown as the gateway wrote it, including which field was at fault
 and what that field allows. An answer is collectable only by the operator who
 sent it, and only for a while — and not at all while that shared store is
 unreachable, although the command itself was still sent. After that the queue
@@ -417,7 +467,8 @@ each one reads as text, a list, a count, or a nested record — because it lays
 the page out. It does not know what the gateway puts in those fields, so it
 states no format and no length a value has to match. What bounds the payload is
 the response itself: a worker refuses a queue page larger than 2 MiB before
-parsing any of it. Within that page every size is a matter of what the block
+parsing any of it. Additive display members survive normalization and storage;
+known identity, command and outbound-address checks still apply. Within that page every size is a matter of what the block
 can show rather than what the gateway is allowed to send, and a failure is made
 to cost the smallest thing it can.
 

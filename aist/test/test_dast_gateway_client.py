@@ -3,6 +3,7 @@ import stat
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -125,6 +126,23 @@ class DastGatewayClientTests(SimpleTestCase):
         with self.assertRaises(DastGatewayClientError):
             client.onboarding_command(task_id="task-a", method="POST", href="onboarding/tasks/task-b/messages", body={})
         session.request.assert_not_called()
+
+    def test_queue_continuations_forward_opaque_parameters_on_the_same_authenticated_session(self):
+        session = MagicMock(spec=requests.Session)
+        session.get.return_value = FakeResponse(200, {"items": []}, headers={"Content-Type": "application/json"})
+        client = self._client(session)
+        client.queue_continuation("run-a", {
+            "href": "runs/run-a/queue", "parameters": {"future-cursor": "opaque:read/42", "offset": 100},
+        })
+        address = session.get.call_args.args[0]
+        self.assertEqual(urlsplit(address).path, "/integrations/v2/runs/run-a/queue")
+        self.assertEqual(parse_qs(urlsplit(address).query), {"future-cursor": ["opaque:read/42"], "offset": ["100"]})
+        self.assertFalse(session.get.call_args.kwargs["allow_redirects"])
+        self.assertTrue(session.get.call_args.kwargs["verify"])
+        for href in ("https://elsewhere.example/", "runs/another/queue", "runs/run-a/../queue", "runs/run-a/queue?x=1"):
+            with self.subTest(href=href), self.assertRaises(DastGatewayClientError):
+                client.queue_continuation("run-a", {"href": href, "parameters": {}})
+        self.assertEqual(session.get.call_count, 1)
 
     def test_ping_uses_v2_fixed_path_tls_verification_timeouts_and_no_redirects(self):
         session = MagicMock(spec=requests.Session)

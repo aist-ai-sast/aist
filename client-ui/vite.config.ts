@@ -4,6 +4,24 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig(({ mode }) => {
+  if (mode === "admin-queue") {
+    return {
+      plugins: [react()],
+      define: { "process.env.NODE_ENV": JSON.stringify("production") },
+      publicDir: false,
+      build: {
+        outDir: "../aist/static/aist/js", emptyOutDir: false,
+        lib: { entry: "src/admin/queue/index.jsx", formats: ["iife"], name: "AistDastQueue", fileName: () => "dast-queue.js" },
+        rollupOptions: { output: {
+          assetFileNames: "dast-queue.[ext]",
+          banner: "/*! Generated from client-ui/src/admin/queue; do not edit.\n" +
+            readFileSync("node_modules/react/LICENSE", "utf8") + "\n" +
+            readFileSync("node_modules/antd/LICENSE", "utf8") + "\n" +
+            readFileSync("node_modules/echarts/LICENSE", "utf8") + " */",
+        } },
+      },
+    };
+  }
   if (mode === "admin-dast") {
     return {
       plugins: [react()],
@@ -18,6 +36,7 @@ export default defineConfig(({ mode }) => {
           banner: "/*! Generated from client-ui/src/admin/dast by npm run build; do not edit.\n" +
             readFileSync("node_modules/deep-chat/LICENSE", "utf8") + "\n" +
             readFileSync("node_modules/react/LICENSE", "utf8") + "\n" +
+            readFileSync("node_modules/antd/LICENSE", "utf8") + "\n" +
             readFileSync("node_modules/@rjsf/core/LICENSE.md", "utf8") + "\n" +
             readFileSync("node_modules/fast-json-patch/LICENSE.txt", "utf8") + " */",
         } },

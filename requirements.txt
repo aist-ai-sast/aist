@@ -11,3 +11,4 @@ shellcheck-py==0.10.0.1
 PySocks>=1.7.1
 docker-image-py==0.2.0
 pydantic>=2,<3
+requests-toolbelt==1.0.0

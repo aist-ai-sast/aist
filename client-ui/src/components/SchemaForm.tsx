@@ -1,3 +1,4 @@
+import AntForm, { Templates as antTemplates } from "@rjsf/antd";
 import Form, { type IChangeEvent } from "@rjsf/core";
 import { getDefaultFormState, TranslatableString } from "@rjsf/utils";
 import type {
@@ -5,14 +6,16 @@ import type {
   FieldTemplateProps,
   IconButtonProps,
   RJSFSchema,
+  RJSFValidationError,
   RegistryWidgetsType,
   TitleFieldProps,
+  TemplatesType,
   UiSchema,
   WidgetProps,
 } from "@rjsf/utils";
 import validator, { customizeValidator } from "@rjsf/validator-ajv8";
 import Ajv2020 from "ajv/dist/2020";
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type ComponentType } from "react";
 
 import Checkbox from "./Checkbox";
 import SelectField from "./SelectField";
@@ -20,8 +23,7 @@ import TextInput from "./TextInput";
 
 /**
  * Shared provider-schema rendering, defaults and validation.
- * Portal fields use the application's widgets; the admin presentation uses RJSF's
- * Bootstrap fields inside the existing Django dialog.
+ * Portal fields use the application's widgets; admin fields use the library's Ant Design theme.
  */
 
 function humanize(value: string): string {
@@ -181,6 +183,19 @@ const templates = {
   },
 };
 
+const adminTemplates = {
+  ButtonTemplates: Object.fromEntries([
+    ["AddButton", TranslatableString.AddItemButton],
+    ["RemoveButton", TranslatableString.RemoveButton],
+    ["CopyButton", TranslatableString.CopyButton],
+    ["MoveUpButton", TranslatableString.MoveUpButton],
+    ["MoveDownButton", TranslatableString.MoveDownButton],
+  ].map(([key, label]) => {
+    const Button = antTemplates.ButtonTemplates![key as keyof NonNullable<typeof antTemplates.ButtonTemplates>] as ComponentType<IconButtonProps>;
+    return [key, (props: IconButtonProps) => <Button {...props} aria-label={props.registry.translateString(label as TranslatableString)} />];
+  })),
+};
+
 type SchemaFormProps = {
   schema: RJSFSchema;
   formData: Record<string, unknown>;
@@ -193,6 +208,9 @@ type SchemaFormProps = {
   liveValidate?: boolean;
   presentation?: "portal" | "admin";
   tagName?: "form" | "div";
+  widgetsOverride?: RegistryWidgetsType;
+  templatesOverride?: Partial<TemplatesType>;
+  formContext?: Record<string, unknown>;
 };
 
 const draft2020Validator = customizeValidator({ AjvClass: Ajv2020 });
@@ -206,30 +224,52 @@ export function schemaFormDefaults(schema: RJSFSchema, formData = schema.default
 }
 
 export function schemaFormErrors(schema: RJSFSchema, formData: Record<string, unknown>, uiSchema: UiSchema = {}) {
-  return schemaValidator(schema).validateFormData(formData, schema, undefined, undefined, uiSchema).errors;
+  return schemaValidator(schema).validateFormData(formData, schema, undefined, errors => readableSchemaErrors(errors, schema), uiSchema).errors;
 }
 
-export default function SchemaForm({ schema, formData, onChange, onSubmit, formKey, children, uiSchema, disabled, liveValidate = true, presentation = "portal", tagName }: SchemaFormProps) {
+function readableSchemaErrors(errors: RJSFValidationError[], schema: RJSFSchema): RJSFValidationError[] {
+  return errors.map(error => {
+    if (error.name !== "required") {
+      const messages: Record<string, string> = {
+        type: error.params?.type === "string" ? "Enter text or remove this empty entry." : "Check the value in this field.",
+        enum: "Choose one of the available options.",
+        minLength: `Enter at least ${error.params?.limit} characters.`,
+      };
+      const message = messages[error.name || ""];
+      return message ? { ...error, message, stack: message } : error;
+    }
+    const key = error.params?.missingProperty;
+    const field = key && schema.properties?.[key];
+    const label = field && typeof field === "object" ? field.title || key : key;
+    const message = label ? `Please fill in “${label}”.` : "Please fill in the required field.";
+    return { ...error, message, stack: message };
+  });
+}
+
+export default function SchemaForm({ schema, formData, onChange, onSubmit, formKey, children, uiSchema, disabled, liveValidate = true, presentation = "portal", tagName, widgetsOverride, templatesOverride, formContext }: SchemaFormProps) {
   const idPrefix = useId();
+  const Renderer = presentation === "admin" ? AntForm : Form;
   return (
-    <Form
+    <Renderer
       key={formKey}
       tagName={tagName}
       idPrefix={idPrefix}
       schema={schema}
       validator={schemaValidator(schema)}
+      transformErrors={errors => readableSchemaErrors(errors, schema)}
       formData={formData}
+      formContext={formContext}
       disabled={disabled}
       liveValidate={liveValidate}
       showErrorList={false}
-      widgets={presentation === "portal" ? widgets : undefined}
-      templates={presentation === "portal" ? templates : undefined}
+      widgets={widgetsOverride ?? (presentation === "portal" ? widgets : undefined)}
+      templates={{ ...(presentation === "portal" ? templates : adminTemplates), ...templatesOverride }}
       uiSchema={{ ...uiSchema, "ui:options": { label: presentation === "admin", ...uiSchema?.["ui:options"] }, "ui:submitButtonOptions": { norender: true } }}
       onChange={(event) => onChange(event as IChangeEvent<Record<string, unknown>>)}
       onSubmit={(event) => onSubmit(event as IChangeEvent<Record<string, unknown>>)}
       className={presentation === "admin" ? "aist-schema-form" : "space-y-3"}
     >
       {children}
-    </Form>
+    </Renderer>
   );
 }

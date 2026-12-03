@@ -393,6 +393,8 @@ function initProjectEditor() {
                 return;
             // Keep the submitted project and values independent of any subsequently opened editor.
             var formData = new FormData(form);
+            var productName = fieldProduct.value.trim();
+            var productUrl = row.getAttribute("data-product-url");
             var chosenScope = currentScriptIsShared && scopeGlobalRadio && scopeGlobalRadio.checked
                 ? scriptScope.GLOBAL : scriptScope.LOCAL;
             var chosenVersionId = chosenScope === scriptScope.LOCAL ? fieldScriptVersion.value || "" : "";
@@ -412,6 +414,18 @@ function initProjectEditor() {
             if (!beginMutation(row))
                 return;
             try {
+                if (productName !== row.getAttribute("data-project-name")) {
+                    var product = await mutationResult(await fetch(productUrl, {
+                        method: "PATCH", credentials: "same-origin", headers: jsonHeaders,
+                        body: JSON.stringify({ name: productName })
+                    }), "Failed to rename product.");
+                    table.querySelectorAll("tr[data-product-url]").forEach(function (related) {
+                        if (related.getAttribute("data-product-url") !== productUrl) return;
+                        related.setAttribute("data-project-name", product.name);
+                        var label = related.querySelector(".product-name");
+                        if (label) label.textContent = product.name;
+                    });
+                }
                 if (shouldSaveScript) {
                     var saved = await mutationResult(await fetch(projectScriptsUrlTemplate.replace("/0/", "/" + projectId + "/"), {
                         method: "POST", credentials: "same-origin", headers: jsonHeaders, body: JSON.stringify(scriptBody)

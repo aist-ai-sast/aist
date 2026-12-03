@@ -1,5 +1,6 @@
 {% load aist_extras %}
 <tr data-project-id="{{ p.id }}"
+    data-product-url="{% url 'product-detail' p.product_id %}"
     data-project-name="{{ p.product.name|default_if_none:'' }}"
     data-project-active-script-id="{{ p.active_script.id }}"
     data-project-active-version-id="{{ p.active_version.id|default_if_none:'' }}"
@@ -16,7 +17,7 @@
     data-regenerate-url="{% url 'aist_api:project_regenerate_analysis' project_id=p.id %}">
     <td>{{ p.id }}</td>
     <td>
-        <a href="{% url 'product_open_findings' product_id=p.product.id %}">
+        <a class="product-name" href="{% url 'product_open_findings' product_id=p.product.id %}">
             {{ p.product.name }}
         </a>
     </td>

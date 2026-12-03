@@ -312,6 +312,112 @@ class DastQueueAPITests(AISTApiBase):
         self.assertEqual(snapshot.page["revision"], 7)
         self.assertEqual(snapshot.source, DastQueueSnapshot.SOURCE_GATEWAY)
 
+    def test_provider_telemetry_survives_storage_and_updates_without_a_command_revision(self):
+        page = _page()
+        page["presentation"] = {"phases": [{"id": "provider-phase", "metrics": [{
+            "label": "Provider measurement", "values": [{"label": "Live input", "value": 123}],
+        }]}]}
+        page["items"][0]["presentation"] = {"results": [{"label": "Provider outcome"}]}
+        fake = FakeGateway(page=page)
+        with self._patch(fake):
+            refresh_snapshot(self.pipeline)
+        first = self.client.get(self.read_url).json()["page"]
+        self.assertEqual(first["presentation"], page["presentation"])
+        self.assertEqual(first["items"][0]["presentation"], page["items"][0]["presentation"])
+        page["presentation"]["phases"][0]["metrics"][0]["values"][0]["value"] = 456
+        with self._patch(fake):
+            refresh_snapshot(self.pipeline)
+        latest = self.client.get(self.read_url).json()["page"]
+        self.assertEqual(latest["revision"], first["revision"])
+        self.assertEqual(latest["presentation"], page["presentation"])
+        self.assertNotEqual(latest["presentation"], first["presentation"])
+
+    def test_snapshot_follows_provider_pages_so_active_work_and_parents_beyond_500_are_accessible(self):
+        items = [_item(item_id=f"job-{index}", actions=[]) for index in range(505)]
+        items[-1].update(status="running", parent_job_id="job-501")
+        presentation = {"active_item_ids": ["job-504"], "phases": [{"id": "6", "remaining": {"value": 505}}]}
+        fake = FakeGateway()
+
+        def read(run_id, *, offset=0, limit=100, **kwargs):
+            return DastQueueDocument(payload=_page(
+                items=items[offset:offset + limit], total=len(items), presentation=presentation,
+                next_offset=offset + limit if offset + limit < len(items) else None,
+                next_page={"href": f"runs/{RUN}/queue", "parameters": {"opaque-read": "read-1",
+                           "offset": offset + limit, "limit": limit}} if offset + limit < len(items) else None,
+            ), etag="first-page")
+
+        fake.queue_page = MagicMock(side_effect=read)
+        fake.queue_continuation = MagicMock(side_effect=lambda run_id, continuation: read(
+            run_id, **continuation["parameters"],
+        ))
+        with self._patch(fake):
+            refresh_snapshot(self.pipeline)
+        stored = DastQueueSnapshot.objects.get(pipeline=self.pipeline)
+        response = self.client.get(self.read_url).json()["page"]
+        self.assertEqual(len(response["items"]), 505)
+        self.assertEqual(response["items"][-1]["parent_job_id"], "job-501")
+        self.assertEqual(response["presentation"], presentation)
+        self.assertIsNone(response["next_offset"])
+        self.assertEqual(stored.etag, "")
+        self.assertEqual(fake.queue_page.call_count, 1)
+        self.assertEqual(fake.queue_continuation.call_count, 5)
+
+    def test_an_inconsistent_provider_continuation_retains_the_previous_snapshot(self):
+        self._snapshot()
+        fake = FakeGateway()
+        fake.queue_page = MagicMock(return_value=DastQueueDocument(
+            payload=_page(next_offset=1, total=2, next_page={"href": f"runs/{RUN}/queue", "parameters": {}}),
+            etag="page-1",
+        ))
+        fake.queue_continuation = MagicMock(return_value=DastQueueDocument(
+            payload=_page(items=[_item(item_id="new")], revision=8, total=2), etag="page-2",
+        ))
+        with self._patch(fake), self.assertRaisesMessage(DastQueueError, "QUEUE_READ_INVALID"):
+            refresh_snapshot(self.pipeline)
+        self.assertEqual(DastQueueSnapshot.objects.get(pipeline=self.pipeline).page["revision"], 7)
+
+    def test_slow_paginated_read_cannot_replace_newer_discovery_or_same_revision_tokens(self):
+        for existing in (False, True):
+            for newer_revision in (7, 8):
+                with self.subTest(existing=existing, newer_revision=newer_revision):
+                    DastQueueSnapshot.objects.filter(pipeline=self.pipeline).delete()
+                    if existing:
+                        self._snapshot()
+                    fresh = _page(items=[_item(item_id="discovered-child")], revision=newer_revision,
+                                  presentation={"metrics": {"input": 200}})
+                    old = FakeGateway(page=_page(
+                        next_offset=1, total=2,
+                        next_page={"href": f"runs/{RUN}/queue", "parameters": {}},
+                        presentation={"metrics": {"input": 100}},
+                    ))
+
+                    def finish_old_read(*args, fresh=fresh):
+                        with self._patch(FakeGateway(page=fresh)):
+                            refresh_snapshot(self.pipeline)
+                        return DastQueueDocument(payload=_page(items=[_item(item_id="old-tail")], total=2), etag="old")
+
+                    old.queue_continuation = MagicMock(side_effect=finish_old_read)
+                    with self._patch(old):
+                        refresh_snapshot(self.pipeline)
+                    served = self.client.get(self.read_url).json()["page"]
+                    self.assertEqual([row["item_id"] for row in served["items"]], ["discovered-child"])
+                    self.assertEqual(served["presentation"]["metrics"]["input"], 200)
+                    self.assertEqual(served["revision"], newer_revision)
+
+    def test_a_broken_continuation_cannot_loop_or_discard_the_last_read(self):
+        self._snapshot()
+        for offset in (None, 0, 2):
+            with self.subTest(offset=offset):
+                fake = FakeGateway(page=_page(
+                    next_offset=offset, total=2,
+                    next_page={"href": f"runs/{RUN}/queue", "parameters": {}},
+                ))
+                fake.queue_continuation = MagicMock()
+                with self._patch(fake), self.assertRaisesMessage(DastQueueError, "QUEUE_PAGE_INVALID"):
+                    refresh_snapshot(self.pipeline)
+                fake.queue_continuation.assert_not_called()
+                self.assertEqual(DastQueueSnapshot.objects.get(pipeline=self.pipeline).page["revision"], 7)
+
     def test_a_job_listing_more_than_an_id_still_reaches_the_operator(self):
         # The shape that cost a finished run one of its jobs: a value listed on a row was longer
         # than the id length this contract had assumed, and the whole row was refused while its

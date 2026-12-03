@@ -38,7 +38,7 @@ type HtmxEvent = CustomEvent<{
 type Pending = {
   session: Conversation;
   decision: OnboardingDecision;
-  file?: File;
+  file?: File | File[];
   poll: HTMLElement;
   resolve: () => void;
   reject: (error: Error) => void;
@@ -402,7 +402,7 @@ class ProjectDast {
     session: Conversation,
     action: OnboardingAction,
     values: Record<string, unknown>,
-    file?: File,
+    file?: File | File[],
   ): Promise<void> {
     const descriptor = session.document;
     if (!descriptor)
@@ -456,7 +456,9 @@ class ProjectDast {
       if (operation.file) {
         const form = new FormData();
         form.append("command", JSON.stringify(operation.decision));
-        form.append("attachment", operation.file);
+        if (Array.isArray(operation.file))
+          operation.file.forEach((file) => form.append("attachments", file));
+        else form.append("attachment", operation.file);
         receipt = await postFormData<OnboardingReceipt>(url, form);
       } else
         receipt = await fetchJson<OnboardingReceipt>(url, {

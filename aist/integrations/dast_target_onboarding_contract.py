@@ -32,6 +32,7 @@ class OnboardingInputKey(StrEnum):
 class OnboardingTransport(StrEnum):
     JSON = "json"
     FILE = "file"
+    MULTIPART = "multipart"
 
 
 class TargetOnboardingContractError(ValueError):
@@ -86,6 +87,13 @@ class OnboardingBlock:
 
 
 @dataclass(frozen=True, kw_only=True)
+class OnboardingFileInput:
+    field: NonEmptyText
+    label: NonEmptyText
+    file_name_field: NonEmptyText
+
+
+@dataclass(frozen=True, kw_only=True)
 class OnboardingAction:
     id: NonEmptyText
     label: NonEmptyText
@@ -100,6 +108,7 @@ class OnboardingAction:
     after_block: str = ""
     collapsed: bool = False
     file_name_field: str = ""
+    file_input: OnboardingFileInput | None = None
 
     @field_validator("form_schema")
     @classmethod
@@ -113,6 +122,13 @@ class OnboardingAction:
         return value
 
     def __post_init__(self):
+        if self.file_input and (
+            self.transport != OnboardingTransport.MULTIPART
+            or self.file_input.field in {"__proto__", "constructor", "prototype"}
+            or self.form_schema.get("properties", {}).get(self.file_input.field, {}).get("type") != "array"
+        ):
+            msg = "File input must name an array in a multipart form."
+            raise ValueError(msg)
         if self.file_name_field and (
             self.file_name_field in {"__proto__", "constructor", "prototype"}
             or self.file_name_field not in self.form_schema.get("properties", {})

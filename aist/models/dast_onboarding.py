@@ -60,6 +60,7 @@ class DastTargetOnboardingCommand(models.Model):
     wire_body = models.JSONField(default=dict)
     attachment = models.FileField(upload_to=onboarding_attachment_path, blank=True)
     attachment_sha256 = models.CharField(max_length=64, blank=True, default="")
+    attachment_content_type = models.CharField(max_length=255, blank=True, default="")
     state = models.CharField(max_length=16, choices=DastOnboardingCommandState.choices,
                              default=DastOnboardingCommandState.PENDING)
     error_code = models.CharField(max_length=64, blank=True, default="")

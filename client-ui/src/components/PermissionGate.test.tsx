@@ -59,3 +59,12 @@ describe("PermissionGate manage_access", () => {
     expect(screen.queryByText("Manage members")).toBeNull();
   });
 });
+
+describe("server-rendered resource decisions", () => {
+  it("withholds a command denied for this project without requiring portal auth context", () => {
+    const { rerender } = render(<PermissionGate action="operate_project" decision={false}><button>Cancel work</button></PermissionGate>);
+    expect(screen.queryByRole("button", { name: "Cancel work" })).toBeNull();
+    rerender(<PermissionGate action="operate_project" decision={true}><button>Cancel work</button></PermissionGate>);
+    expect(screen.getByRole("button", { name: "Cancel work" })).toBeTruthy();
+  });
+});

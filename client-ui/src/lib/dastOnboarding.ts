@@ -15,7 +15,8 @@ export interface OnboardingAction {
   method: "POST" | "PATCH" | "DELETE";
   href: string;
   input_key?: "values" | "";
-  transport?: "json" | "file";
+  transport?: "json" | "file" | "multipart";
+  file_input?: { field: string; label: string; file_name_field: string } | null;
   form_schema: RJSFSchema;
   ui_schema: UiSchema;
   confirmation: string;
@@ -60,7 +61,7 @@ export type OnboardingDecision = {
 };
 
 export const ONBOARDING_KIND = {
-  FORM: "form", TEXT: "text", CONVERSATION: "conversation", TABLE: "table", CHECKS: "checks", DIFF: "diff", FILE: "file",
+  FORM: "form", TEXT: "text", CONVERSATION: "conversation", TABLE: "table", CHECKS: "checks", DIFF: "diff", FILE: "file", MULTIPART: "multipart",
 } as const;
 export type OnboardingKind = typeof ONBOARDING_KIND[keyof typeof ONBOARDING_KIND];
 export const ONBOARDING_RENDERERS: ReadonlySet<string> = new Set(Object.values(ONBOARDING_KIND));
@@ -83,7 +84,7 @@ export function unsupportedOnboardingRequirements(document: OnboardingDocument):
     ...(document.contract_version === 1 ? [] : [`contract:${document.contract_version}`]),
     ...document.required_renderers.filter((kind) => !ONBOARDING_RENDERERS.has(kind)),
     ...document.blocks.filter((block) => block.required && !ONBOARDING_RENDERERS.has(block.kind)).map((block) => block.kind),
-    ...document.actions.filter((action) => action.transport && !["json", "file"].includes(action.transport))
+    ...document.actions.filter((action) => action.transport && !["json", "file", "multipart"].includes(action.transport))
       .map((action) => `transport:${action.transport}`),
   ])];
 }

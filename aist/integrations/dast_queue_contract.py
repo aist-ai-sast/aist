@@ -18,7 +18,7 @@ anything here parses a byte.
 
 The invariant that follows: only an address may refuse. A value longer than expected, a list with
 more entries than expected, a ``null`` where text was expected -- each costs that value and never
-the row it sits on, and an unknown key is dropped rather than refused. That is what keeps an
+the row it sits on, and additive display members are preserved. That is what keeps an
 additive contract change on the gateway side from breaking this page.
 
 Three refusals here are load-bearing rather than hygienic:
@@ -275,12 +275,21 @@ def _each(
     return kept, dropped
 
 
-class EnumValueSerializer(serializers.Serializer):
+class ProviderDocumentSerializer(serializers.Serializer):
+
+    """Keep additive display data; declared fields still pass their boundary checks."""
+
+    def to_internal_value(self, data: Any) -> dict[str, Any]:
+        validated = super().to_internal_value(data)
+        return {**{key: value for key, value in data.items() if key not in self.fields}, **validated}
+
+
+class EnumValueSerializer(ProviderDocumentSerializer):
     id = _text(MAX_ID)
     title = _text(512)
 
 
-class ActionFieldSerializer(serializers.Serializer):
+class ActionFieldSerializer(ProviderDocumentSerializer):
 
     """One control a form offers, exactly as the gateway described it."""
 
@@ -304,7 +313,7 @@ class ActionFieldSerializer(serializers.Serializer):
         return attrs
 
 
-class AffordanceSerializer(serializers.Serializer):
+class AffordanceSerializer(ProviderDocumentSerializer):
 
     """What may be done to one item, with the address and the exact fields it takes."""
 
@@ -319,7 +328,7 @@ class AffordanceSerializer(serializers.Serializer):
         return value[:MAX_FIELDS_PER_ACTION]
 
 
-class VocabularyEntrySerializer(serializers.Serializer):
+class VocabularyEntrySerializer(ProviderDocumentSerializer):
 
     """One id's wording: how it reads, what it means, and which generic icon stands for it."""
 
@@ -331,7 +340,7 @@ class VocabularyEntrySerializer(serializers.Serializer):
     group = _text(32)
 
 
-class ClientHintsSerializer(serializers.Serializer):
+class ClientHintsSerializer(ProviderDocumentSerializer):
 
     """
     How often the gateway wants to be asked, and how big a page it will serve.
@@ -350,7 +359,7 @@ class ClientHintsSerializer(serializers.Serializer):
         return attrs
 
 
-class ExecutionFactsSerializer(serializers.Serializer):
+class ExecutionFactsSerializer(ProviderDocumentSerializer):
     claim_statuses = _values(32)
     parallel_contracts = _values(32)
     serial_note = _text(4096)
@@ -358,11 +367,11 @@ class ExecutionFactsSerializer(serializers.Serializer):
     session_capacity = _count()
 
 
-class MutationEnvelopeSerializer(serializers.Serializer):
+class MutationEnvelopeSerializer(ProviderDocumentSerializer):
     fields = ActionFieldSerializer(many=True, required=False, default=list)
 
 
-class ActionCatalogEntrySerializer(serializers.Serializer):
+class ActionCatalogEntrySerializer(ProviderDocumentSerializer):
     title = _text(256)
     verb = _text(256)
     short_verb = _text(64)
@@ -371,7 +380,7 @@ class ActionCatalogEntrySerializer(serializers.Serializer):
     effect = _text(8192)
 
 
-class QueueDescriptorSerializer(serializers.Serializer):
+class QueueDescriptorSerializer(ProviderDocumentSerializer):
 
     """The run's description of its own queue."""
 
@@ -406,7 +415,7 @@ class QueueDescriptorSerializer(serializers.Serializer):
         return value
 
 
-class WorkSubjectSerializer(serializers.Serializer):
+class WorkSubjectSerializer(ProviderDocumentSerializer):
 
     """A result this work owes, recorded, or was raised from."""
 
@@ -418,7 +427,7 @@ class WorkSubjectSerializer(serializers.Serializer):
     conclusion = _text(8192)
 
 
-class QueueItemSerializer(serializers.Serializer):
+class QueueItemSerializer(ProviderDocumentSerializer):
 
     """One queue row: a job, work the run owes, a pause, or a lead it would not admit."""
 
@@ -478,7 +487,7 @@ class QueueItemSerializer(serializers.Serializer):
         return kept
 
 
-class QueueReceiptSerializer(serializers.Serializer):
+class QueueReceiptSerializer(ProviderDocumentSerializer):
 
     """One operator command as the run recorded it."""
 
@@ -493,13 +502,13 @@ class QueueReceiptSerializer(serializers.Serializer):
     status = _text(MAX_ID)
 
 
-class QueueCountsSerializer(serializers.Serializer):
+class QueueCountsSerializer(ProviderDocumentSerializer):
     by_status = serializers.DictField(child=serializers.IntegerField(min_value=0), required=False, default=dict)
     planned = _count()
     total = _count()
 
 
-class HandoffSerializer(serializers.Serializer):
+class HandoffSerializer(ProviderDocumentSerializer):
     handoff_id = _text(MAX_ID)
     state = _text(MAX_ID)
     reserved_run = _text(MAX_ID)
@@ -507,7 +516,7 @@ class HandoffSerializer(serializers.Serializer):
     blocked_reason = _text()
 
 
-class QueuePageSerializer(serializers.Serializer):
+class QueuePageSerializer(ProviderDocumentSerializer):
 
     """One page of the queue."""
 
@@ -544,7 +553,7 @@ class QueuePageSerializer(serializers.Serializer):
         return value[:MAX_HISTORY_ROWS]
 
 
-class QueueRefusalSerializer(serializers.Serializer):
+class QueueRefusalSerializer(ProviderDocumentSerializer):
 
     """A typed refusal, kept whole so a form can point at the field that caused it."""
 

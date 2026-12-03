@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { applyPatch, compare } from "fast-json-patch";
 import type {
   OnboardingAction,
@@ -6,11 +8,16 @@ import type {
 } from "../../lib/dastOnboarding";
 import { unsupportedOnboardingRequirements } from "../../lib/dastOnboarding";
 import { SchemaEditor } from "./forms";
+import {
+  AttachmentForm,
+  DraftAttachments,
+  type DraftAttachment,
+} from "./attachment";
 
 export type SendAction = (
   action: OnboardingAction,
   values: Record<string, unknown>,
-  file?: File,
+  file?: File | File[],
 ) => Promise<void>;
 export type ChatAction = { action: OnboardingAction; field: string };
 
@@ -104,6 +111,7 @@ function blockNode(block: OnboardingBlock, value: unknown): HTMLElement {
 }
 
 type FormDraft = {
+  attachments: DraftAttachment[];
   baseline: Record<string, unknown>;
   values: Record<string, unknown>;
 };
@@ -111,8 +119,9 @@ type FormDraft = {
 class ActionForm {
   readonly root: HTMLElement;
   private editor: SchemaEditor;
+  private attachments: DraftAttachment[];
+  private attachmentRoot?: Root;
   private confirmed = element("input");
-  private file = element("input");
   private submit = element("button", undefined, "btn btn-primary");
   private error = element("p", "", "text-danger");
   private pending = false;
@@ -132,6 +141,7 @@ class ActionForm {
     draft?: FormDraft,
   ) {
     this.action = action;
+    this.attachments = draft?.attachments ?? [];
     this.digest = digest;
     this.schemaKey = ActionForm.signature(action);
     this.root = element(
@@ -148,20 +158,24 @@ class ActionForm {
     const host = element("div");
     form.append(host);
     host.hidden = action.input_key === "";
-    this.editor = new SchemaEditor(host, action.form_schema, action.ui_schema);
+    this.editor = new SchemaEditor(
+      host,
+      action.form_schema,
+      action.ui_schema,
+      undefined,
+      action.file_input?.field,
+    );
+    if (action.file_input) {
+      const attachmentHost = element("div");
+      form.append(attachmentHost);
+      this.attachmentRoot = createRoot(attachmentHost);
+    }
     void this.editor.ready.then(() => {
       if (this.destroyed) return;
       this.baseline = structuredClone(this.editor.value());
       if (draft) this.restoreDraft(draft);
       this.updateControls();
     });
-    this.file.type = "file";
-    if (action.transport === "file") {
-      this.file.required = true;
-      const label = element("label", "Resource file");
-      label.append(this.file);
-      form.append(label);
-    }
     this.confirmed.type = "checkbox";
     if (action.confirmation) {
       const label = element("label", undefined, "dast-confirmation");
@@ -186,13 +200,14 @@ class ActionForm {
       )
         return;
       await this.editor.ready;
-      if (this.action.transport === "file" && !this.file.reportValidity()) return;
-      const file = this.file.files?.[0];
+      if (this.action.file_input)
+        this.editor.setValue({
+          ...this.editor.value(),
+          [this.action.file_input.field]: this.attachments.map(
+            (item) => item.values,
+          ),
+        });
       const values = this.editor.value();
-      if (file && this.action.file_name_field) {
-        values[this.action.file_name_field] = file.name;
-        this.editor.setValue(values);
-      }
       if (!this.editor.valid()) {
         this.error.textContent = this.editor.validationMessages().join(" ");
         return;
@@ -201,10 +216,16 @@ class ActionForm {
       this.submit.disabled = true;
       this.error.textContent = "";
       try {
-        await send(this.action, values, file);
+        await send(
+          this.action,
+          values,
+          this.action.transport === "multipart"
+            ? this.attachments.map((item) => item.file)
+            : undefined,
+        );
+        this.attachments = [];
         this.baseline = structuredClone(values);
         this.confirmed.checked = false;
-        this.file.value = "";
       } catch (error) {
         this.error.textContent =
           error instanceof Error
@@ -281,6 +302,39 @@ class ActionForm {
     this.updateControls();
   }
   private updateControls(): void {
+    const input = this.action.file_input;
+    if (this.attachmentRoot && input) {
+      const schema = this.action.form_schema;
+      const items = schema.properties?.[input.field]?.items;
+      this.attachmentRoot.render(
+        createElement(DraftAttachments, {
+          action: {
+            ...this.action,
+            label: input.label,
+            transport: "file",
+            file_name_field: input.file_name_field,
+            form_schema: {
+              ...items,
+              $defs: schema.$defs,
+              definitions: schema.definitions,
+            },
+            ui_schema: this.action.ui_schema[input.field]?.items ?? {},
+          },
+          digest: this.digest,
+          disabled:
+            this.disabled || this.pending || Boolean(this.unresolvedDraft),
+          items: this.attachments,
+          onChange: (attachments) => {
+            this.attachments = attachments;
+            this.editor.setValue({
+              ...this.editor.value(),
+              [input.field]: attachments.map((item) => item.values),
+            });
+            this.updateControls();
+          },
+        }),
+      );
+    }
     this.submit.disabled =
       this.disabled ||
       this.pending ||
@@ -288,7 +342,6 @@ class ActionForm {
       Boolean(this.unresolvedDraft) ||
       Boolean(this.action.confirmation && !this.confirmed.checked);
     this.confirmed.disabled = this.disabled || this.pending;
-    this.file.disabled = this.pending;
   }
   static signature(action: OnboardingAction): string {
     return JSON.stringify([
@@ -298,6 +351,7 @@ class ActionForm {
       action.confirmation,
       action.label,
       action.collapsed,
+      action.file_input,
     ]);
   }
   draft(): FormDraft | undefined {
@@ -306,6 +360,7 @@ class ActionForm {
       (this.baseline
         ? {
             baseline: this.baseline,
+            attachments: this.attachments,
             values: structuredClone(this.editor.value()),
           }
         : undefined)
@@ -313,13 +368,14 @@ class ActionForm {
   }
   destroy(): void {
     this.destroyed = true;
+    this.attachmentRoot?.unmount();
     this.editor.destroy();
     this.root.remove();
   }
 }
 
 export class DocumentView {
-  private forms = new Map<string, ActionForm>();
+  private forms = new Map<string, ActionForm | AttachmentForm>();
   private blocks = element("div");
   private actions = element("div");
   private warning = element("p", "", "alert alert-warning");
@@ -374,17 +430,24 @@ export class DocumentView {
     for (const action of actions) {
       let form = this.forms.get(action.id);
       const signature = ActionForm.signature(action);
-      if (!form || form.schemaKey !== signature) {
+      if (
+        !form ||
+        (form.schemaKey !== signature &&
+          !(form instanceof AttachmentForm && action.transport === "file"))
+      ) {
         const draft = form?.draft();
         const opened =
           form?.root instanceof HTMLDetailsElement ? form.root.open : undefined;
         form?.destroy();
-        form = new ActionForm(
-          action,
-          document.descriptor_digest,
-          this.send,
-          action.confirmation ? undefined : draft,
-        );
+        form =
+          action.transport === "file"
+            ? new AttachmentForm(action, this.send, signature)
+            : new ActionForm(
+                action,
+                document.descriptor_digest,
+                this.send,
+                action.confirmation ? undefined : draft,
+              );
         if (opened !== undefined && form.root instanceof HTMLDetailsElement)
           form.root.open = opened;
         this.forms.set(action.id, form);
@@ -406,9 +469,7 @@ export class DocumentView {
   openAttachment(): void {
     for (const form of this.forms.values())
       if (form.action.transport === "file") {
-        if (form.root instanceof HTMLDetailsElement) form.root.open = true;
-        form.root.scrollIntoView({ block: "nearest" });
-        form.root.querySelector<HTMLInputElement>("input[type=file]")?.click();
+        if (form instanceof AttachmentForm) form.open();
         return;
       }
   }

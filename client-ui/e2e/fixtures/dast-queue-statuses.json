@@ -1,0 +1,90 @@
+[
+  {
+    "id": "pending",
+    "label": "Pending",
+    "help": "Queued and unclaimed. The row's wait reason says what it is waiting for.",
+    "icon": "clock",
+    "severity": "",
+    "group": "open"
+  },
+  {
+    "id": "running",
+    "label": "Running",
+    "help": "Handed out to a session that holds its claim.",
+    "icon": "play",
+    "severity": "",
+    "group": "open"
+  },
+  {
+    "id": "waiting",
+    "label": "Waiting",
+    "help": "Holding its claim while the host supervises a registered experiment.",
+    "icon": "hourglass",
+    "severity": "",
+    "group": "open"
+  },
+  {
+    "id": "publication_pending",
+    "label": "Publishing",
+    "help": "Holding its claim while an accepted result is written down.",
+    "icon": "upload",
+    "severity": "",
+    "group": "open"
+  },
+  {
+    "id": "completed",
+    "label": "Completed",
+    "help": "Finished, and its result taken by the run.",
+    "icon": "check",
+    "severity": "",
+    "group": "settled"
+  },
+  {
+    "id": "failed",
+    "label": "Failed",
+    "help": "The attempt failed. The run may hand it out again unless its effects need reconciling.",
+    "icon": "x",
+    "severity": "bad",
+    "group": "settled"
+  },
+  {
+    "id": "cancelled",
+    "label": "Cancelled",
+    "help": "Withdrawn by an operator. The run counts it as not covered and invents no verdict.",
+    "icon": "ban",
+    "severity": "attention",
+    "group": "settled"
+  },
+  {
+    "id": "delayed",
+    "label": "Deferred",
+    "help": "Offered to the next compatible run. This run counts it as not covered.",
+    "icon": "forward",
+    "severity": "attention",
+    "group": "settled"
+  },
+  {
+    "id": "active",
+    "label": "Active",
+    "help": "A pause an operator placed. No new work is handed out while it stands.",
+    "icon": "pause",
+    "severity": "attention",
+    "group": "open"
+  },
+  {
+    "id": "released",
+    "label": "Released",
+    "help": "A pause that has been lifted.",
+    "icon": "check",
+    "severity": "",
+    "group": "settled"
+  },
+  {
+    "id": "admission-rejected",
+    "label": "Retained lead",
+    "help": "A lead the run would not admit. An edit that answers the refusal admits it.",
+    "icon": "bulb",
+    "severity": "attention",
+    "group": "open"
+  }
+]

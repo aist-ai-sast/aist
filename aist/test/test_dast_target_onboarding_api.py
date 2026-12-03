@@ -18,6 +18,7 @@ from django.urls import reverse
 from django.utils import timezone
 from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product_Type_Member, Role
+from requests_toolbelt.multipart.decoder import MultipartDecoder
 from rest_framework.test import APIClient
 
 from aist.api.throttling import SharedScopedRateThrottle
@@ -200,6 +201,57 @@ class TargetOnboardingAPITests(AISTApiBase):
             self.assertEqual(command.state, DastOnboardingCommandState.ACCEPTED)
             self.assertEqual(submit().status_code, 202)
             self.assertEqual(DastTargetOnboardingCommand.objects.count(), 1)
+
+    def test_initial_attachments_share_one_durable_request_and_survive_delivery_retry(self):
+        payload = document()
+        payload["actions"][0].update(
+            transport="multipart", file_input={"field": "materials", "label": "Add material", "file_name_field": "name"},
+            form_schema={"type": "object", "properties": {
+                "materials": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}}}},
+            }},
+        )
+        self.task.document = asdict(normalise_document(payload))
+        self.task.save()
+        decision = {"request_id": str(uuid.uuid4()), "action": "create",
+                    "descriptor_digest": self.task.document["descriptor_digest"], "context": {},
+                    "values": {"materials": [{"name": "guide.txt"}, {"name": "access.json"}]}}
+        contents = [b"public guide", b'{"reader":{"password":"test-only-value"}}']
+        with tempfile.TemporaryDirectory() as directory, self.settings(MEDIA_ROOT=directory):
+            def submit(values=contents):
+                return self.client.post(self.task_url, {
+                    "command": json.dumps(decision),
+                    "attachments": [SimpleUploadedFile(str(index), value) for index, value in enumerate(values)],
+                }, format="multipart")
+
+            self.assertEqual(submit().status_code, 202)
+            self.assertEqual(submit().status_code, 202)
+            self.assertEqual(submit([b"changed", contents[1]]).status_code, 409)
+            command = self.task.commands.get()
+            stored_path = command.attachment.name
+            sent = []
+
+            def receive(**kwargs):
+                with kwargs["attachment"].open("rb") as source:
+                    encoded = source.read()
+                sent.append(encoded)
+                parts = MultipartDecoder(encoded, kwargs["attachment_content_type"]).parts
+                self.assertEqual(json.loads(parts[0].content)["values"], decision["values"])
+                self.assertEqual([part.content for part in parts[1:]], contents)
+                if len(sent) == 1:
+                    msg = "NETWORK_ERROR"
+                    raise DastGatewayClientError(msg, retryable=True)
+                return self.remote_view()
+
+            self.remote.onboarding_command.side_effect = receive
+            process_task(self.task.pk, client_context_factory=self.client_context)
+            command.refresh_from_db()
+            self.assertEqual(command.state, DastOnboardingCommandState.PENDING)
+            self.assertTrue(command.attachment.storage.exists(stored_path))
+            with self.captureOnCommitCallbacks(execute=True):
+                process_task(self.task.pk, client_context_factory=self.client_context)
+            self.assertEqual(sent[0], sent[1])
+            self.assertFalse(command.attachment.storage.exists(stored_path))
+            self.assertEqual(self.task.commands.count(), 1)
 
     def test_cleanup_recovers_lost_callback_without_removing_pending_uploads(self):
         with tempfile.TemporaryDirectory() as directory, self.settings(MEDIA_ROOT=directory):

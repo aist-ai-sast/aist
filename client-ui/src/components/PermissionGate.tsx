@@ -8,6 +8,8 @@ type PermissionGateProps = {
   loadingFallback?: ReactNode;
   children: ReactNode;
   organizationId?: number;
+  /** Resource-scoped decision supplied by the server-rendered admin page. */
+  decision?: boolean;
 };
 
 const actionMap: Record<PermissionAction, (perms: ReturnType<typeof usePermissions>) => boolean> = {
@@ -18,7 +20,7 @@ const actionMap: Record<PermissionAction, (perms: ReturnType<typeof usePermissio
   manage_access: (perms) => perms.canManageAccess,
 };
 
-export default function PermissionGate({
+function ProfilePermissionGate({
   action,
   fallback = null,
   loadingFallback = null,
@@ -28,4 +30,9 @@ export default function PermissionGate({
   const perms = usePermissions(organizationId);
   if (perms.isLoading) return <>{loadingFallback}</>;
   return actionMap[action](perms) ? <>{children}</> : <>{fallback}</>;
+}
+
+export default function PermissionGate(props: PermissionGateProps) {
+  if (props.decision !== undefined) return <>{props.decision ? props.children : props.fallback ?? null}</>;
+  return <ProfilePermissionGate {...props} />;
 }

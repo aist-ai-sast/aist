@@ -50,10 +50,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: One snapshot holds the whole queue, and the gateway caps a page at 500 rows. Filtering then
-#: happens in the page the operator is looking at, so changing a filter costs no round trip and the
-#: counts stay the gateway's own.
-SNAPSHOT_PAGE_LIMIT = 500
+#: Fetch bounded pages through the existing gateway transport. Snapshot aggregation preserves
+#: provider counts and presentation; it does not derive workflow facts from the rows.
+SNAPSHOT_PAGE_LIMIT = 100
 
 #: How old a snapshot may be before a read asks for a fresh one. The gateway states its own cadence
 #: in the descriptor; this is the fallback for a pipeline whose descriptor has never been read.
@@ -389,15 +388,14 @@ def refresh_snapshot(pipeline: AISTPipeline) -> DastQueueSnapshot:
     """
     Read the run's queue and store what it said. Runs on a worker.
 
-    The whole queue is taken in one page, so the page an operator is looking at can filter, count
-    and search without another round trip.
+    The provider's opaque continuations deliver one captured read while its live queue keeps
+    changing. The next refresh starts a fresh read, including work discovered in the meantime.
     """
     run_id = _run_id(pipeline)
     integration = _integration(pipeline)
-    if not run_id or integration is None:
-        return _store_unavailable(pipeline, run_id, _no_run(pipeline))
-
     snapshot = _snapshot(pipeline)
+    if not run_id or integration is None:
+        return _store_unavailable(pipeline, run_id, _no_run(pipeline), snapshot=snapshot)
     known_etag = snapshot.etag if snapshot is not None and snapshot.run_id == run_id else ""
     try:
         read = _read_from_gateway(integration, pipeline, run_id, known_etag, snapshot)
@@ -405,24 +403,25 @@ def refresh_snapshot(pipeline: AISTPipeline) -> DastQueueSnapshot:
         if exc.code in UNAVAILABLE_CODES:
             return _store_unavailable(pipeline, run_id, QueueUnavailable(
                 exc.code, "This run's queue is no longer available to AIST.",
-            ))
+            ), snapshot=snapshot)
         logger.warning("DAST queue refresh failed for pipeline %s: %s", pipeline.id, exc.code)
         raise DastQueueError(exc.code) from exc
     except DastQueueContractError as exc:
         logger.warning("DAST queue payload refused for pipeline %s: %s", pipeline.id, exc.code)
         return _store_unavailable(
             pipeline, run_id,
-            QueueUnavailable(exc.code, "The gateway sent a queue this build will not render."),
+            QueueUnavailable(exc.code, "The gateway sent a queue this build will not render."), snapshot=snapshot,
         )
 
     if read is None:
         # Unchanged since the stored entity-tag: the snapshot is still what the queue says.
-        DastQueueSnapshot.objects.filter(pipeline=pipeline).update(fetched_at=timezone.now())
+        DastQueueSnapshot.objects.filter(pk=snapshot.pk, updated=snapshot.updated).update(
+            fetched_at=timezone.now(), updated=timezone.now(),
+        )
         return _snapshot(pipeline)
     page, descriptor, etag = read
-    stored, _created = DastQueueSnapshot.objects.update_or_create(
-        pipeline=pipeline,
-        defaults={
+    return _publish_snapshot(
+        pipeline, snapshot, {
             "run_id": run_id,
             "descriptor": descriptor,
             "page": page,
@@ -434,11 +433,21 @@ def refresh_snapshot(pipeline: AISTPipeline) -> DastQueueSnapshot:
             "fetched_at": timezone.now(),
         },
     )
-    return stored
+
+
+def _publish_snapshot(pipeline, observed, values):
+    """Publish only if nobody replaced the snapshot while this worker was reading over HTTP."""
+    if observed is None:
+        stored, _created = DastQueueSnapshot.objects.get_or_create(pipeline=pipeline, defaults=values)
+        return stored
+    DastQueueSnapshot.objects.filter(pk=observed.pk, updated=observed.updated).update(
+        **values, updated=timezone.now(),
+    )
+    return _snapshot(pipeline)
 
 
 def _read_from_gateway(integration, pipeline, run_id, known_etag, snapshot):
-    """One page of the queue and the descriptor it renders with, or nothing when unchanged."""
+    """The queue's pages and their descriptor, or nothing when the stored representation is current."""
     with scoped_dast_gateway_client(integration, execution_id=f"queue-{pipeline.id}") as client:
         document = client.queue_page(
             run_id, offset=0, limit=SNAPSHOT_PAGE_LIMIT, include_planned=True, etag=known_etag,
@@ -447,7 +456,33 @@ def _read_from_gateway(integration, pipeline, run_id, known_etag, snapshot):
             return None
         page = normalise_page(document.payload)
         descriptor = _descriptor(client, run_id, page.get("descriptor_digest", ""), snapshot)
-        return page, descriptor, document.etag
+        paginated = bool(page.get("next_page"))
+        _append_pages(client, run_id, page)
+        # A first-page ETag cannot validate the other pages: sessions can change without a new
+        # ledger revision, and the provider correctly hashes only the representation it served.
+        return page, descriptor, "" if paginated else document.etag
+
+
+def _append_pages(client, run_id: str, page: dict[str, Any]) -> None:
+    """Follow a provider-owned read; do not combine independently sampled offset pages."""
+    previous_offset = 0
+    while page.get("next_page"):
+        offset = page["next_offset"]
+        if offset is None or not previous_offset < offset < page["total"]:
+            code = "QUEUE_PAGE_INVALID"
+            raise DastQueueError(code, "The gateway returned a non-advancing page offset.")
+        document = client.queue_continuation(run_id, page["next_page"])
+        following = normalise_page(document.payload)
+        if any(following[key] != page[key] for key in ("run_id", "revision", "descriptor_digest", "total")):
+            code = "QUEUE_READ_INVALID"
+            raise DastQueueError(code, "The provider continuation does not belong to this read.")
+        page["items"].extend(following["items"])
+        page["history"].extend(following["history"])
+        page["dropped_rows"] += following["dropped_rows"]
+        page["dropped_ids"].extend(following["dropped_ids"])
+        page["next_offset"] = following["next_offset"]
+        page["next_page"] = following.get("next_page")
+        previous_offset = offset
 
 
 def _descriptor(client, run_id: str, digest: str, snapshot: DastQueueSnapshot | None) -> dict[str, Any]:
@@ -457,10 +492,9 @@ def _descriptor(client, run_id: str, digest: str, snapshot: DastQueueSnapshot | 
     return normalise_descriptor(client.queue_descriptor(run_id).payload)
 
 
-def _store_unavailable(pipeline: AISTPipeline, run_id: str, reason: QueueUnavailable) -> DastQueueSnapshot:
-    stored, _created = DastQueueSnapshot.objects.update_or_create(
-        pipeline=pipeline,
-        defaults={
+def _store_unavailable(pipeline: AISTPipeline, run_id: str, reason: QueueUnavailable, *, snapshot) -> DastQueueSnapshot:
+    return _publish_snapshot(
+        pipeline, snapshot, {
             "run_id": run_id,
             "descriptor": {},
             "page": {},
@@ -472,7 +506,6 @@ def _store_unavailable(pipeline: AISTPipeline, run_id: str, reason: QueueUnavail
             "fetched_at": timezone.now(),
         },
     )
-    return stored
 
 
 def apply_command(
