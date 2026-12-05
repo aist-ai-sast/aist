@@ -77,10 +77,52 @@
   display: block;
 }
 .dast-session small {
-  margin-top: 5px;
+  margin-top: 0;
   font-weight: 400;
   color: var(--color-text-muted);
 }
+.dast-session-select {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.dast-session-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  min-height: 28px;
+}
+.dast-session-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-muted);
+}
+.dast-session-delete:hover:not(:disabled),
+.dast-session-delete:focus-visible {
+  color: var(--color-panel-red);
+  background: var(--color-severity-critical-bg);
+}
+.dast-session-select:focus-visible,
+.dast-session-delete:focus-visible {
+  outline: 2px solid var(--color-dd-interactive-700);
+  outline-offset: 2px;
+}
+.dast-session-delete:disabled { opacity: .45; cursor: default; }
 .dast-session.active {
   background: var(--color-dd-interactive-50);
   color: var(--color-dd-interactive-700);

@@ -4,15 +4,20 @@ import { build } from "vite";
 import type { SchemaEditor } from "../src/admin/dast/forms";
 import type { DocumentView } from "../src/admin/dast/document";
 import type { OnboardingDocument } from "../src/lib/dastOnboarding";
+import type { Conversation, Task } from "../src/admin/dast/session";
+import type { ProjectDast } from "../src/admin/dast/index";
 
 declare global {
   interface Window {
     AdminDastRendering: {
       SchemaEditor: typeof SchemaEditor;
       DocumentView: typeof DocumentView;
+      Conversation: typeof Conversation;
+      ProjectDast: typeof ProjectDast;
     };
     schemaEditor: SchemaEditor;
     documentView: DocumentView;
+    conversation: Conversation;
     submitted: Record<string, unknown>[];
     providerExecuted?: boolean;
   }
@@ -40,6 +45,153 @@ test.beforeAll(async () => {
     .filter((output) => output.type === "chunk")
     .map((output) => output.code)
     .join("\n");
+});
+
+test("research progress updates in place, preserves reading position and keeps provider text inert", async ({ page }) => {
+  await page.evaluate(() => {
+    const task: Task = {
+      id: "task", integration: 1, provider_revision: 1, provider_state: "researching",
+      error_code: "", created: new Date().toISOString(), fetched_at: null,
+      document: {
+        contract_version: 1, descriptor_digest: "progress", title: "Research", description: "",
+        required_renderers: ["conversation"],
+        blocks: [{ id: "conversation", kind: "conversation", title: "Conversation", data_key: "messages" }],
+        data: { messages: [
+          { id: "history", author: "dast", body: "Existing research.\n\n".repeat(60), created_at: new Date().toISOString() },
+          { id: "turn", author: "dast", body: "", created_at: new Date().toISOString(),
+            progress: { text: "Inspecting the repository", completed_at: null } },
+        ] },
+        actions: [{ id: "message", label: "Send", method: "POST", href: "message", after_block: "conversation",
+          input_key: "values", form_schema: { type: "object", required: ["body"], properties: { body: { type: "string" } } },
+          ui_schema: { body: { "ui:widget": "textarea" } } }],
+      },
+    };
+    window.conversation = new window.AdminDastRendering.Conversation(task, async () => undefined);
+    window.conversation.chat.style.cssText = "display:block;height:420px;width:600px";
+    document.getElementById("form")!.append(window.conversation.chat, window.conversation.documentRoot);
+    window.conversation.update(task, true);
+  });
+  const progress = page.locator("deep-chat details.dast-research");
+  await expect(progress).toHaveCount(1);
+  await progress.locator("summary").click();
+  const input = page.locator('deep-chat [contenteditable="true"]');
+  await input.fill("Keep this unsent reply");
+  await page.locator("deep-chat #messages").evaluate((node) => { node.scrollTop = 0; });
+  await page.evaluate(() => {
+    const task = window.conversation.task;
+    for (let index = 0; index < 20; index++) {
+      (task.document as OnboardingDocument).data.messages[1].progress.text = `Observation ${index}: <img src=x onerror=alert(1)>`;
+      window.conversation.update(task, true);
+    }
+  });
+  await expect(progress).toHaveCount(1);
+  await expect(progress).toHaveAttribute("open", "");
+  await expect(progress).toContainText("Observation 19");
+  await expect(progress.locator("img")).toHaveCount(0);
+  await expect(input).toHaveText("Keep this unsent reply");
+  expect(await page.locator("deep-chat #messages").evaluate((node) => node.scrollTop)).toBe(0);
+  await page.evaluate(() => {
+    const task = window.conversation.task;
+    const message = (task.document as OnboardingDocument).data.messages[1];
+    message.body = "Research completed. Please review the proposal.";
+    message.progress.completed_at = Date.now() / 1000;
+    window.conversation.update(task, true);
+    window.conversation.update(task, true);
+  });
+  await expect(progress).toContainText("Research progress");
+  await expect(progress.locator(".spinner")).toHaveCount(0);
+  await expect(page.getByText("Research completed. Please review the proposal.", { exact: true })).toHaveCount(1);
+  await page.evaluate(() => {
+    const body = "Keep ![image](https://example.test/image) and \\literal text";
+    window.conversation.chat.addMessage({ role: "user", text: body }, true);
+    const task = window.conversation.task;
+    (task.document as OnboardingDocument).data.messages.push({
+      id: "reply", author: "operator", body, created_at: new Date().toISOString(),
+    });
+    window.conversation.update(task, true);
+    window.conversation.update(task, true);
+  });
+  expect(await page.evaluate(() => window.conversation.chat.getMessages().filter((m) => m.role === "user").length)).toBe(1);
+});
+
+test("task card deletion confirms, retries the same command and waits for the provider", async ({ page }) => {
+  await page.route("http://localhost/", (route) => route.fulfill({ contentType: "text/html", body: "<main></main>" }));
+  await page.goto("http://localhost/");
+  await page.addScriptTag({ content: renderer });
+  await page.route("**/integrations/", (route) => route.fulfill({ json: [] }));
+  const requests: { request_id: string; action: string }[] = [];
+  await page.route("**/tasks/*", (route) => {
+    const request = route.request().postDataJSON();
+    expect(route.request().method()).toBe(request.action === "delete" ? "DELETE" : "POST");
+    requests.push(request);
+    return requests.length < 3 ? route.abort("connectionfailed") : route.fulfill({
+      json: { request_id: request.request_id, state: "accepted", error_code: "" },
+    });
+  });
+  await page.evaluate(() => {
+    window.htmx = { process: () => undefined, trigger: () => undefined, remove: (node) => node.remove() };
+    window.aistEnhanceSelect = () => undefined;
+    const modal = document.createElement("dialog");
+    const root = document.createElement("section");
+    for (const name of ["poll", "receipt", "create", "bindings-button", "add-binding", "conversation", "bindings",
+      "chat-host", "document", "title", "state", "connection", "fetched", "binding-results", "chat-status",
+      "error", "project-name", "sessions", "binding-list", "binding-editor", "delivery"])
+      root.insertAdjacentHTML("beforeend", `<div data-dast="${name}"></div>`);
+    root.insertAdjacentHTML("beforeend", '<select data-dast="instance"></select>');
+    Object.assign(root.dataset, { projectUrl: "/projects/0/onboarding/", integrationsUrl: "/integrations/",
+      bindingsUrl: "/projects/0/bindings/", catalogUrl: "/catalog/", bindingDetailUrl: "/bindings/0/",
+      taskUrl: "/tasks/00000000-0000-0000-0000-000000000001",
+      receiptUrl: "/receipts/00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002" });
+    modal.append(root); document.body.append(modal); modal.showModal();
+    new window.AdminDastRendering.ProjectDast(root, modal);
+    modal.dispatchEvent(new CustomEvent("aist:project-open", { detail: { projectId: 1, organizationId: 1, name: "Example" } }));
+    root.hidden = false;
+    const task: Task = {
+      id: "task", provider_task_id: "remote", provider_state: "researching", provider_revision: 1,
+      integration: 1, created: new Date().toISOString(), fetched_at: null, error_code: "",
+      document: { contract_version: 1, descriptor_digest: "deletion", title: "API investigation", description: "",
+        blocks: [{ id: "conversation", kind: "conversation", title: "Conversation", data_key: "messages" }],
+        data: { messages: [] }, required_renderers: ["conversation"], actions: [{
+          id: "delete", label: "Delete task", method: "DELETE", href: "/onboarding/tasks/remote", input_key: "",
+          form_schema: { type: "object" }, ui_schema: {}, context: { expected_revision: 1 },
+        }, {
+          id: "message", label: "Send", method: "POST", href: "/onboarding/tasks/remote/messages",
+          after_block: "conversation", input_key: "values",
+          form_schema: { type: "object", required: ["body"], properties: { body: { type: "string" } } },
+          ui_schema: { body: { "ui:widget": "textarea" } },
+        }] },
+    };
+    document.dispatchEvent(new CustomEvent("htmx:afterRequest", { detail: {
+      elt: root.querySelector('[data-dast="poll"]'), xhr: { status: 200, responseURL: "", responseText: JSON.stringify([task]) },
+    } }));
+  });
+  const remove = page.getByRole("button", { name: "Delete onboarding task: API investigation" });
+  await remove.click();
+  await expect(page.getByText("Delete onboarding task?", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Keep task", exact: true }).click();
+  expect(requests).toHaveLength(0);
+  const input = page.locator('deep-chat [contenteditable="true"]');
+  await input.fill("Check the staging API");
+  await input.press("Enter");
+  await expect.poll(() => requests.length).toBe(1);
+  await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(1);
+  await remove.click();
+  await page.getByRole("button", { name: "Stop and delete", exact: true }).click();
+  await expect(page.getByText("Deleting…", { exact: true })).toBeVisible();
+  await expect(remove).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(2);
+  await page.getByRole("button", { name: "Retry delivery", exact: true }).last().click();
+  await expect.poll(() => requests.length).toBe(3);
+  expect(requests[2]).toEqual(requests[1]);
+  await expect(page.getByText("API investigation", { exact: true }).first()).toBeVisible();
+  await page.evaluate(() => {
+    document.dispatchEvent(new CustomEvent("htmx:afterRequest", { detail: {
+      elt: document.querySelector('[data-dast="poll"]'), xhr: { status: 200, responseURL: "", responseText: "[]" },
+    } }));
+  });
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-dast="title"]')).toHaveText("Target onboarding");
 });
 test.beforeEach(async ({ page }) => {
   await page.setContent('<main id="form"></main>');

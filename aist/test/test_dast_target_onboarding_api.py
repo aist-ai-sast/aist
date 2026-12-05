@@ -39,6 +39,7 @@ from aist.models import (
     PipelineLaunchRequest,
 )
 from aist.services.dast_target_onboarding import cleanup_delivered_attachments, due_tasks, process_task
+from aist.services.dast_targets import refresh_dast_targets
 from aist.test.test_api import AISTApiBase
 from aist.test.test_dast_target_binding_api import _target
 from aist.test.test_dast_target_onboarding_contract import document
@@ -96,6 +97,104 @@ class TargetOnboardingAPITests(AISTApiBase):
             self.assertEqual(response.status_code, 202, response.data)
         self.assertEqual(DastTargetOnboarding.objects.filter(pk=identity).count(), 1)
         self.assertFalse(self.remote.mock_calls)
+
+    def deletion_view(self, *, state="researching", revision=2):
+        view = self.remote_view(revision=revision)
+        view["state"] = state
+        view["document"]["poll_after_seconds"] = 1 if state != "deleted" else None
+        view["document"]["actions"] = [{
+            "id": "delete", "label": "Delete task", "method": "DELETE",
+            "href": "onboarding/tasks/provider_task", "input_key": "",
+            "context": {"expected_revision": revision}, "form_schema": {"type": "object"}, "ui_schema": {},
+        }]
+        return view
+
+    def test_delete_waits_for_dast_confirmation_and_retries_the_same_request(self):
+        target = refresh_dast_targets(self.integration, (_target("published"),))[0]
+        binding = DastProjectBinding.objects.create(project=self.project, target=target, source_repo_key="source")
+        view = self.deletion_view()
+        self.task.provider_task_id = view["task_id"]
+        self.task.provider_revision = view["revision"]
+        self.task.document = asdict(normalise_document(view["document"], task_id=view["task_id"]))
+        self.task.save()
+        payload = {"request_id": str(uuid.uuid4()), "action": "delete", "values": {},
+                   "descriptor_digest": self.task.document["descriptor_digest"],
+                   "context": {"expected_revision": 2}}
+        response = self.client.delete(self.task_url, payload, format="json")
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertTrue(self.client.get(self.task_url).data["deleting"])
+        self.remote.onboarding_command.side_effect = DastGatewayClientError("TIMEOUT", retryable=True)
+        process_task(self.task.pk, client_context_factory=self.client_context)
+        original = self.remote.onboarding_command.call_args
+        self.assertTrue(DastTargetOnboarding.objects.filter(pk=self.task.pk).exists())
+        self.remote.onboarding_command.side_effect = None
+        self.remote.onboarding_command.return_value = self.deletion_view(state="deleting", revision=3)
+        process_task(self.task.pk, client_context_factory=self.client_context)
+        self.assertEqual(self.remote.onboarding_command.call_args, original)
+        self.assertEqual(original.kwargs["method"], "DELETE")
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.provider_state, "deleting")
+        self.remote.onboarding_read.return_value = self.deletion_view(state="deleted", revision=4)
+        process_task(self.task.pk, client_context_factory=self.client_context)
+        self.assertFalse(DastTargetOnboarding.objects.filter(pk=self.task.pk).exists())
+        self.assertFalse(DastTargetOnboardingCommand.objects.filter(task_id=self.task.pk).exists())
+        self.assertTrue(OrgIntegration.objects.filter(pk=self.integration.pk).exists())
+        self.assertTrue(DastProjectBinding.objects.filter(pk=binding.pk, target=target).exists())
+
+    def test_delete_local_form_needs_no_provider_connection(self):
+        self.integration.is_active = False
+        self.integration.save(update_fields=["is_active"])
+        response = self.client.delete(self.task_url, {"request_id": str(uuid.uuid4())}, format="json")
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertIn(self.task.pk, due_tasks())
+        process_task(self.task.pk, client_context_factory=self.client_context)
+        self.assertFalse(DastTargetOnboarding.objects.filter(pk=self.task.pk).exists())
+        self.assertFalse(self.remote.mock_calls)
+
+    def test_delete_rejects_a_conversation_with_a_foreign_integration(self):
+        other = DastTargetOnboarding.objects.create(project=self.other_project, integration=self.integration)
+        url = reverse("aist_admin_api:dast_target_onboarding", kwargs={"task_id": other.pk})
+        response = self.client.delete(url, {"request_id": str(uuid.uuid4())}, format="json")
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(DastTargetOnboarding.objects.filter(pk=other.pk).exists())
+        self.assertFalse(other.commands.exists())
+
+    def test_delete_queued_creation_waits_for_its_remote_identity(self):
+        response, _payload = self.send()
+        self.assertEqual(response.status_code, 202)
+        deleted = self.client.delete(self.task_url, {"request_id": str(uuid.uuid4())}, format="json")
+        self.assertEqual(deleted.status_code, 202, deleted.data)
+        self.integration.is_active = False
+        self.integration.save(update_fields=["is_active"])
+        self.assertNotIn(self.task.pk, due_tasks())
+        process_task(self.task.pk, client_context_factory=self.client_context)
+        self.assertFalse(self.remote.mock_calls)
+        self.assertTrue(DastTargetOnboarding.objects.filter(pk=self.task.pk).exists())
+        self.integration.is_active = True
+        self.integration.save(update_fields=["is_active"])
+        self.remote.onboarding_command.return_value = self.deletion_view()
+        process_task(self.task.pk, client_context_factory=self.client_context)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.provider_task_id, "provider_task")
+        self.remote.onboarding_read.return_value = self.deletion_view()
+        self.remote.onboarding_command.return_value = self.deletion_view(state="deleting", revision=3)
+        process_task(self.task.pk, client_context_factory=self.client_context)
+        self.assertEqual(self.remote.onboarding_command.call_args.kwargs["method"], "DELETE")
+
+    def test_progress_refresh_at_same_revision_reaches_the_conversation(self):
+        view = self.remote_view()
+        self.task.provider_task_id = view["task_id"]
+        self.task.provider_revision = view["revision"]
+        self.task.save()
+        view["document"]["data"]["messages"] = [{
+            "id": "turn", "author": "dast", "body": "", "created_at": "2026-01-01T00:00:00Z",
+            "progress": {"text": "Inspecting available source repositories", "completed_at": None},
+        }]
+        self.remote.onboarding_read.return_value = view
+        process_task(self.task.pk, client_context_factory=self.client_context)
+        response = self.client.get(self.task_url)
+        self.assertEqual(response.data["document"]["data"]["messages"][0]["progress"]["text"],
+                         "Inspecting available source repositories")
 
     def test_admin_session_requires_csrf_and_conversation_responses_are_not_cached(self):
         client = APIClient(enforce_csrf_checks=True)
@@ -534,6 +633,7 @@ class TargetOnboardingAPITests(AISTApiBase):
         self.assertEqual(self.client.get(self.list_url).status_code, 403)
         self.assertEqual(self.client.get(self.task_url).status_code, 403)
         self.assertEqual(self.send()[0].status_code, 403)
+        self.assertEqual(self.client.delete(self.task_url, {"request_id": str(uuid.uuid4())}, format="json").status_code, 403)
         self.assertFalse(self.task.commands.exists())
 
     def test_previous_scoped_token_approval_cannot_publish_a_binding(self):

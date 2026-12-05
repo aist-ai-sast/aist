@@ -192,6 +192,24 @@ editor is visible. Draft fields and chat input survive refreshes, and a changed
 proposal clears its confirmation. A lost submission response retains the same
 request identity for retry; the server outbox owns delivery and recovery.
 
+Nonfinal research text appears as one updating, expandable progress block per turn
+inside the same chat. The collapsed preview shows two lines while research runs;
+after completion it becomes **Research progress** above the final answer. Existing
+messages update in place, preserving reading position, expansion and unsent input.
+The provider supplies redacted progress through the existing conversation document.
+
+Each task card has a delete control beside its status. The confirmation explains
+that conversation history and attached inputs will be removed, while published
+targets and project bindings remain. **Stop and delete** requests termination for
+active tasks. The card remains **Deleting…** until DAST confirms deletion.
+`DELETE` on the existing admin task endpoint uses the same scoped command outbox,
+authority checks and retry identity as other commands. A pending creation is
+delivered first so its remote task can be stopped and deleted. An unsent local form
+can be removed without contacting DAST. AIST erases its task and command records
+only after confirmation; a network interruption retains the pending operation.
+Native CLI session history on the runner remains subject to its configured retention
+policy; deleting an onboarding task does not purge that history.
+
 File actions open an Ant Design upload dialog. Before **Start investigation**,
 attachments stay in the existing form draft alongside the entered fields; the
 operator can add or remove them without creating a provider task. Submitting sends
@@ -246,7 +264,7 @@ uploads are not registered as downloadable DefectDojo attachments and are remove
 after confirmed delivery or refusal. The existing reconciler retries cleanup if a
 worker stopped after recording delivery. A credential attachment is an opaque private
 resource to AIST: DAST imports it into the existing external credential file on its
-host and returns references. Existing host credentials need only a permitted reference;
+host and returns references. Onboarding uses the host runner's existing credentials;
 they do not need to be uploaded again.
 
 Kali Linux is the supported DAST scanner host. DAST owns deployment; AIST does not

@@ -11,6 +11,10 @@ import type {
 } from "../../lib/dastOnboarding";
 import { Bindings } from "./bindings";
 import { Conversation, type Task } from "./session";
+import { Modal } from "antd";
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { AdminTheme } from "../shared/AdminTheme";
 import "./style.css";
 
 declare global {
@@ -49,10 +53,11 @@ type Pending = {
 const TASK_PLACEHOLDER = "00000000-0000-0000-0000-000000000001";
 const REQUEST_PLACEHOLDER = "00000000-0000-0000-0000-000000000002";
 
-class ProjectDast {
+export class ProjectDast {
   private project?: Project;
   private generation = 0;
   private sessions = new Map<string, Conversation>();
+  private listed = new Set<string>();
   private selected?: Conversation;
   private pending = new Map<string, Pending>();
   private bindings?: Bindings;
@@ -167,6 +172,7 @@ class ProjectDast {
     this.deliveryStatus();
     this.sessions.forEach((session) => session.destroy());
     this.sessions.clear();
+    this.listed.clear();
     this.selected = undefined;
     this.bindings?.destroy();
     this.project = project;
@@ -283,20 +289,46 @@ class ProjectDast {
     const session = this.selected;
     this.node("sessions").replaceChildren(
       ...Array.from(this.sessions.values()).map((item) => {
+        const card = document.createElement("div");
+        card.className = `dast-session${item === session ? " active" : ""}`;
         const button = document.createElement("button");
         button.type = "button";
-        button.className = `dast-session${item === session ? " active" : ""}`;
+        button.className = "dast-session-select";
         button.setAttribute("aria-current", String(item === session));
         const name = document.createElement("strong");
         name.textContent = item.task.document.title || "New target";
         const status = document.createElement("small");
-        status.textContent = item.task.provider_state || "Loading form…";
-        button.append(name, status);
+        const deleting = item.task.deleting || Array.from(this.pending.values()).some(
+          (operation) => operation.session === item && operation.decision.action === "delete",
+        );
+        status.textContent = deleting ? "Deleting…" : item.task.provider_state || "Loading form…";
+        button.append(name);
         button.onclick = () => this.selectSession(item);
-        return button;
+        const footer = document.createElement("div");
+        footer.className = "dast-session-footer";
+        footer.append(status);
+        const action = item.document?.actions.find((action) => action.id === "delete");
+        if (action || !item.task.provider_task_id) {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "dast-session-delete";
+          remove.setAttribute("aria-label", `Delete onboarding task: ${name.textContent}`);
+          remove.title = "Delete onboarding task";
+          remove.disabled = !this.online || Boolean(deleting);
+          const icon = document.createElement("span");
+          icon.className = "fa-solid fa-trash-can";
+          icon.setAttribute("aria-hidden", "true");
+          remove.append(icon);
+          remove.onclick = () => this.confirmDelete(item, action);
+          footer.append(remove);
+        }
+        card.append(button, footer);
+        return card;
       }),
     );
     if (!session) {
+      this.node("chat-host").replaceChildren();
+      this.node("document").replaceChildren();
       this.node("title").textContent = "Target onboarding";
       this.node("state").textContent = "";
       this.node("connection").textContent = this.online
@@ -338,6 +370,36 @@ class ProjectDast {
     );
   }
 
+  private confirmDelete(session: Conversation, action?: OnboardingAction): void {
+    const host = document.createElement("div");
+    this.root.append(host);
+    const view = createRoot(host);
+    const running = ["queued", "researching", "publishing"].includes(session.task.provider_state);
+    const close = () => { view.unmount(); host.remove(); };
+    view.render(createElement(AdminTheme, { children: createElement(Modal, {
+      open: true, getContainer: false, title: "Delete onboarding task?", width: 480,
+      okText: running ? "Stop and delete" : "Delete task", cancelText: "Keep task",
+      okButtonProps: { danger: true }, cancelButtonProps: { autoFocus: true },
+      onCancel: close,
+      onOk: () => {
+        close();
+        if (this.sessions.get(session.task.id) !== session) return;
+        session.task.deleting = true;
+        const deletion = session.document?.actions.find((item) => item.id === "delete") ?? action ?? {
+          id: "delete", method: "DELETE", href: "", label: "Delete task", input_key: "",
+          form_schema: {}, ui_schema: {}, context: {},
+        } as OnboardingAction;
+        void this.send(session, deletion, {}).catch((failure) => {
+          session.task.deleting = false;
+          this.error(toUserMessage(failure));
+          this.display();
+        });
+        this.display();
+      },
+    }, createElement("p", null, action?.confirmation ||
+      "This deletes the onboarding task, its chat and attached inputs. Any active investigation will be stopped. Published targets and bindings will remain available.")) }));
+  }
+
   private received(event: HtmxEvent): void {
     const { elt, xhr } = event.detail;
     if (!this.root.contains(elt) || !xhr) return;
@@ -363,7 +425,32 @@ class ProjectDast {
         if (!Array.isArray(tasks)) throw new Error("Invalid task list");
         if (!this.online) this.error("");
         this.online = true;
-        tasks.forEach((task) => this.session(task).update(task, true));
+        tasks.forEach((task) => {
+          task.deleting ||= Array.from(this.pending.values()).some(
+            (operation) => operation.session.task.id === task.id && operation.decision.action === "delete",
+          );
+          this.session(task).update(task, true);
+        });
+        const present = new Set(tasks.map((task) => task.id));
+        for (const [id, session] of this.sessions) {
+          if (present.has(id)) continue;
+          const deleting = session.task.deleting || Array.from(this.pending.values()).some(
+            (operation) => operation.session === session && operation.decision.action === "delete",
+          );
+          if (!deleting && !this.listed.has(id)) continue;
+          for (const operation of this.pending.values()) {
+            if (operation.session === session)
+              this.settle(operation, {
+                request_id: operation.decision.request_id,
+                state: operation.decision.action === "delete" ? "accepted" : "refused",
+                error_code: operation.decision.action === "delete" ? "" : "Conversation deleted; delivery is no longer available.",
+              });
+          }
+          session.destroy();
+          this.sessions.delete(id);
+          if (this.selected === session) this.selected = undefined;
+        }
+        this.listed = present;
         const bindings = JSON.stringify(
           tasks.map((task) => task.binding_results),
         );
@@ -405,14 +492,14 @@ class ProjectDast {
     file?: File | File[],
   ): Promise<void> {
     const descriptor = session.document;
-    if (!descriptor)
+    if (!descriptor && action.id !== "delete")
       return Promise.reject(new Error("Provider form is not ready."));
     const decision: OnboardingDecision = structuredClone({
       request_id: crypto.randomUUID(),
       action: action.id,
       values,
       context: action.context ?? {},
-      descriptor_digest: descriptor.descriptor_digest,
+      descriptor_digest: descriptor?.descriptor_digest ?? "",
     });
     return new Promise((resolve, reject) => {
       const poll = this.receiptTemplate.cloneNode(true) as HTMLElement;
@@ -462,7 +549,7 @@ class ProjectDast {
         receipt = await postFormData<OnboardingReceipt>(url, form);
       } else
         receipt = await fetchJson<OnboardingReceipt>(url, {
-          method: "POST",
+          method: operation.decision.action === "delete" ? "DELETE" : "POST",
           body: JSON.stringify(operation.decision),
         });
       this.settle(operation, receipt);
@@ -523,12 +610,15 @@ class ProjectDast {
     this.deliveryStatus();
     window.htmx.remove(operation.poll);
     if (receipt.state === "accepted") {
+      if (operation.decision.action === "delete") operation.session.task.deleting = true;
       operation.resolve();
       this.error("");
     } else {
+      if (operation.decision.action === "delete") operation.session.task.deleting = false;
       this.error(receipt.error_code);
       operation.reject(new Error(receipt.error_code));
     }
+    this.display();
     this.refresh();
   }
 }

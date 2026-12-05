@@ -18,7 +18,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files import File
 from django.db import DatabaseError, close_old_connections, connections, transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
 from jsonschema import Draft7Validator
 from pydantic import TypeAdapter
@@ -53,6 +53,7 @@ from aist.models import (
 from aist.services.dast_targets import save_dast_binding
 
 logger = logging.getLogger(__name__)
+DELETE_ACTION = "delete"
 
 
 class OnboardingErrorCode(StrEnum):
@@ -141,11 +142,25 @@ def enqueue_command(task, *, request_id, requester, api_token, action, descripto
                     msg = "Request identity is already in use."
                     raise OnboardingCommandError(msg)
                 return existing
+            if task.commands.filter(action=DELETE_ACTION, state=DastOnboardingCommandState.PENDING).exists() or task.provider_state == "deleting":
+                msg = "This task is being deleted."
+                raise OnboardingCommandError(msg)
+            if action == DELETE_ACTION and not task.provider_task_id:
+                if values or context or attachment is not None:
+                    msg = "Deleting a local task accepts no input fields or attachments."
+                    raise OnboardingCommandError(msg)
+                command = DastTargetOnboardingCommand.objects.create(id=request_id, **candidate)
+                task.next_refresh_at = timezone.now()
+                task.save(update_fields=["next_refresh_at", "updated"])
+                return command
             if not task.provider_task_id and task.commands.filter(state=DastOnboardingCommandState.PENDING).exists():
                 msg = "The initial target request is still awaiting delivery."
                 raise OnboardingCommandError(msg)
             document = normalise_document(task.document, task_id=task.provider_task_id)
             offered, body = _action_body(document, action, descriptor_digest, values, context, str(request_id))
+            if action == DELETE_ACTION and offered.method != OnboardingMethod.DELETE:
+                msg = "DAST does not offer task deletion."
+                raise OnboardingCommandError(msg)
             multipart = offered.transport == OnboardingTransport.MULTIPART
             if multipart:
                 field = offered.file_input.field if offered.file_input else ""
@@ -209,7 +224,7 @@ def _claim(task_id):
         ).first()
         if task is None:
             return ClaimResult(ClaimStatus.MISSING)
-        if not task.integration.is_active:
+        if not _deliverable_tasks().filter(pk=task.pk).exists():
             return ClaimResult(ClaimStatus.DISABLED)
         if task.claim_until is not None and task.claim_until > now:
             return ClaimResult(ClaimStatus.BUSY)
@@ -276,8 +291,14 @@ def _next_command(task):
 
 def _prepare_command(task, command):
     document = normalise_document(task.document, task_id=task.provider_task_id)
-    action, body = _action_body(document, command.action, command.descriptor_digest, command.values,
-                                command.context, str(command.pk))
+    digest, context = command.descriptor_digest, command.context
+    if command.action == DELETE_ACTION and not command.wire_method:
+        offered = next((item for item in document.actions if item.id == DELETE_ACTION), None)
+        if offered is None or offered.method != OnboardingMethod.DELETE:
+            msg = "DAST does not offer task deletion."
+            raise OnboardingCommandError(msg)
+        digest, context = document.descriptor_digest, offered.context
+    action, body = _action_body(document, command.action, digest, command.values, context, str(command.pk))
     with transaction.atomic():
         if not _owned(task).select_for_update().exists():
             return False
@@ -374,7 +395,7 @@ def _delivery_authorized(task, command):
     if current is None:
         return False
     integration = current.integration
-    if (integration.integration_type != OrgIntegrationType.DAST or not integration.is_active
+    if (integration.integration_type != OrgIntegrationType.DAST or not _deliverable_tasks().filter(pk=current.pk).exists()
             or integration.organization_id != current.project.organization_id):
         msg = "Integration is unavailable."
         raise OnboardingCommandError(msg, code=OnboardingErrorCode.INTEGRATION_UNAVAILABLE)
@@ -423,12 +444,17 @@ def _deliver(task, *, client_context_factory):
     try:
         if not _delivery_authorized(task, command):
             return
+        if command is not None and command.action == DELETE_ACTION and not task.provider_task_id:
+            task.provider_state = "deleted"
+            outcome = DeliveryOutcome(DastOnboardingCommandState.ACCEPTED)
+            return
         with client_context_factory(task.integration, execution_id=f"dast-onboarding-{task.pk}") as client:
             outcome = _exchange(task, command, client)
-            _reconcile_bindings(
-                task, accepted_command=command if outcome.state == DastOnboardingCommandState.ACCEPTED else None,
-                client_context_factory=lambda *_args, **_kwargs: nullcontext(client),
-            )
+            if task.provider_state not in {"deleting", "deleted"}:
+                _reconcile_bindings(
+                    task, accepted_command=command if outcome.state == DastOnboardingCommandState.ACCEPTED else None,
+                    client_context_factory=lambda *_args, **_kwargs: nullcontext(client),
+                )
     except OnboardingCommandError as error:
         outcome = DeliveryOutcome(DastOnboardingCommandState.REFUSED, error.code)
     except TargetOnboardingContractError:
@@ -446,6 +472,11 @@ def _deliver(task, *, client_context_factory):
 def _finish_delivery(task, command, outcome: DeliveryOutcome):
     with transaction.atomic():
         if not _owned(task).select_for_update().exists():
+            return
+        if task.provider_state == "deleted" and not outcome.error_code:
+            for stored in task.commands.exclude(attachment=""):
+                stored.attachment.delete(save=False)
+            _owned(task).delete()
             return
         if command is not None and outcome.state is not None:
             command.state = outcome.state
@@ -486,6 +517,16 @@ def cleanup_delivered_attachments():
 
 def due_tasks():
     now = timezone.now()
-    return DastTargetOnboarding.objects.filter(next_refresh_at__lte=now, integration__is_active=True).filter(
+    return _deliverable_tasks().filter(next_refresh_at__lte=now).filter(
         Q(claim_until__isnull=True) | Q(claim_until__lte=now),
     ).values_list("pk", flat=True)
+
+
+def _deliverable_tasks():
+    """Disabled integrations pause remote work; an unsent form's leading delete needs no provider."""
+    pending = DastTargetOnboardingCommand.objects.filter(
+        task_id=OuterRef("pk"), state=DastOnboardingCommandState.PENDING,
+    )
+    return DastTargetOnboarding.objects.alias(next_action=Subquery(pending.values("action")[:1])).filter(
+        Q(integration__is_active=True) | Q(provider_task_id="", next_action=DELETE_ACTION),
+    )

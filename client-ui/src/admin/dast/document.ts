@@ -420,7 +420,7 @@ export class DocumentView {
     }
     const chat = unsupported.length ? undefined : chatAction(document);
     const actions = document.actions.filter(
-      (action) => action.id !== chat?.action.id,
+      (action) => action.id !== chat?.action.id && action.id !== "delete",
     );
     for (const [id, form] of this.forms)
       if (!actions.some((action) => action.id === id)) {

@@ -15,12 +15,13 @@ from aist.integrations.dast_target_onboarding_contract import TargetOnboardingCo
 from aist.models import (
     AISTApiToken,
     AISTProject,
+    DastOnboardingCommandState,
     DastTargetOnboarding,
     DastTargetOnboardingCommand,
     OrgIntegration,
     OrgIntegrationType,
 )
-from aist.services.dast_target_onboarding import OnboardingCommandError, enqueue_command
+from aist.services.dast_target_onboarding import DELETE_ACTION, OnboardingCommandError, enqueue_command
 from aist.tasks.dast_target_onboarding import process_dast_target_onboarding
 
 
@@ -30,10 +31,17 @@ class OnboardingConflict(APIException):
 
 
 class OnboardingSerializer(serializers.ModelSerializer):
+    deleting = serializers.SerializerMethodField()
+
+    def get_deleting(self, task) -> bool:
+        return task.provider_state == "deleting" or task.commands.filter(
+            action=DELETE_ACTION, state=DastOnboardingCommandState.PENDING,
+        ).exists()
+
     class Meta:
         model = DastTargetOnboarding
         fields = ["id", "project", "integration", "provider_task_id", "provider_revision", "provider_state",
-                  "document", "binding_results", "error_code", "fetched_at", "created", "updated"]
+                  "document", "binding_results", "error_code", "fetched_at", "created", "updated", "deleting"]
         read_only_fields = fields
 
 
@@ -54,6 +62,11 @@ class CommandReceiptSerializer(serializers.Serializer):
     request_id = serializers.UUIDField(source="pk")
     state = serializers.CharField()
     error_code = serializers.CharField(allow_blank=True)
+
+
+class DeleteTaskSerializer(CommandSerializer):
+    action = serializers.ChoiceField(choices=[DELETE_ACTION], default=DELETE_ACTION)
+    descriptor_digest = serializers.CharField(max_length=96, allow_blank=True, default="")
 
 
 class UploadCommandSerializer(serializers.Serializer):
@@ -77,7 +90,7 @@ class OnboardingWriteThrottleMixin:
 
     @property
     def throttle_scope(self):
-        return "aist_dast_onboarding_write" if self.request.method == "POST" else None
+        return "aist_dast_onboarding_write" if self.request.method in {"POST", "DELETE"} else None
 
 
 @method_decorator(never_cache, name="dispatch")
@@ -123,6 +136,16 @@ class DastOnboardingTaskAPI(OnboardingWriteThrottleMixin, AISTAPIView):
         task = self.resolve(pk=task_id)
         return Response(OnboardingSerializer(task).data)
 
+    @extend_schema(tags=[AISTApiTag.INTEGRATIONS], request=DeleteTaskSerializer,
+                   responses={202: CommandReceiptSerializer})
+    def delete(self, request, task_id):
+        task = self.resolve(pk=task_id)
+        self.resolve(resource=OrgIntegration, action=Action.ORG_MANAGE, pk=task.integration_id,
+                     organization_id=task.project.organization_id)
+        serializer = DeleteTaskSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._enqueue(request, task, serializer.validated_data)
+
     @extend_schema(tags=[AISTApiTag.INTEGRATIONS],
                    request={"application/json": CommandSerializer, "multipart/form-data": UploadCommandSerializer},
                    responses={202: CommandReceiptSerializer})
@@ -141,13 +164,16 @@ class DastOnboardingTaskAPI(OnboardingWriteThrottleMixin, AISTAPIView):
             attachments = upload.validated_data["attachments"] if attachment is None else None
         serializer = CommandSerializer(data=data)
         serializer.is_valid(raise_exception=True)
+        return self._enqueue(request, task, serializer.validated_data, attachment=attachment, attachments=attachments)
+
+    def _enqueue(self, request, task, values, *, attachment=None, attachments=None):
         try:
             command = enqueue_command(
                 task, requester=request.user,
                 api_token=request.auth if isinstance(request.auth, AISTApiToken) else None,
                 attachment=attachment,
                 attachments=attachments,
-                **serializer.validated_data,
+                **values,
             )
         except (OnboardingCommandError, TargetOnboardingContractError) as error:
             raise OnboardingConflict(str(error)) from error
