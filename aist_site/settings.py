@@ -190,6 +190,12 @@ TEST_RUNNER = "aist.test_runner.AistDiscoverRunner"
 REST_FRAMEWORK["DEFAULT_PERMISSION_CLASSES"] += ("rest_framework.permissions.IsAuthenticated",)  # noqa: F405
 # Wraps the vendor handler to keep its status-code mapping and drop its `pro` upsell.
 REST_FRAMEWORK["EXCEPTION_HANDLER"] = "aist.api.exception_handler.aist_exception_handler"  # noqa: F405
+# The OpenAPI schema and its Swagger page carry AIST's name; every other schema setting is the vendor's.
+SPECTACULAR_SETTINGS = {
+    **globals()["SPECTACULAR_SETTINGS"],
+    "TITLE": "AIST API v2",
+    "DESCRIPTION": "AIST REST API. Prefetch related parameters/responses not yet in the schema.",
+}
 # AIST scoped personal access tokens. Added LAST so it only runs after the stock
 # Session/Basic/Token authenticators decline — the internal superuser service
 # token (stock DRF Token) is never shadowed. Read/write scope is enforced by

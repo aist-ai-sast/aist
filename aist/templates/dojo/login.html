@@ -1,8 +1,15 @@
 {% extends "dojo/login.html" %}
 {% load aist_google static i18n get_banner %}
+{% block add_styles %}
+{{ block.super }}
+.login-card .login-logo .aist-brand { justify-content: center; }
+.login-card .login-logo .aist-brand-mark { margin: 0; width: 2.5rem; height: 2.5rem; }
+{% endblock %}
 {% block content %}
 <div class="login-wrapper"><div class="login-card">
-  <div class="login-logo"><img src="{% static 'dojo/img/logo.svg' %}" alt="AIST"></div>
+  <div class="login-logo">
+    <span class="aist-brand">{% include "aist/_admin_brand.html" %}</span>
+  </div>
   <div class="login-title">{% trans "Welcome back" %}</div>
   <div class="login-subtitle">{% trans "Sign in to your account" %}</div>
   {% if "banner_enable"|get_banner_conf %}<div class="alert alert-info">{{ "banner_message"|get_banner_conf }}</div>{% endif %}

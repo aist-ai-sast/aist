@@ -1,5 +1,5 @@
 /**
- * Behaviour a page asks for with attributes on its markup, so a template carries no script of its own for it.
+ * Behaviour a page asks for through its markup, so a template carries no script of its own for it.
  *
  * - `x-data="aistElapsed(seconds)"` (Alpine) counts a run time up each second from the server-rendered value,
  *   in the `HH:MM:SS` form the `pipeline_duration` template tag renders. An element a refresh replaces starts
@@ -8,6 +8,8 @@
  *   redirected to another page reloads the page, so the user sees what the server answers instead; any other
  *   failed refresh marks the element `data-stale` and dims it, with a hint, until a refresh replaces it.
  * - `tr[data-href]` opens its link on a click anywhere in the row except its own controls.
+ * - `#id_jiraform-jira_issue`, the platform's Jira link field: a pasted http(s) issue URL is replaced by its issue
+ *   key, the `selectedIssue` query parameter or else the last path segment; any other pasted text is kept.
  */
 (function (global) {
     "use strict";
@@ -87,5 +89,31 @@
             return;
         }
         global.location.href = row.dataset.href;
+    });
+
+    function jiraIssueKey(text) {
+        var url;
+        try {
+            url = new URL(text.trim());
+        } catch (error) {
+            return null;
+        }
+        if (url.protocol !== "http:" && url.protocol !== "https:") {
+            return null;
+        }
+        var segments = url.pathname.split("/").filter(Boolean);
+        return url.searchParams.get("selectedIssue") || segments[segments.length - 1] || null;
+    }
+
+    document.addEventListener("paste", function (event) {
+        var field = event.target.closest("#id_jiraform-jira_issue");
+        if (!field || !event.clipboardData) {
+            return;
+        }
+        var key = jiraIssueKey(event.clipboardData.getData("text"));
+        if (key) {
+            event.preventDefault();
+            field.value = key;
+        }
     });
 })(window);

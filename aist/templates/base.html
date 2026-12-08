@@ -21,7 +21,7 @@
             {% elif product_tab.title %}
                 {{ product_tab.title }} |
             {% endif %}
-            DefectDojo
+            AIST Admin Console
         </title>
         {% block add_css_before %}
         {% endblock %}
@@ -65,8 +65,6 @@
         <!-- Alpine.js -->
         <script defer src="{% static "dojo/js/vendor/alpine.min.js" %}"></script>
 
-        <!-- Styles: tailwind-out.css + dojo.css -->
-
         <!-- Font Awesome 6 -->
         <link href="{% static 'fontawesomefree/css/fontawesome.min.css' %}" rel="stylesheet" type="text/css">
         <link href="{% static 'fontawesomefree/css/brands.min.css' %}" rel="stylesheet" type="text/css">
@@ -76,8 +74,7 @@
         {% endblock %}
         <link rel="stylesheet" href="{% static "jquery-ui/dist/themes/flick/jquery-ui.min.css" %}">
         <link rel="stylesheet" href="{% static "flatpickr/dist/flatpickr.min.css" %}">
-        <link rel="icon" type="image/svg+xml" href="{% static "dojo/img/favicon.svg" %}"/>
-        <link rel="alternate icon" type="image/png" href="{% static "dojo/img/favicon.png" %}"/>
+        <link rel="icon" type="image/png" href="{% static "aist/img/logo-admin.png" %}"/>
         <link rel="stylesheet" href="{% static "chosen-bootstrap/chosen.bootstrap.min.css" %}">
         <link rel="stylesheet" href="{% static "fullcalendar/dist/fullcalendar.min.css" %}">
         {% block dojo_css %}
@@ -150,11 +147,33 @@
             #dd-sidebar .dd-logo-bar a:hover {
                 background: transparent;
             }
-            /* Override dojo.css #page-wrapper rules since we use a new layout */
+            .aist-brand { display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
+            .aist-brand-mark {
+                width: 2rem;
+                height: 2rem;
+                flex-shrink: 0;
+                border-radius: 0.5rem;
+                box-shadow: 0 0 0 1px var(--color-border);
+            }
+            .aist-brand-text { display: flex; flex-direction: column; line-height: 1; }
+            .aist-brand-name {
+                font-size: 1.05rem;
+                font-weight: 700;
+                letter-spacing: 0.14em;
+                color: var(--color-text);
+            }
+            .aist-brand-role {
+                margin-top: 0.3rem;
+                font-size: 0.56rem;
+                font-weight: 600;
+                letter-spacing: 0.14em;
+                text-transform: uppercase;
+                white-space: nowrap;
+                color: var(--color-text-faint);
+            }
+            /* The sidebar shell owns page spacing */
             #page-wrapper { margin: 0 !important; padding: 0 !important; }
             #footer-wrapper { margin: 0 !important; }
-            /* Neutralize SB Admin 2 / Bootstrap navbar rules on our new layout */
-            .dd-topbar, .dd-sidebar-inner { all: unset; }
 
             /* ===== RTL (e.g. Arabic) ===== */
             /* Mirror horizontally-directional icons so they point the right way */
@@ -193,8 +212,8 @@
                 <!-- Logo -->
                 <div class="dd-logo-bar flex items-center h-[var(--dd-topbar-height)] px-4 flex-shrink-0">
                     {% block header_logo %}
-                        <a href="{% url 'home' %}" class="flex items-center min-w-0">
-                            <img src="{% static "dojo/img/logo.svg" %}" alt="{% trans 'DefectDojo' %}" class="h-5 w-auto max-w-full">
+                        <a href="{% url 'home' %}" class="aist-brand">
+                            {% include "aist/_admin_brand.html" %}
                         </a>
                     {% endblock %}
                 </div>
@@ -444,10 +463,6 @@
                     {% endblock sidebar-items %}
 
                     {% block support-tab %}
-                    <a href="{% url 'support' %}" class="flex items-center gap-3 px-4 py-2 transition-colors">
-                        <i class="fa-solid fa-life-ring w-5 text-center flex-shrink-0"></i>
-                        <span class="truncate">{% trans "Support" %}</span>
-                    </a>
                     {% endblock %}
                 </nav>
             </aside>
@@ -548,9 +563,6 @@
                                         <i class="fa-solid fa-book fa-fw"></i> {% trans "Open API v3 alpha Docs (Scalar)" %}
                                     </a>
                                 {% endif %}
-                                <a href="{{ DOCUMENTATION_URL }}" target="_blank" class="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
-                                    <i class="fa-solid fa-circle-question fa-fw"></i> {% trans "Documentation" %}
-                                </a>
                             {% endblock %}
                             {% if request.user.is_authenticated %}
                                 <div class="border-t border-gray-200 my-1"></div>
@@ -605,356 +617,7 @@
                 <div class="container-fluid">
                     <!-- start of tabs -->
                     {% block tab_bar %}
-                        {% if product_tab.tab %}
-                            <div class="row">
-                                <div class="col-md-12">
-                                    <h3 class="no-margin-top" style="padding-bottom: 5px;">
-                                        {{ product_tab.product }}
-                                        {% if system_settings.enable_benchmark == 9 %}
-                                            {% for benchmark in tab_benchmarks%}
-                                                <sup><span class="fa-solid fa-bookmark has-popover" data-trigger="hover" data-content="{{ benchmark|asvs_level }}"></span>
-                                                {{ benchmark.desired_level }}</sup>
-                                            {% endfor %}
-                                        {% endif %}
-                                        {% with grade=product_tab.product|product_grade %}
-                                            {% if grade %}
-                                                <sup><div class="tag-label {{ grade }}">{{ grade }}</div></sup>
-                                            {% endif %}
-                                        {% endwith %}
-                                        {% include "dojo/snippets/tags.html" with tags=product_tab.product.tags.all.all %}
-                                    </h3>
-                                    <ul class="nav nav-tabs horizontal-bar in">
-                                        <li role="presentation"{% if product_tab.tab == 'overview' %} class="active"{% endif %}>
-                                            <a href="{% url 'view_product' product_tab.product.id %}" data-testid="product-tab-overview">
-                                                <span class="fa-solid fa-earth-americas" aria-hidden="true"></span>
-                                                <span class="hidden-xs">{% trans "Overview" %}</span>
-                                            </a>
-                                        </li>
-                                        <li role="presentation"{% if product_tab.tab == 'components' %} class="active"{% endif %}>
-                                            <a href="{% url 'view_product_components' product_tab.product.id %}" data-testid="product-tab-components">
-                                                <span class="fa-solid fa-table-cells-large" aria-hidden="true"></span>
-                                                <span class="hidden-xs">{% trans "Components" %}</span>
-                                            </a>
-                                        </li>
-                                        <li role="presentation"{% if product_tab.tab == 'metrics' %} class="active"{% endif %}>
-                                            <a href="{% url 'view_product_metrics' product_tab.product.id %}" data-testid="product-tab-metrics">
-                                                <span class="fa-solid fa-chart-column" aria-hidden="true"></span>
-                                                <span class="hidden-xs">{% trans "Metrics" %}</span>
-                                            </a>
-                                        </li>
-                                        <!-- Engagements Tab -->
-                                        <li role="presentation" class="dropdown{% if product_tab.tab == 'engagements' %} active active-color{% endif %}">
-                                            <a class="dropdown-toggle" data-toggle="dropdown" href="" data-testid="product-tab-engagements">
-                                                <span class="fa-solid fa-calendar-days" aria-hidden="true"></span>
-                                                <span class="hidden-xs">{% trans "Engagements" %}
-                                                    {% if product_tab.engagements > 0 %}
-                                                        <span class="badge">{{ product_tab.engagements }}</span>
-                                                    {% endif %}
-                                                </span>
-                                                <span class="caret"></span>
-                                            </a>
-                                            <ul class="dropdown-menu">
-                                                <li>
-                                                    <a href="{% url 'view_engagements' product_tab.product.id %}">
-                                                        <i class="fa-solid fa-calendar-days"></i>
-                                                        {% trans "View Engagements" %}
-                                                    </a>
-                                                </li>
-                                                {% if product_tab.product|has_object_permission:"add" %}
-                                                    <li role="separator" class="divider"></li>
-                                                    <li>
-                                                        <a href="{% url 'new_eng_for_prod' product_tab.product.id %}">
-                                                            <i class="fa-solid fa-plus"></i>
-                                                            {% trans "Add New Interactive Engagement" %}
-                                                        </a>
-                                                    </li>
-                                                    <li>
-                                                        <a href="{% url 'new_eng_for_prod_cicd' product_tab.product.id %}">
-                                                            <i class="fa-solid fa-plus"></i>
-                                                            {% trans "Add New CI/CD Engagement" %}
-                                                        </a>
-                                                    </li>
-                                                {% endif %}
-                                            </ul>
-                                        </li>
-                                        <!-- Findings Tab -->
-                                        <li role="presentation" class="dropdown{% if product_tab.tab == 'findings' %} active active-color{% endif %}">
-                                            <a class="dropdown-toggle" data-toggle="dropdown" href="" data-testid="product-tab-findings">
-                                                <span class="fa-solid fa-bug" aria-hidden="true"></span>
-                                                <span class="hidden-xs">
-                                                    {% trans "Findings" %}
-                                                    {% if product_tab.findings > 0 %}
-                                                        <span class="badge">{{ product_tab.findings }}</span>
-                                                    {% endif %}
-                                                </span>
-                                                <span class="caret"></span>
-                                            </a>
-                                            <ul class="dropdown-menu">
-                                                <li>
-                                                    <a href="{% url 'product_open_findings' product_tab.product.id %}">
-                                                        <i class="fa-solid fa-rectangle-list"></i>
-                                                        {% trans "View Active Findings" %}
-                                                    </a>
-                                                </li>
-                                                <li>
-                                                    <a href="{% url 'product_open_findings' product_tab.product.id %}?verified=true">
-                                                        <i class="fa-solid fa-rectangle-list"></i>
-                                                        {% trans "View Active Verified Findings" %}
-                                                    </a>
-                                                </li>
-                                                <li>
-                                                    <a href="{% url 'product_open_findings' product_tab.product.id %}?severity=Critical">
-                                                        <i class="fa-solid fa-triangle-exclamation"></i>
-                                                        {% trans "View Critical Findings" %}
-                                                    </a>
-                                                </li>
-                                                <li>
-                                                    <a href="{% url 'product_open_findings' product_tab.product.id %}?date=2">
-                                                        <i class="fa-solid fa-calendar-days"></i>
-                                                        {% trans "View Findings from Last 7 Days" %}
-                                                    </a>
-                                                </li>
-                                                <li role="separator" class="divider"></li>
-                                                <li>
-                                                    <a href="{% url 'product_accepted_findings' product_tab.product.id %}">
-                                                        <i class="fa-solid fa-check"></i>
-                                                        {% trans "View Risk Accepted Findings" %}
-                                                    </a>
-                                                </li>
-                                                <li>
-                                                    <a href="{% url 'product_all_findings' product_tab.product.id %}">
-                                                        <i class="fa-solid fa-magnifying-glass"></i>
-                                                        {% trans "View All Findings" %}
-                                                    </a>
-                                                </li>
-                                                <li>
-                                                    <a href="{% url 'product_closed_findings' product_tab.product.id %}">
-                                                        <i class="fa-solid fa-fire-extinguisher"></i>
-                                                        {% trans "View Closed Findings" %}
-                                                    </a>
-                                                </li>
-                                                {% if product_tab.product|has_object_permission:"add" %}
-                                                    <li role="separator" class="divider"></li>
-                                                    <li>
-                                                        <a href="{% url 'ad_hoc_finding' product_tab.product.id %}">
-                                                            <i class="fa-solid fa-plus"></i>
-                                                            {% trans "Add New Finding" %}
-                                                        </a>
-                                                    </li>
-                                                {% endif %}
-                                                {% if product_tab.product|has_object_permission:"import" %}
-                                                    <li>
-                                                        <a href="{% url 'import_scan_results_prod' product_tab.product.id %}">
-                                                            <i class="fa-solid fa-upload"></i>
-                                                            {% trans "Import Scan Results" %}
-                                                        </a>
-                                                    </li>
-                                                {% endif %}
-                                            </ul>
-                                        </li>
-                                        <!-- Endpoints Tab -->
-                                        <li role="presentation" class="dropdown{% if product_tab.tab == 'endpoints' %} active active-color{% endif %}">
-                                            <a class="dropdown-toggle" data-toggle="dropdown" href="" data-testid="product-tab-endpoints">
-                                                <span class="fa-solid fa-sitemap" aria-hidden="true"></span>
-                                                <span class="hidden-xs">
-                                                    {% trans "Hosts / Endpoints" %}
-                                                    <span class="badge">{{ product_tab.endpoint_hosts }} / {{ product_tab.endpoints }}</span>
-                                                </span>
-                                                <span class="caret"></span>
-                                            </a>
-                                            <ul class="dropdown-menu">
-                                                <li>
-                                                    <a href="{% url 'endpoint' %}?product={{ product_tab.product.id }}">
-                                                        <i class="fa-solid fa-rectangle-list"></i>
-                                                        {% trans "View Endpoints" %}
-                                                    </a>
-                                                </li>
-                                                <li>
-                                                    <a href="{% url 'endpoint_host' %}?product={{ product_tab.product.id }}">
-                                                        <i class="fa-solid fa-rectangle-list"></i>
-                                                        {% trans "View Hosts" %}
-                                                    </a>
-                                                </li>
-                                                <li>
-                                                    <a href="{% url 'vulnerable_endpoints' %}?product={{ product_tab.product.id }}">
-                                                        <i class="fa-solid fa-sitemap"></i>
-                                                        {% trans "View Vulnerable Endpoints" %}
-                                                    </a>
-                                                </li>
-                                                <li>
-                                                    <a href="{% url 'vulnerable_endpoint_hosts' %}?product={{ product_tab.product.id }}">
-                                                        <i class="fa-solid fa-sitemap"></i>
-                                                        {% trans "View Vulnerable Hosts" %}
-                                                    </a>
-                                                </li>
-                                                <li role="separator" class="divider"></li>
-                                                <li>
-                                                    <a href="{% url 'product_endpoint_report' product_tab.product.id %}">
-                                                        <i class="fa-solid fa-file-lines"></i>
-                                                        {% trans "Endpoint Report" %}
-                                                    </a>
-                                                </li>
-                                                {% if product_tab.product|has_object_permission:"add" %}
-                                                    <li role="separator" class="divider"></li>
-                                                    <li>
-                                                        <a href="{% url 'add_endpoint' product_tab.product.id %}">
-                                                            <i class="fa-solid fa-plus"></i>
-                                                            {% trans "Add New Endpoint" %}
-                                                        </a>
-                                                    </li>
-                                                {% endif %}
-                                                {% if product_tab.product|has_object_permission:"edit" and system_settings.enable_endpoint_metadata_import %}
-                                                    <li>
-                                                        <a href="{% url 'import_endpoint_meta' product_tab.product.id %}">
-                                                            <i class="fa-solid fa-upload"></i>
-                                                            {% trans "Import Endpoint Meta" %}
-                                                        </a>
-                                                    </li>
-                                                {% endif %}
-                                            </ul>
-                                        </li>
-                                        <!-- Benchmarks Tab -->
-                                        {% if system_settings.enable_benchmark %}
-                                            {% if product_tab.product|has_object_permission:"edit" %}
-                                                <li role="presentation" class="dropdown{% if product_tab.tab == 'benchmarks' %} active{% endif %}">
-                                                    <a class="dropdown-toggle" data-toggle="dropdown" href="" data-testid="product-tab-benchmarks">
-                                                        <span class="fa-solid fa-scale-balanced" aria-hidden="true"></span>
-                                                        <span class="hidden-xs">{% trans "Benchmarks" %}</span>
-                                                        <span class="caret"></span>
-                                                    </a>
-                                                    <ul class="dropdown-menu">
-                                                        {% for bt in product_tab.benchmark_type %}
-                                                            <a title="{{ bt.name }}" href="{% url 'view_product_benchmark' product_tab.product.id bt.id %}">
-                                                                <li>
-                                                                    <span class="fa-solid fa-list-ul"></span>
-                                                                    {{ bt.name }} {{ bt.version }}
-                                                                </a>
-                                                            </li>
-                                                        {% endfor %}
-                                                    </ul>
-                                                </li>
-                                            {% endif %}
-                                        {% endif %}
-                                        <!-- Product Settings Tab -->
-                                        {% if product_tab.product|has_object_permission:"edit" or product_tab.product|has_object_permission:"delete" %}
-                                            <li role="presentation" class="dropdown{% if product_tab.tab == 'settings' %} active{% endif %}">
-                                                <a class="dropdown-toggle" data-toggle="dropdown" href="" data-testid="product-tab-settings">
-                                                    <span class="fa-solid fa-gears" aria-hidden="true"></span>
-                                                    <span class="hidden-xs">{% trans "Settings" %}</span>
-                                                    <span class="caret"></span></a>
-                                                <ul class="dropdown-menu">
-                                                    {% if product_tab.product|has_object_permission:"edit" %}
-                                                        <li role="presentation">
-                                                            <a href="{% url 'edit_product' product_tab.product.id %}">
-                                                                <i class="fa-solid fa-pen-to-square"></i>
-                                                                {% trans "Edit" %}
-                                                            </a>
-                                                        </li>
-                                                        <li role="separator" class="divider"></li>
-                                                        <li role="presentation">
-                                                            <a href="{% url 'add_meta_data' product_tab.product.id %}">
-                                                                <i class="fa-solid fa-plus"></i>
-                                                                {% trans "Add Custom Fields" %}
-                                                            </a>
-                                                        </li>
-                                                        <li role="presentation">
-                                                            <a href="{% url 'edit_meta_data' product_tab.product.id %}">
-                                                                <i class="fa-solid fa-pen-to-square"></i>
-                                                                {% trans "Edit Custom Fields" %}
-                                                            </a>
-                                                        </li>
-                                                        <li role="separator" class="divider"></li>
-                                                        <li role="presentation">
-                                                            <a href="{% url 'add_api_scan_configuration' product_tab.product.id %}">
-                                                                <i class="fa-solid fa-plus"></i>
-                                                                {% trans "Add API Scan Configuration" %}
-                                                            </a>
-                                                        </li>
-                                                        <li role="presentation">
-                                                            <a href="{% url 'view_api_scan_configurations' product_tab.product.id %}">
-                                                                <i class="fa-solid fa-rectangle-list"></i>
-                                                                {% trans "View API Scan Configurations" %}
-                                                            </a>
-                                                        </li>
-                                                        {% if system_settings.enable_product_tracking_files %}
-                                                            <li role="separator" class="divider"></li>
-                                                            <li role="presentation">
-                                                                <a href="{% url 'new_object' product_tab.product.id %}">
-                                                                    <i class="fa-solid fa-plus"></i>
-                                                                    {% trans "Add Tracked File" %}
-                                                                </a>
-                                                            </li>
-                                                            <li role="presentation">
-                                                                <a href="{% url 'view_objects' product_tab.product.id %}">
-                                                                    <i class="fa-solid fa-rectangle-list"></i>
-                                                                    {% trans "View Tracked Files" %}
-                                                                </a>
-                                                            </li>
-                                                        {% endif %}
-                                                        <li role="separator" class="divider"></li>
-                                                        <li role="presentation">
-                                                            <a href="{% url 'new_tool_product' product_tab.product.id %}">
-                                                                <i class="fa-solid fa-plus"></i>
-                                                                {% trans "Add Tools" %}
-                                                            </a>
-                                                        </li>
-                                                        <li role="presentation">
-                                                            <a href="{% url 'all_tool_product' product_tab.product.id %}">
-                                                                <i class="fa-solid fa-rectangle-list"></i>
-                                                                {% trans "View Tools" %}
-                                                            </a>
-                                                        </li>
-                                                        <li role="separator" class="divider"></li>
-                                                        <li role="presentation">
-                                                            <a href="{% url 'add_engagement_presets' product_tab.product.id %}">
-                                                                <i class="fa-solid fa-plus"></i>
-                                                                {% trans "Add Engagement Presets" %}
-                                                            </a>
-                                                        </li>
-                                                        <li role="presentation">
-                                                            <a href="{% url 'engagement_presets' product_tab.product.id %}">
-                                                                <i class="fa-solid fa-rectangle-list"></i>
-                                                                {% trans "View Engagement Presets" %}
-                                                            </a>
-                                                        </li>
-                                                        <li role="separator" class="divider"></li>
-                                                        <li role="presentation">
-                                                            <a href="{% url 'action_history' product_tab.product|content_type product_tab.product.id %}">
-                                                                <i class="fa-solid fa-clock-rotate-left"></i>
-                                                                {% trans "View History" %}
-                                                            </a>
-                                                        </li>
-                                                    {% endif %}
-                                                    {% if product_tab.product|has_object_permission:"delete" %}
-                                                        <li role="separator" class="divider"></li>
-                                                        <li role="presentation">
-                                                            <a class="text-danger" href="{% url 'delete_product' product_tab.product.id %}">
-                                                                <i class="fa-solid fa-trash"></i>
-                                                                {% trans "Delete" %}
-                                                            </a>
-                                                        </li>
-                                                    {% endif %}
-                                                </ul>
-                                            </li>
-                                        {% endif %}
-                                    </ul>
-                                </div>
-                            </div>
-                        {% else %}
-                            <div class="row hidden-xs">
-                                <div class="col-lg-12">
-                                    {% if request.session.dojo_breadcrumbs %}
-                                        <ul class="breadcrumb main">
-                                            {% for crumb in request.session.dojo_breadcrumbs %}
-                                                <li class="{% if forloop.last %}active{% endif %}">
-                                                    <a class="{% if forloop.last %}active{% endif %}" href="{{ crumb.url }}">{{ crumb.title }}</a>
-                                                </li>
-                                            {% endfor %}
-                                        </ul>
-                                    {% endif %}
-                                </div>
-                            </div>
-                        {% endif %}
+                        {% include "aist/_page_tab_bar.html" %}
                     {% endblock %}
                     <!-- end of tabs -->
                     {% if messages %}
@@ -1009,24 +672,6 @@
             <!-- Footer -->
             <div id="footer-wrapper">
             {% block footer %}
-                <footer class="border-t border-border bg-frame py-8 mt-8">
-                    <div class="text-center text-sm text-gray-500">
-                        <p>
-                            <a href="{% url 'home' %}">
-                                <img src="{% static "dojo/img/symbol.svg" %}" alt="{% trans "DefectDojo Chop" %}" style="height:40px;width:auto;display:inline-block"/>
-                            </a>
-                        </p>
-                        <p class="mt-2">{% dojo_version %} ({% dojo_current_hash %})</p>
-                        <p>
-                            Detailed DefectDojo documentation can be found in our <a href="{% dojo_docs_url %}" class="text-dd-interactive-700 hover:underline">GitHub Pages</a>.
-                        </p>
-                        <p>
-                            DefectDojo is licensed under the <a href="https://github.com/DefectDojo/django-DefectDojo/blob/master/LICENSE.md" class="text-dd-interactive-700 hover:underline">3-Clause BSD License</a>.
-                            | <a href="https://github.com/DefectDojo/django-DefectDojo/blob/master/NOTICE" class="text-dd-interactive-700 hover:underline">Dependencies Notice.</a>
-                        </p>
-                        <p>&copy; 2015-{% now "Y" %} DefectDojo, Inc. All rights reserved. DefectDojo is trademark of DefectDojo, Inc.</p>
-                    </div>
-                </footer>
             {% endblock %}
             </div>
         </div>
@@ -1055,48 +700,8 @@
                         }, Math.min(timeout, 2147483) * 1000);
                     })();
                 {% endif %}
-
-                // Jira issue paste handler — strip URL to issue key (vanilla JS)
-                var jiraInput = document.getElementById('id_jiraform-jira_issue');
-                if (jiraInput) {
-                    jiraInput.addEventListener('paste', function() {
-                        var el = this;
-                        setTimeout(function() {
-                            el.value = el.value.substring(el.value.lastIndexOf('/') + 1);
-                        }, 100);
-                    });
-                }
-
-                // Bootstrap-select removed — native <select> styled by @tailwindcss/forms
             });
         </script>
-        {% if SHOW_GITHUB_STAR_PROMPT %}
-            <div id="github-star-prompt" class="github-star-prompt" role="dialog" aria-labelledby="github-star-prompt-title">
-                <form method="post" action="{% url 'github_star_prompt' %}" class="github-star-prompt-form github-star-prompt-close-form">
-                    {% csrf_token %}
-                    <input type="hidden" name="choice" value="later">
-                    <button type="submit" class="github-star-prompt-close" aria-label="{% trans 'Close' %}">&times;</button>
-                </form>
-                <h2 id="github-star-prompt-title" class="github-star-prompt-title">
-                    <i class="fa-solid fa-star" aria-hidden="true"></i> {% trans "Enjoying DefectDojo?" %}
-                </h2>
-                <p class="github-star-prompt-body">
-                    {% trans "DefectDojo is open source. If it helped today, a GitHub star helps other security engineers and developers find it!" %}
-                </p>
-                <div class="github-star-prompt-actions">
-                    <form method="post" action="{% url 'github_star_prompt' %}" target="_blank" rel="noopener" class="github-star-prompt-form github-star-prompt-star-form">
-                        {% csrf_token %}
-                        <input type="hidden" name="choice" value="star">
-                        <button type="submit" class="btn btn-primary"><i class="fa-regular fa-star" aria-hidden="true"></i> {% trans "Star on GitHub" %}</button>
-                    </form>
-                    <form method="post" action="{% url 'github_star_prompt' %}" class="github-star-prompt-form">
-                        {% csrf_token %}
-                        <input type="hidden" name="choice" value="later">
-                        <button type="submit" class="btn btn-secondary">{% trans "Later" %}</button>
-                    </form>
-                </div>
-            </div>
-        {% endif %}
         {% block extra_javascript %}
         {% endblock %}
         {% block postscript %}
