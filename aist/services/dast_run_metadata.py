@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from aist.integrations.dast_report import TOKEN_JOB_BUCKETS
 from aist.models import AISTPipeline, DastRunMetadata
 
 # ``thinking`` is deliberately excluded: it is already counted inside ``output``, so adding it
@@ -48,13 +49,31 @@ def _duration_seconds(row: DastRunMetadata) -> int | None:
     return seconds if seconds >= 0 else None
 
 
+def _bucket_view(bucket: dict[str, Any]) -> dict[str, Any]:
+    """A bucket gains the total its segment is sized by, so the UI only divides."""
+    return {**bucket, "total_tokens": _sum_reported([bucket.get(column) for column in _TOKEN_TOTAL_COLUMNS])}
+
+
 def _buckets_view(buckets: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
-    """Each bucket gains the total its segment is sized by, so the UI only divides."""
     if buckets is None:
         return None
+    return [_bucket_view(bucket) for bucket in buckets]
+
+
+def _jobs_view(jobs: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    """Each job's accepted and discarded buckets gain their totals the same way."""
+    if jobs is None:
+        return None
     return [
-        {**bucket, "total_tokens": _sum_reported([bucket.get(column) for column in _TOKEN_TOTAL_COLUMNS])}
-        for bucket in buckets
+        {
+            **job,
+            **{
+                attempt: _bucket_view(job[attempt])
+                for attempt in TOKEN_JOB_BUCKETS
+                if attempt in job
+            },
+        }
+        for job in jobs
     ]
 
 
@@ -131,6 +150,7 @@ def dast_run_detail(pipeline: AISTPipeline) -> dict[str, Any] | None:
         "tokens": {column: getattr(row, column) for column in _TOKEN_COUNTER_COLUMNS},
         "token_by_phase": _buckets_view(row.token_by_phase),
         "token_by_agent_type": _buckets_view(row.token_by_agent_type),
+        "token_by_job": _jobs_view(row.token_by_job),
         "economy": _economy_view(row.token_economy),
         "agents": _agents_total(row.token_by_agent_type),
         "token_accounting_consistent": row.token_accounting_consistent,

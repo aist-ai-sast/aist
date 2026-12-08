@@ -445,6 +445,7 @@ class DastRunMetadataManager(models.Manager):
             },
             "token_by_phase": self._reported_buckets(usage, "by_phase"),
             "token_by_agent_type": self._reported_buckets(usage, "by_agent_type"),
+            "token_by_job": self._reported_buckets(usage, "by_job"),
             "token_economy": (
                 None if self._reported(usage, "economy") is None
                 else usage.economy.as_wire()
@@ -545,6 +546,8 @@ class DastRunMetadata(models.Model):
     model_calls = models.PositiveIntegerField(null=True, blank=True)
     token_by_phase = models.JSONField(null=True, blank=True, default=None)
     token_by_agent_type = models.JSONField(null=True, blank=True, default=None)
+    # One object per DAST job (``key`` is the job id) with its accepted and discarded attempt spend.
+    token_by_job = models.JSONField(null=True, blank=True, default=None)
     token_economy = models.JSONField(null=True, blank=True, default=None)
     # False when a breakdown could be compared against the reported total and disagreed with
     # it. Recorded and surfaced rather than rejected: both sides are individually well-formed,

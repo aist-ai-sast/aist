@@ -44,6 +44,12 @@ _TOKEN_COUNTER_ATTRIBUTES = tuple(_TOKEN_BUCKET_COUNTERS.values())
 _TOKEN_ECONOMY_COUNTS = (
     "tokens_per_check", "tokens", "checks", "commands", "waits", "artifact_reads", "contract_reads",
 )
+# ``by_job`` is the per-job spend: which job it was, how many attempts it took, and the
+# attempt it kept versus the attempts it discarded, each as an unkeyed token bucket.
+_TOKEN_JOB_LABELS = ("purpose", "contract", "phase", "status")
+_TOKEN_JOB_COUNTS = ("attempts", "accepted_attempt", "discarded_attempts")
+# Public: the read API adds a total inside each of these buckets.
+TOKEN_JOB_BUCKETS = ("accepted", "discarded")
 _DELIVERY_QUALITIES = {"complete", "degraded", "partial"}
 _AUDIT_STATES = {"complete", "incomplete", "failed", "unavailable"}
 _OPERATOR_CLASSIFICATIONS = {
@@ -129,6 +135,37 @@ class DastTokenBucket:
 
 
 @dataclass(frozen=True, slots=True)
+class DastTokenJob:
+
+    """One DAST job's spend, split into the attempt it kept and the attempts it discarded."""
+
+    key: str
+    purpose: str | None = None
+    contract: str | None = None
+    phase: str | None = None
+    status: str | None = None
+    checks: tuple[str, ...] | None = None
+    attempts: int | None = None
+    accepted_attempt: int | None = None
+    discarded_attempts: int | None = None
+    accepted: DastTokenBucket | None = None
+    discarded: DastTokenBucket | None = None
+
+    def as_wire(self) -> dict[str, Any]:
+        """Persisted shape — the job id as ``key`` plus only what the provider reported."""
+        wire: dict[str, Any] = {"key": self.key}
+        for field_name in (*_TOKEN_JOB_LABELS, *_TOKEN_JOB_COUNTS):
+            if (value := getattr(self, field_name)) is not None:
+                wire[field_name] = value
+        if self.checks is not None:
+            wire["checks"] = list(self.checks)
+        for field_name in TOKEN_JOB_BUCKETS:
+            if (bucket := getattr(self, field_name)) is not None:
+                wire[field_name] = bucket.as_wire()
+        return wire
+
+
+@dataclass(frozen=True, slots=True)
 class DastRunEconomy:
 
     """Provider-owned measurements of one check's cost and harness overhead."""
@@ -157,6 +194,8 @@ class DastTokenUsage:
     total: DastTokenBucket | None = None
     by_phase: tuple[DastTokenBucket, ...] | None = None
     by_agent_type: tuple[DastTokenBucket, ...] | None = None
+    # Not part of ``accounting_consistent``: jobs are a different cut of the spend.
+    by_job: tuple[DastTokenJob, ...] | None = None
     economy: DastRunEconomy | None = None
     # True/False when a breakdown could be compared against ``total``, None when the report
     # carried nothing comparable. A False is recorded and surfaced, never rejected: both
@@ -537,19 +576,90 @@ def _token_bucket(value: object, *, key: str = "") -> DastTokenBucket | None:
     )
 
 
-def _token_buckets(value: object) -> tuple[DastTokenBucket, ...] | None:
+def _keyed_breakdown(value: object, parse) -> tuple | None:
+    """
+    Parse a breakdown keyed by id, all or nothing.
+
+    ``parse(entry, key=...)`` returns None for an entry it cannot read, and one unreadable key or
+    entry withholds the whole breakdown rather than presenting a partial account as complete.
+    """
     if not isinstance(value, dict) or not value:
         return None
-    buckets: list[DastTokenBucket] = []
+    entries: list = []
     for key, value_item in value.items():
         parsed_key = _optional_text(key)
-        if parsed_key is None:
+        entry = None if parsed_key is None else parse(value_item, key=parsed_key)
+        if entry is None:
             return None
-        bucket = _token_bucket(value_item, key=parsed_key)
-        if bucket is None:
+        entries.append(entry)
+    return tuple(entries)
+
+
+# Marks a job field that was present but could not be read, as opposed to one that was absent.
+_UNREADABLE = object()
+
+
+def _blank_text(value: object) -> bool:
+    return isinstance(value, str) and not value.strip()
+
+
+def _blank_object(value: object) -> bool:
+    return isinstance(value, dict) and not value
+
+
+def _job_field(value: object, parse, blank=None) -> object:
+    """
+    Absent stays None, and so does an empty value of the field's own type (``blank``).
+
+    Anything else ``parse`` cannot read — including an empty value of another type — is unreadable.
+    """
+    if value is None or (blank is not None and blank(value)):
+        return None
+    parsed = parse(value)
+    return _UNREADABLE if parsed is None else parsed
+
+
+def _job_checks(value: object) -> tuple[str, ...] | None:
+    """An empty list is a real answer — a job that ran no checks — not an absent one."""
+    return () if isinstance(value, list) and not value else _optional_names(value)
+
+
+def _job_bucket(value: object) -> DastTokenBucket | None:
+    """
+    The shared bucket parser, held to counters only.
+
+    A ``name`` or ``agents`` value belongs to phase and agent-type buckets and refuses the bucket; so does
+    a counter the shared parser had to drop, and a bucket that carries no counter it can read.
+    """
+    bucket = _token_bucket(value)
+    if bucket is None or value.get("name") is not None or value.get("agents") is not None:
+        return None
+    for wire_key, attribute in _TOKEN_BUCKET_COUNTERS.items():
+        if value.get(wire_key) is not None and getattr(bucket, attribute) is None:
             return None
-        buckets.append(bucket)
-    return tuple(buckets)
+    if all(getattr(bucket, attribute) is None for attribute in _TOKEN_COUNTER_ATTRIBUTES):
+        return None
+    return bucket
+
+
+def _token_job(value: object, *, key: str) -> DastTokenJob | None:
+    if not isinstance(value, dict):
+        return None
+    fields = {
+        **{
+            field_name: _job_field(value.get(field_name), _optional_text, _blank_text)
+            for field_name in _TOKEN_JOB_LABELS
+        },
+        "checks": _job_field(value.get("checks"), _job_checks),
+        **{field_name: _job_field(value.get(field_name), _optional_count) for field_name in _TOKEN_JOB_COUNTS},
+        **{
+            field_name: _job_field(value.get(field_name), _job_bucket, _blank_object)
+            for field_name in TOKEN_JOB_BUCKETS
+        },
+    }
+    if any(parsed is _UNREADABLE for parsed in fields.values()):
+        return None
+    return DastTokenJob(key=key, **fields)
 
 
 def _accounting_consistent(
@@ -578,8 +688,8 @@ def _token_usage(value: object) -> DastTokenUsage | None:
     if not isinstance(value, dict) or not value:
         return None
     total = _token_bucket(value.get("total"))
-    by_phase = _token_buckets(value.get("by_phase"))
-    by_agent_type = _token_buckets(value.get("by_agent_type"))
+    by_phase = _keyed_breakdown(value.get("by_phase"), _token_bucket)
+    by_agent_type = _keyed_breakdown(value.get("by_agent_type"), _token_bucket)
     raw_economy = value.get("economy")
     economy = (
         DastRunEconomy(**{
@@ -593,6 +703,8 @@ def _token_usage(value: object) -> DastTokenUsage | None:
         total=total,
         by_phase=by_phase,
         by_agent_type=by_agent_type,
+        # Parsed on its own, so a malformed job can only ever null ``by_job``.
+        by_job=_keyed_breakdown(value.get("by_job"), _token_job),
         economy=economy,
         accounting_consistent=_accounting_consistent(total, (by_phase, by_agent_type)),
     )

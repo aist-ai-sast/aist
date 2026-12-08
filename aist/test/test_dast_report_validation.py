@@ -394,6 +394,20 @@ class DastRunMetadataBestEffortTests(SimpleTestCase):
         self.assertTrue(metadata.token_usage.accounting_consistent)
         self.assertEqual(metadata.token_usage.economy.tokens_per_check, 498969)
 
+    def test_an_absent_or_empty_per_job_breakdown_is_null(self):
+        for by_job in ({}, None):
+            with self.subTest(by_job=by_job):
+                usage = {"total": {"input": 5, "output": 7, "calls": 2}}
+                if by_job is not None:
+                    usage["by_job"] = by_job
+                report = _report()
+                report["dast_run_metadata"]["token_usage"] = usage
+
+                token_usage = _validate(report).run_metadata.token_usage
+
+                self.assertIsNone(token_usage.by_job)
+                self.assertEqual(token_usage.total.output_tokens, 7)
+
     def test_check_provenance_exclusion_survives_without_an_untrusted_identity(self):
         report = _report()
         report["dast_run_metadata"].update({

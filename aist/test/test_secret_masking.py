@@ -396,6 +396,14 @@ class DastTokenAccountingMaskingTests(AISTApiBase):
                 "token_by_agent_type": [
                     {"key": "dast-check-runner", "agents": 14, "total_tokens": 48659086},
                 ],
+                "token_by_job": [
+                    {
+                        "key": "job-check-authn",
+                        "checks": ["authn"],
+                        "accepted": {"output_tokens": 200, "total_tokens": 5512},
+                        "discarded": {"output_tokens": 300, "total_tokens": 4510},
+                    },
+                ],
             },
         }
 
@@ -410,6 +418,7 @@ class DastTokenAccountingMaskingTests(AISTApiBase):
             "model_calls": None,
             "token_by_phase": None,
             "token_by_agent_type": None,
+            "token_by_job": None,
             "token_accounting_consistent": None,
             "tokens": {"input_tokens": None, "output_tokens": None},
         }

@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from dojo.authorization.roles_permissions import Roles
@@ -69,6 +70,29 @@ RUN_TOKEN_USAGE = {
             "cache_read": 799618,
             "calls": 8,
         },
+    },
+}
+
+# Two jobs in the engine's ``by_job`` shape: one settled on its second attempt, one never settled.
+RUN_TOKEN_JOBS = {
+    "job-check-authn": {
+        "purpose": "check",
+        "contract": "check",
+        "phase": "6",
+        "status": "completed",
+        "checks": ["authn", "web-vuln-hunter"],
+        "attempts": 2,
+        "accepted_attempt": 2,
+        "discarded_attempts": 1,
+        "accepted": {"input": 12, "output": 200, "cache_read": 5000, "cache_creation": 300, "thinking": 0, "calls": 4},
+        "discarded": {"input": 10, "output": 300, "cache_read": 4000, "cache_creation": 200, "thinking": 0, "calls": 3},
+    },
+    "job-verify": {
+        "checks": [],
+        "attempts": 1,
+        "accepted_attempt": 0,
+        "discarded_attempts": 1,
+        "discarded": {"input": 4, "output": 90, "cache_read": 800, "cache_creation": 60, "thinking": 0, "calls": 1},
     },
 }
 
@@ -435,6 +459,131 @@ class DastFinalizationTests(TestCase):
         self.assertEqual(row.output_tokens, 2081)
         self.assertEqual(row.model_calls, 8)
         self.assertTrue(row.token_accounting_consistent)
+        # An engine that predates the per-job breakdown leaves it absent, not empty.
+        self.assertIsNone(row.token_by_job)
+
+    def _finalize_with_token_jobs(self, by_job):
+        report = _validated_report(
+            correlation_id=self.remote.id,
+            run_metadata={"token_usage": {**RUN_TOKEN_USAGE, "by_job": by_job}},
+        )
+        with self.captureOnCommitCallbacks(execute=False):
+            result = finalize_dast_report(
+                pipeline_id=self.remote.id,
+                report=report,
+                binding=self.binding,
+                logger=LOGGER,
+                lead=self.lead,
+            )
+        return result, DastRunMetadata.objects.get(pipeline_id=self.remote.id)
+
+    def test_the_per_job_token_breakdown_lands_on_the_pipeline(self):
+        _result, row = self._finalize_with_token_jobs(RUN_TOKEN_JOBS)
+
+        self.assertEqual(row.token_by_job, [
+            {
+                "key": "job-check-authn",
+                "purpose": "check",
+                "contract": "check",
+                "phase": "6",
+                "status": "completed",
+                "attempts": 2,
+                "accepted_attempt": 2,
+                "discarded_attempts": 1,
+                "checks": ["authn", "web-vuln-hunter"],
+                "accepted": {
+                    "input_tokens": 12,
+                    "output_tokens": 200,
+                    "thinking_tokens": 0,
+                    "cache_creation_tokens": 300,
+                    "cache_read_tokens": 5000,
+                    "calls": 4,
+                },
+                "discarded": {
+                    "input_tokens": 10,
+                    "output_tokens": 300,
+                    "thinking_tokens": 0,
+                    "cache_creation_tokens": 200,
+                    "cache_read_tokens": 4000,
+                    "calls": 3,
+                },
+            },
+            {
+                # Absent labels and a missing bucket stay absent; an empty check list is a job that
+                # ran no checks, and a job that never settled keeps its zero accepted attempt.
+                "key": "job-verify",
+                "attempts": 1,
+                "accepted_attempt": 0,
+                "discarded_attempts": 1,
+                "checks": [],
+                "discarded": {
+                    "input_tokens": 4,
+                    "output_tokens": 90,
+                    "thinking_tokens": 0,
+                    "cache_creation_tokens": 60,
+                    "cache_read_tokens": 800,
+                    "calls": 1,
+                },
+            },
+        ])
+        # Jobs are not part of the accounting check: their spend does not add up to the total.
+        self.assertTrue(row.token_accounting_consistent)
+
+    def test_an_empty_label_and_an_empty_attempt_bucket_are_omitted_and_the_job_still_lands(self):
+        result, row = self._finalize_with_token_jobs({"job-empty": {
+            "purpose": "", "accepted": {}, "attempts": 1, "discarded_attempts": 1,
+            "discarded": {"input": 2, "output": 30, "calls": 1},
+        }})
+
+        self.assertEqual(len(result.finding_ids), 1)
+        self.assertEqual(len(row.token_by_job), 1)
+        stored = row.token_by_job[0]
+        self.assertEqual(stored["key"], "job-empty")
+        self.assertNotIn("purpose", stored)
+        self.assertNotIn("accepted", stored)
+        self.assertEqual(stored["discarded"]["output_tokens"], 30)
+
+    def test_a_malformed_per_job_breakdown_is_null_and_everything_else_still_lands(self):
+        malformed = {
+            "wrong type": ["job-check-authn"],
+            "entry that is not an object": {**RUN_TOKEN_JOBS, "job-broken": "completed"},
+            "bucket that does not parse": {
+                **RUN_TOKEN_JOBS, "job-broken": {"accepted": "lots"},
+            },
+            "negative attempt count": {
+                **RUN_TOKEN_JOBS, "job-broken": {"attempts": -1},
+            },
+            "negative bucket counter": {
+                **RUN_TOKEN_JOBS, "job-broken": {"discarded": {"input": 4, "output": -90}},
+            },
+            "unreadable label": {**RUN_TOKEN_JOBS, "job-broken": {"purpose": 5}},
+            "checks that are not a list": {**RUN_TOKEN_JOBS, "job-broken": {"checks": "authn"}},
+            "checks with an empty name": {**RUN_TOKEN_JOBS, "job-broken": {"checks": [""]}},
+            "empty container for a count": {**RUN_TOKEN_JOBS, "job-broken": {"attempts": []}},
+            "bucket carrying a phase name": {
+                **RUN_TOKEN_JOBS, "job-broken": {"accepted": {"name": "depth", "input": 4}},
+            },
+            "bucket carrying an agent count": {
+                **RUN_TOKEN_JOBS, "job-broken": {"accepted": {"agents": 1, "input": 4}},
+            },
+            "bucket with no counter it can read": {
+                **RUN_TOKEN_JOBS, "job-broken": {"accepted": {"input_tokens": 5}},
+            },
+        }
+        for case, by_job in malformed.items():
+            # Each case is a first delivery to the same pipeline, so its import is rolled back after.
+            with self.subTest(case), transaction.atomic():
+                result, row = self._finalize_with_token_jobs(by_job)
+
+                self.assertIsNone(row.token_by_job)
+                self.assertEqual(len(result.finding_ids), 1)
+                self.assertTrue(Finding.objects.filter(pk__in=result.finding_ids).exists())
+                self.assertEqual(row.output_tokens, 2081)
+                self.assertEqual(row.model_calls, 8)
+                self.assertEqual([bucket["key"] for bucket in row.token_by_phase], ["2"])
+                self.assertEqual([bucket["key"] for bucket in row.token_by_agent_type], ["dast-verify"])
+                self.assertTrue(row.token_accounting_consistent)
+                transaction.set_rollback(True)
 
     def test_run_metadata_lands_the_same_way_for_an_operator_upload(self):
         report = _validated_report(
@@ -473,6 +622,7 @@ class DastFinalizationTests(TestCase):
         self.assertIsNone(row.analysed_names)
         self.assertIsNone(row.output_tokens)
         self.assertIsNone(row.token_by_phase)
+        self.assertIsNone(row.token_by_job)
         self.assertIsNone(row.token_accounting_consistent)
 
     def test_redelivering_the_same_report_keeps_exactly_one_metadata_row(self):

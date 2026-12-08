@@ -154,6 +154,7 @@ _NON_SENSITIVE_KEYS: frozenset[str] = frozenset(
         "cache_read_tokens",
         "token_by_phase",
         "token_by_agent_type",
+        "token_by_job",
         "token_accounting_consistent",
         "tokens_per_check",
     },

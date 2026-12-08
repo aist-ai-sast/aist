@@ -12,6 +12,7 @@ from aist.integrations.dast_report import (
     DastCoverage,
     DastRunEconomy,
     DastTokenBucket,
+    DastTokenJob,
     DastTokenUsage,
     ValidatedDastReport,
     ValidatedDastRunMetadata,
@@ -81,6 +82,21 @@ BY_AGENT = (
         calls=108,
     ),
 )
+BY_JOB = (
+    DastTokenJob(
+        key="job-check-authn",
+        purpose="check",
+        phase="6",
+        status="completed",
+        checks=("authn",),
+        attempts=2,
+        accepted_attempt=2,
+        discarded_attempts=1,
+        accepted=DastTokenBucket(input_tokens=12, output_tokens=200, cache_creation_tokens=300, cache_read_tokens=5000),
+        discarded=DastTokenBucket(input_tokens=10, output_tokens=300, cache_creation_tokens=200, cache_read_tokens=4000),
+    ),
+    DastTokenJob(key="job-unsettled", attempts=1, accepted_attempt=0, discarded_attempts=1),
+)
 GRAND_TOTAL = 2234 + 951808 + 2578204 + 90024238
 ECONOMY = DastRunEconomy(
     tokens_per_check=498969,
@@ -109,6 +125,7 @@ def _metadata(**overrides) -> ValidatedDastRunMetadata:
             total=TOTAL,
             by_phase=BY_PHASE,
             by_agent_type=BY_AGENT,
+            by_job=BY_JOB,
             economy=ECONOMY,
             accounting_consistent=True,
         ),
@@ -168,6 +185,18 @@ class DastRunMetadataDerivationTests(AISTApiBase):
         phases = {bucket["key"]: bucket["total_tokens"] for bucket in detail["token_by_phase"]}
         self.assertEqual(phases["6"], 1320 + 584186 + 1647095 + 54591759)
         self.assertEqual(phases["4"], 28 + 6819 + 40321 + 2186768)
+
+    def test_each_job_attempt_bucket_carries_its_total_too(self):
+        jobs = {job["key"]: job for job in dast_run_detail(_Carrier(_metadata()))["token_by_job"]}
+
+        self.assertEqual(jobs["job-check-authn"]["accepted"]["total_tokens"], 12 + 200 + 300 + 5000)
+        self.assertEqual(jobs["job-check-authn"]["discarded"]["total_tokens"], 10 + 300 + 200 + 4000)
+        self.assertEqual(jobs["job-check-authn"]["checks"], ["authn"])
+        # A job that never settled reports no attempt buckets, and none are invented for it.
+        self.assertEqual(
+            jobs["job-unsettled"],
+            {"key": "job-unsettled", "attempts": 1, "accepted_attempt": 0, "discarded_attempts": 1},
+        )
 
     def test_a_total_is_withheld_when_one_of_its_components_went_unreported(self):
         partial = _metadata(
@@ -296,6 +325,8 @@ class DastRunMetadataReadPathTests(AISTApiBase):
         self.assertEqual(payload["beyond_plan_names"], ["cloud-prod-hdw-mx"])
         self.assertEqual(payload["agents"], 22)
         self.assertEqual({bucket["key"] for bucket in payload["token_by_phase"]}, {"6", "4"})
+        self.assertEqual([job["key"] for job in payload["token_by_job"]], ["job-check-authn", "job-unsettled"])
+        self.assertEqual(payload["token_by_job"][0]["accepted"]["output_tokens"], 200)
         self.assertEqual(payload["economy"], {
             **{key: value for key, value in ECONOMY.as_wire().items() if key != "tokens"},
             "total_tokens": ECONOMY.tokens,
