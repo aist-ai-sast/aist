@@ -8,19 +8,27 @@ import {
 } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
 import { adminColor } from "../shared/AdminTheme";
+import { formatCompactTokens, formatCount } from "../../lib/dastRun";
 
 use([BarChart, AriaComponent, GridComponent, TooltipComponent, SVGRenderer]);
-const compact = (value) =>
-  new Intl.NumberFormat("en", {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(value);
-const exact = (value) => new Intl.NumberFormat("en-US").format(value);
+/** A job's token total as DAST counts it, with what its discarded attempts spent when they spent any. */
+export function TokenFigures({ tokens }) {
+  return (
+    <span className="wb-token-figures">
+      <b>{formatCompactTokens(tokens.total)}</b>
+      {tokens.discarded > 0 && (
+        <span className="wb-token-discarded">
+          +{formatCompactTokens(tokens.discarded)} discarded
+        </span>
+      )}
+    </span>
+  );
+}
 
 // Geometry and chart styling come from the accepted QueueWorkbench prototype.
 export function TokenBars({ group }) {
   const ref = useRef(null);
-  const description = `${group.label}: ${group.values.map((item) => `${item.label} ${item.value == null ? "not provided" : exact(item.value)}`).join(", ")}`;
+  const description = `${group.label}: ${group.values.map((item) => `${item.label} ${item.value == null ? "not provided" : formatCount(item.value)}`).join(", ")}`;
   useEffect(() => {
     const chart = init(ref.current, null, { renderer: "svg" });
     const values = group.values;
@@ -39,7 +47,7 @@ export function TokenBars({ group }) {
         trigger: "item",
         renderMode: "richText",
         formatter: (p) =>
-          `${p.name}: ${p.value == null ? "Not provided" : exact(p.value)} ${group.unit || ""}`,
+          `${p.name}: ${p.value == null ? "Not provided" : formatCount(p.value)} ${group.unit || ""}`,
       },
       xAxis: {
         type: "value",
@@ -69,7 +77,7 @@ export function TokenBars({ group }) {
             show: true,
             position: "right",
             fontSize: 11,
-            formatter: (p) => (p.value == null ? "—" : compact(p.value)),
+            formatter: (p) => (p.value == null ? "—" : formatCompactTokens(p.value)),
             color: adminColor("text"),
           },
         },

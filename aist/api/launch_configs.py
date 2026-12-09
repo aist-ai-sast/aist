@@ -4,7 +4,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django_filters import rest_framework as django_filters
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse, extend_schema, extend_schema_field
-from rest_framework import serializers, status
+from rest_framework import generics, serializers, status
+from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
 from aist.api.bootstrap import _import_sast_pipeline_package  # noqa: F401
@@ -14,7 +15,7 @@ from aist.api.launch_requests import (
     launch_request_response,
 )
 from aist.api.schema import AISTApiTag
-from aist.authz import Action, AISTAPIView, ResourcePolicy, queryset_for_action
+from aist.authz import Action, AISTAPIView, AISTAuthzMixin, ResourcePolicy, queryset_for_action
 from aist.integrations.dast_config import DastBindingParameters, DastConfigError
 from aist.integrations.dast_readiness import check_dast_launch_readiness
 from aist.models import (
@@ -29,6 +30,7 @@ from aist.models import (
 )
 from aist.models.dast import launch_violation_errors
 from aist.pipeline_args import PipelineArguments
+from aist.utils.ordering import TableOrderingFilter, TablePagination
 
 
 class LaunchConfigSerializer(serializers.ModelSerializer):
@@ -932,8 +934,20 @@ class ProjectLaunchConfigActionDetailAPI(AISTAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class LaunchConfigDashboardListAPI(AISTAPIView):
+class LaunchConfigDashboardListAPI(AISTAuthzMixin, generics.ListAPIView):
+
+    """The Launch Scheduling page's launch-config table: one filtered, searched, ordered page."""
+
     authz = ResourcePolicy(resource=AISTProjectLaunchConfig, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    serializer_class = LaunchConfigDashboardSerializer
+    pagination_class = TablePagination
+    filter_backends = (django_filters.DjangoFilterBackend, SearchFilter)
+    search_fields = (
+        "project__product__name",
+        "project__product__prod_type__aist_organization__name",
+        "name",
+        "description",
+    )
 
     class FilterSet(django_filters.FilterSet):
         organization_id = django_filters.NumberFilter(
@@ -941,36 +955,36 @@ class LaunchConfigDashboardListAPI(AISTAPIView):
         )
         project_id = django_filters.NumberFilter(field_name="project_id")
         is_default = django_filters.BooleanFilter(field_name="is_default")
+        ordering = TableOrderingFilter(fields=(
+            ("project__product__name", "project"),
+            ("name", "name"),
+            ("is_default", "is_default"),
+            ("updated", "updated"),
+            ("description", "description"),
+        ))
 
         class Meta:
             model = AISTProjectLaunchConfig
-            fields = ("organization_id", "project_id", "is_default")
+            fields = ("organization_id", "project_id", "is_default", "ordering")
 
-    @extend_schema(
-        responses={200: LaunchConfigDashboardSerializer(many=True)},
-        tags=[AISTApiTag.LAUNCH_CONFIGS.value],
-    )
-    def get(self, request):
-        filterset = self.FilterSet(
-            data=request.query_params,
-            queryset=(
-                self.authorized_queryset()
-                .select_related(
-                    "project__product__prod_type__aist_organization",
-                    "trigger_project_version",
-                    "dast_binding__target__integration__dast_state",
-                    "dast_binding__target__integration__vpn_integration__vpn_secret",
-                )
-                .prefetch_related("actions")
-                .order_by("-updated")
-            ),
-            request=request,
+    filterset_class = FilterSet
+
+    def get_queryset(self):
+        return (
+            self.authorized_queryset()
+            .select_related(
+                "project__product__prod_type__aist_organization",
+                "trigger_project_version",
+                "dast_binding__target__integration__dast_state",
+                "dast_binding__target__integration__vpn_integration__vpn_secret",
+            )
+            .prefetch_related("actions")
+            .order_by("project__product__name", "-updated", "-pk")
         )
-        if not filterset.is_valid():
-            return Response(filterset.errors, status=status.HTTP_400_BAD_REQUEST)
-        qs = filterset.qs
 
-        return Response(LaunchConfigDashboardSerializer(qs, many=True).data)
+    @extend_schema(tags=[AISTApiTag.LAUNCH_CONFIGS.value])
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
 
     @extend_schema(
         tags=[AISTApiTag.LAUNCH_CONFIGS.value],

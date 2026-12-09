@@ -197,9 +197,9 @@ anchor after an admission failure.
 ## Watch and steer a run's work queue
 
 On the administrative pipeline page of a DAST run (superusers only), use the
-**Run queue** block. It lists the job holding a claim, the work waiting behind
+**DAST queue** block. It lists the job holding a claim, the work waiting behind
 it, any operator hold, and the leads the run declined; filter by status or
-phase, search, and open a row for its full detail. The block is present for a
+phase, search, sort by a column, and open a row for its full detail. The block is present for a
 DAST run from the start; the queue becomes addressable once the provider accepts
 the run, so a scan can be watched while it is still going. A finished run is
 read once and not polled again, so its block is a record of what the run did.
@@ -223,16 +223,18 @@ first when a control is missing:
 | The block says the provider has not reported a run yet | Nothing yet. A queue is addressed by the provider's run identity, which reaches AIST once the provider accepts the run |
 | The block says it is reading the queue and never shows one | Whether a background worker is running and consuming tasks. With no worker nothing reads the gateway, and the block waits indefinitely |
 | A command is accepted but no receipt appears | Worker health first, then Valkey, then the gateway. A command is sent by a worker, so a receipt that never arrives is a delivery problem rather than a rejected command. A worker that answered but could not leave the answer where the page collects it logs the receipt or refusal at error level, and the queue itself shows what was applied |
+| A notice that there were too many queue reads in a short time, with the queue left as it was | The per-user queue rate limit described below. Repeated **Refresh** clicks or column sorts reach it. Nothing is wrong with the run or the integration: the block keeps the queue it shows and reads again at its next interval once the limit allows. A command sent while the limit holds is reported as not sent |
 | **Refresh** leaves the queue's age unchanged | Whether Valkey is reachable. The stored queue lives in the database and keeps rendering, but the read a refresh asks for travels through the broker, so freshness stops while Valkey is down and resumes with it |
 
 Steering requires project-operate permission. Do not treat the block as a
 substitute for **Stop**: cancelling the pipeline is still the AIST-side action
 that records cancellation intent and drives recovery.
 
-How often this installation may read or command a run's queue is bounded by
+How often each user may read or command DAST run queues is bounded by
 `DD_AIST_DAST_QUEUE_THROTTLE_RATE` (default `240/hour`), set on the Django
-service. Refreshing in a loop exhausts it; wait for the gateway's own cadence
-instead. Collecting a command's answer has its own bound,
+service. Every read counts against it, including the re-read each column sort
+asks for, so refreshing in a loop or sorting repeatedly exhausts it; wait for
+the gateway's own cadence instead. Collecting a command's answer has its own bound,
 `DD_AIST_DAST_QUEUE_POLL_THROTTLE_RATE` (default `1200/hour`), because a page
 asks for one answer many times while the worker is out and must not spend what
 the next command needs.

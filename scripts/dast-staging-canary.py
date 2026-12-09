@@ -193,13 +193,9 @@ def _load_run_manifest(path: Path) -> dict:
 
 
 def _queue_item(client: AistClient, request_id: int) -> dict:
-    response = client.request("GET", "launch-requests/?limit=2000")
-    results = response.get("results") if isinstance(response, dict) else None
-    if not isinstance(results, list):
-        raise CanaryError("Launch request list response is invalid.")
-    item = next((candidate for candidate in results if candidate.get("id") == request_id), None)
-    if item is None:
-        raise CanaryError("Canary launch request is no longer visible in the authorized list.")
+    item = client.request("GET", f"launch-requests/{request_id}/")
+    if not isinstance(item, dict) or item.get("id") != request_id:
+        raise CanaryError("Launch request response is invalid.")
     return item
 
 

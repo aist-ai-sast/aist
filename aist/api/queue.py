@@ -4,14 +4,23 @@ from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
-from rest_framework import serializers, status
+from django_filters import rest_framework as django_filters
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import generics, serializers, status
+from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
 from aist.api.schema import AISTApiTag
-from aist.authz import Action, AISTAPIView, ResourcePolicy
+from aist.authz import Action, AISTAPIView, AISTAuthzMixin, ResourcePolicy
 from aist.execution.cancellation import CANCELLABLE_STATES, cancel_launch_request
-from aist.models import AISTStatus, PipelineLaunchRequest, PipelineLaunchRequestState
+from aist.models import (
+    AISTStatus,
+    PipelineExecutionType,
+    PipelineLaunchOrigin,
+    PipelineLaunchRequest,
+    PipelineLaunchRequestState,
+)
+from aist.utils.ordering import TableOrderingFilter, TablePagination, choice_label
 from aist.utils.pipeline import stop_pipeline
 
 # Read = Product_View (Reader+); write (clear/delete) = Product_Edit (Maintainer+).
@@ -22,8 +31,8 @@ _LAUNCH_REQUEST_POLICY = ResourcePolicy(
 )
 
 # A request in one of these states is actively being worked by the claim/plan/dispatch
-# pipeline right now; deleting it out from under that machinery would either desync the
-# worker or (pre-fix) hit the PROTECT constraint on its execution lease. PENDING has
+# pipeline right now; deleting it out from under that machinery would desync the
+# worker. PENDING has
 # never been claimed and DISPATCHED has already handed off to the pipeline object, so
 # both are safe to remove directly once any lease they hold has been released.
 _DELETE_BLOCKED_STATES = frozenset({
@@ -78,51 +87,71 @@ class LaunchRequestQueueRowSerializer(serializers.ModelSerializer):
         return max(0, int((self.context["now"] - launch_request.created).total_seconds()))
 
 
-class LaunchRequestQueueSerializer(serializers.Serializer):
-    results = LaunchRequestQueueRowSerializer(many=True)
-
-
 def _blocked_from_delete(request: PipelineLaunchRequest) -> bool:
     if request.state in _DELETE_BLOCKED_STATES:
         return True
     return request.execution_leases.filter(released_at__isnull=True).exists()
 
 
-class PipelineLaunchRequestListAPI(AISTAPIView):
+class PipelineLaunchRequestListAPI(AISTAuthzMixin, generics.ListAPIView):
 
-    """Backend list for the admin launch-scheduling dashboard. Supports only_pending and limit."""
+    """The Launch Scheduling page's queue table: one filtered, searched, ordered page of launch requests."""
 
     authz = _LAUNCH_REQUEST_POLICY
-
-    class QuerySerializer(serializers.Serializer):
-        only_pending = serializers.BooleanField(required=False, default=False)
-        limit = serializers.IntegerField(required=False, min_value=1, max_value=2000, default=200)
-
-    @extend_schema(
-        tags=[AISTApiTag.LAUNCH_REQUESTS.value],
-        summary="List pipeline launch requests",
-        parameters=[
-            OpenApiParameter(name="only_pending", required=False, type=bool),
-            OpenApiParameter(name="limit", required=False, type=int),
-        ],
-        responses={200: LaunchRequestQueueSerializer},
+    serializer_class = LaunchRequestQueueRowSerializer
+    pagination_class = TablePagination
+    filter_backends = (django_filters.DjangoFilterBackend, SearchFilter)
+    # The text the table shows: names, the pipeline id and the labels of origin, type and state.
+    search_fields = (
+        "project__product__name", "launch_config__name", "pipeline__id",
+        "origin_label", "execution_type_label", "state_label",
     )
-    def get(self, request, *args, **kwargs):
-        query_serializer = self.QuerySerializer(data=request.query_params)
-        query_serializer.is_valid(raise_exception=True)
-        only_pending = query_serializer.validated_data["only_pending"]
-        limit = query_serializer.validated_data["limit"]
 
-        qs = (
+    class FilterSet(django_filters.FilterSet):
+        only_pending = django_filters.BooleanFilter(method="filter_only_pending")
+        ordering = TableOrderingFilter(
+            fields=(
+                ("created", "created"),
+                ("project__product__name", "project"),
+                ("schedule_id", "schedule"),
+                ("launch_config_id", "launch_config"),
+                ("origin", "origin"),
+                ("execution_type", "execution_type"),
+                ("state", "state"),
+                ("pipeline_id", "pipeline"),
+                ("created", "age"),
+            ),
+            # The oldest request has the greatest age.
+            reversed_keys=("age",),
+        )
+
+        class Meta:
+            model = PipelineLaunchRequest
+            fields = ("only_pending", "ordering")
+
+        def filter_only_pending(self, queryset, name, value):
+            return queryset.filter(state=PipelineLaunchRequestState.PENDING) if value else queryset
+
+    filterset_class = FilterSet
+
+    def get_queryset(self):
+        return (
             self.authorized_queryset_for_request()
             .select_related("project__product", "schedule", "launch_config", "pipeline")
-            .order_by("-created")
+            .annotate(
+                origin_label=choice_label("origin", PipelineLaunchOrigin),
+                execution_type_label=choice_label("execution_type", PipelineExecutionType),
+                state_label=choice_label("state", PipelineLaunchRequestState),
+            )
+            .order_by("-created", "-pk")
         )
-        if only_pending:
-            qs = qs.filter(state=PipelineLaunchRequestState.PENDING)
 
-        rows = LaunchRequestQueueRowSerializer(qs[:limit], many=True, context={"now": timezone.now()})
-        return Response({"results": rows.data}, status=status.HTTP_200_OK)
+    def get_serializer_context(self):
+        return {**super().get_serializer_context(), "now": timezone.now()}
+
+    @extend_schema(tags=[AISTApiTag.LAUNCH_REQUESTS.value], summary="List pipeline launch requests")
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
 
 
 class PipelineLaunchRequestClearSerializer(serializers.Serializer):
@@ -171,6 +200,15 @@ class PipelineLaunchRequestClearDispatchedAPI(AISTAPIView):
 
 class PipelineLaunchRequestDetailAPI(AISTAPIView):
     authz = _LAUNCH_REQUEST_POLICY
+
+    @extend_schema(
+        tags=[AISTApiTag.LAUNCH_REQUESTS.value],
+        summary="Read one pipeline launch request by id",
+        responses={200: LaunchRequestQueueRowSerializer, 404: OpenApiResponse(description="Not found")},
+    )
+    def get(self, request, request_id: int, *args, **kwargs):
+        launch_request = self.resolve(id=request_id)
+        return Response(LaunchRequestQueueRowSerializer(launch_request, context={"now": timezone.now()}).data)
 
     @extend_schema(
         tags=[AISTApiTag.LAUNCH_REQUESTS.value],

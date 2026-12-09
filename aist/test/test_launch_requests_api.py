@@ -12,12 +12,15 @@ from aist.models import (
     AISTPipeline,
     AISTProjectLaunchConfig,
     AISTStatus,
+    Organization,
     PipelineExecutionLease,
     PipelineExecutionType,
     PipelineLaunchOrigin,
     PipelineLaunchRequest,
     PipelineLaunchRequestState,
 )
+from aist.test import dast_fixtures
+from aist.test.project_fixtures import create_project
 from aist.test.test_api import AISTApiBase
 
 
@@ -287,3 +290,100 @@ class LaunchRequestCancelAPITests(AISTApiBase):
         resp = self.client.post(self._url(item), format="json")
 
         self.assertEqual(resp.status_code, 409)
+
+
+class LaunchRequestTableAPITests(AISTApiBase):
+
+    """The launch-request table on the Launch Scheduling page: the server filters, orders and pages it."""
+
+    def setUp(self):
+        super().setUp()
+        self.url = reverse("aist_api:pipeline_launch_request_list")
+        now = timezone.now()
+        self.billing = self._request(
+            self.project, created=now - timedelta(hours=3),
+            pipeline=self.make_pipeline("pipe-billing-01", status=AISTStatus.FINISHED),
+        )
+        audit = create_project(name="Audit service", product_type=self.prod_type, sla=self.sla)
+        integration, _state = dast_fixtures.create_dast_integration(
+            organization=Organization.objects.create(name="Launch table organization", product_type=self.prod_type),
+        )
+        self.audit = self._request(
+            audit, created=now - timedelta(hours=1), state=PipelineLaunchRequestState.CLAIMED,
+            origin=PipelineLaunchOrigin.SCM_WEBHOOK, execution_type=PipelineExecutionType.DAST,
+            dast_binding=dast_fixtures.create_dast_binding(
+                project=audit,
+                target=dast_fixtures.create_dast_target(
+                    integration=integration, wire=dast_fixtures.perimeter_target_wire(),
+                ),
+            ),
+        )
+        catalog = create_project(name="Catalog service", product_type=self.prod_type, sla=self.sla)
+        self.catalog = self._request(
+            catalog, created=now - timedelta(hours=2),
+            launch_config=AISTProjectLaunchConfig.objects.create(
+                project=catalog, name="Nightly preset", description="", params={},
+            ),
+        )
+        # Another organization's request: never listed, never counted.
+        self.foreign = self._request(self.other_project, created=now)
+
+    def _request(self, project, *, created, state=PipelineLaunchRequestState.PENDING, **fields):
+        request = PipelineLaunchRequest.objects.create(project=project, state=state, **fields)
+        PipelineLaunchRequest.objects.filter(pk=request.pk).update(created=created)
+        return request
+
+    def _ids(self, **params):
+        return self.table_rows(self.url, "id", **params)
+
+    def test_rows_are_ordered_by_the_requested_column_over_the_whole_queue(self):
+        # Audit service, Catalog service, Test Product.
+        by_project = [self.audit.pk, self.catalog.pk, self.billing.pk]
+
+        self.assertEqual(self._ids(ordering="project"), (by_project, 3))
+        self.assertEqual(self._ids(ordering="-project"), (by_project[::-1], 3))
+        # The oldest request has waited longest.
+        self.assertEqual(self._ids(ordering="-age")[0], [self.billing.pk, self.catalog.pk, self.audit.pk])
+        # A page holds the rows of the whole ordered queue, not an order of the page alone.
+        self.assertEqual(
+            self._ids(ordering="-age", offset=1, limit=1), ([self.catalog.pk], 3),
+        )
+
+    def test_newest_request_comes_first_when_no_order_is_asked_for(self):
+        self.assertEqual(self._ids()[0], [self.audit.pk, self.catalog.pk, self.billing.pk])
+
+    def test_the_search_matches_the_text_every_column_shows(self):
+        for term, expected in (
+            ("catalog", [self.catalog.pk]),         # project
+            ("nightly preset", [self.catalog.pk]),  # launch config
+            ("billing-01", [self.billing.pk]),      # pipeline
+            ("scm webhook", [self.audit.pk]),       # origin, as labelled rather than stored
+            ("dast", [self.audit.pk]),              # execution type
+            ("claimed", [self.audit.pk]),           # state, as labelled
+        ):
+            with self.subTest(search=term):
+                self.assertEqual(self._ids(search=term), (expected, 1))
+
+    def test_the_pending_filter_narrows_both_the_rows_and_the_count(self):
+        self.assertEqual(
+            self._ids(only_pending="true", ordering="created"), ([self.billing.pk, self.catalog.pk], 2),
+        )
+
+    def test_an_unknown_order_or_page_is_refused(self):
+        for params in ({"ordering": "project__product__prod_type"}, {"limit": "all"}, {"limit": 5000}):
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(self.url, data=params).status_code, 400)
+
+    def test_one_request_reads_as_its_table_row_and_another_organizations_is_not_found(self):
+        detail = "aist_api:pipeline_launch_request_detail"
+
+        response = self.client.get(reverse(detail, kwargs={"request_id": self.billing.pk}))
+
+        self.assertEqual(response.status_code, 200)
+        # The fields the staging canary polls on: the request's state and the pipeline it was given.
+        self.assertEqual(
+            (response.data["id"], response.data["state"], response.data["pipeline_id"]),
+            (self.billing.pk, "PENDING", "pipe-billing-01"),
+        )
+        self.assertEqual(response.data["project_name"], self.product.name)
+        self.assertEqual(self.client.get(reverse(detail, kwargs={"request_id": self.foreign.pk})).status_code, 404)

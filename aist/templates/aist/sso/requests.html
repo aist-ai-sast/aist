@@ -1,17 +1,26 @@
 {% extends "aist/sso/admin_base.html" %}
+{% load aist_extras %}
 {% block title %}Access requests{% endblock %}
 {% block access_content %}
 <p class="access-muted">Review Google sign-in requests and assign access. New users have no access until you approve them.</p>
 <form method="get" class="access-filter">
+  {% if ordering %}<input type="hidden" name="{{ ordering_param }}" value="{{ ordering }}">{% endif %}
   {% include "aist/sso/field.html" with field=filters.q %}
   {% include "aist/sso/field.html" with field=filters.status %}
-  {% include "aist/sso/field.html" with field=filters.page_size %}
+  {% include "aist/sso/field.html" with field=paging.page_size %}
   <button class="btn btn-primary" type="submit"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filter requests</button>
   <a class="btn btn-default" href="{% url 'google_access_requests' %}"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Reset</a>
 </form>
 <div class="access-table">
 <table class="table table-striped">
-  <thead><tr><th>Email</th><th>Workspace</th><th>Organization</th><th>Status</th><th>Requested</th><th>Action</th></tr></thead>
+  <thead><tr>
+    <th>{% table_sort request "Email" "email" None ordering_param %}</th>
+    <th>{% table_sort request "Workspace" "workspace" None ordering_param %}</th>
+    <th>{% table_sort request "Organization" "organization" None ordering_param %}</th>
+    <th>{% table_sort request "Status" "status" None ordering_param %}</th>
+    <th>{% table_sort request "Requested" "requested" "desc" ordering_param %}</th>
+    <th>Action</th>
+  </tr></thead>
   <tbody>{% for application in applications %}<tr>
     <td><a href="{% url 'google_access_review' application.pk %}">{{ application.email }}</a></td>
     <td>{{ application.hosted_domain|default:"Personal / external" }}</td><td>{{ application.organization.name|default:"Choose on approval" }}</td>

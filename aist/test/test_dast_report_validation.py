@@ -408,6 +408,28 @@ class DastRunMetadataBestEffortTests(SimpleTestCase):
                 self.assertIsNone(token_usage.by_job)
                 self.assertEqual(token_usage.total.output_tokens, 7)
 
+    def test_a_job_interrupted_mid_attempt_keeps_the_spend_dast_charged_to_its_running_attempt(self):
+        report = _report()
+        report["dast_run_metadata"]["token_usage"] = {
+            "total": {"input": 9, "output": 60, "cache_read": 900, "calls": 5},
+            "by_job": {
+                "job-upload": {
+                    "purpose": "check", "phase": "6", "status": "running", "attempts": 2,
+                    "accepted_attempt": 0, "discarded_attempts": 1,
+                    "accepted": {},
+                    "discarded": {"input": 4, "output": 20, "cache_read": 300, "calls": 2},
+                    "running": {"input": 5, "output": 40, "cache_read": 600, "calls": 3},
+                },
+            },
+        }
+
+        (job,) = _validate(report).run_metadata.token_usage.by_job
+
+        self.assertEqual(job.running.output_tokens, 40)
+        self.assertEqual(job.running.cache_read_tokens, 600)
+        self.assertEqual(job.as_wire()["running"]["calls"], 3)
+        self.assertEqual(job.discarded.output_tokens, 20)
+
     def test_check_provenance_exclusion_survives_without_an_untrusted_identity(self):
         report = _report()
         report["dast_run_metadata"].update({

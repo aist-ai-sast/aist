@@ -57,19 +57,25 @@ def classify_dast_execution_result(result) -> ClassifiedDastOutcome | None:
     terminal_result = result.terminal_result
     if state is not DastConnectorOutcomeState.TERMINAL or terminal_result is None:
         return ClassifiedDastOutcome(code=DastPipelineOutcomeCode.INVALID_RESULT, degraded=True)
-    terminal_status = terminal_result.status
-    if terminal_status in _DEGRADED_STATUS_CODES:
-        return ClassifiedDastOutcome(code=_DEGRADED_STATUS_CODES[terminal_status], degraded=True)
-    if terminal_status is DastRunState.SUCCEEDED:
-        report = getattr(terminal_result, "report", None)
-        findings = report.get("findings") if isinstance(report, dict) else None
-        code = (
-            DastPipelineOutcomeCode.SUCCESS_WITH_FINDINGS
-            if isinstance(findings, list) and findings
-            else DastPipelineOutcomeCode.SUCCESS_CLEAN
-        )
+    report = getattr(terminal_result, "report", None)
+    findings = report.get("findings") if isinstance(report, dict) else None
+    return classify_terminal_run(
+        terminal_result.status,
+        has_findings=isinstance(findings, list) and bool(findings),
+        provider_reason=provider_reason,
+    )
+
+
+def classify_terminal_run(
+    status: DastRunState, *, has_findings: bool, provider_reason: str | None = None,
+) -> ClassifiedDastOutcome:
+    """The pipeline outcome of a provider run that ended in ``status``."""
+    if status in _DEGRADED_STATUS_CODES:
+        return ClassifiedDastOutcome(code=_DEGRADED_STATUS_CODES[status], degraded=True)
+    if status is DastRunState.SUCCEEDED:
+        code = DastPipelineOutcomeCode.SUCCESS_WITH_FINDINGS if has_findings else DastPipelineOutcomeCode.SUCCESS_CLEAN
         return ClassifiedDastOutcome(code=code, degraded=False)
-    if terminal_status is DastRunState.FAILED:
+    if status is DastRunState.FAILED:
         return ClassifiedDastOutcome(
             code=_PROVIDER_REASON_CODES.get(provider_reason, DastPipelineOutcomeCode.PROVIDER_FAILED),
             degraded=True,

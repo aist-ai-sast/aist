@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import django_filters
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, render
@@ -24,6 +25,7 @@ from aist.queries import (
     get_authorized_aist_projects,
     require_product_permission,
 )
+from aist.utils.ordering import ORDERING_PARAM, TableOrderingFilter
 from aist.views._common import ERR_PROJECT_NOT_FOUND
 
 
@@ -122,6 +124,17 @@ def aist_project_update_view(request: HttpRequest, project_id: int) -> HttpRespo
     return JsonResponse({"ok": True, "project": payload})
 
 
+class AISTProjectListOrdering(django_filters.FilterSet):
+
+    """The column the projects table is ordered by; by product name when none is asked for."""
+
+    ordering = TableOrderingFilter(fields=(("id", "id"), ("product__name", "product"), ("compilable", "compilable")))
+
+    class Meta:
+        model = AISTProject
+        fields = ()
+
+
 @login_required
 @require_http_methods(["GET"])
 def aist_project_list_view(request: HttpRequest) -> HttpResponse:
@@ -137,11 +150,14 @@ def aist_project_list_view(request: HttpRequest) -> HttpResponse:
       * profile
 
     """
-    projects = list(
-        get_authorized_aist_projects(Permissions.Product_View, user=request.user)
+    # Ordered once; grouping by organization below keeps that order inside each group.
+    ordering = AISTProjectListOrdering(
+        request.GET,
+        queryset=get_authorized_aist_projects(Permissions.Product_View, user=request.user)
         .select_related("product__prod_type__aist_organization", "repository")
         .order_by("product__name", "id"),
     )
+    projects = list(ordering.qs)
     # Script cell + version pickers: two queries for the whole list, not per row.
     AISTProject.prefetch_active_scripts(projects)
     organizations = list(
@@ -168,6 +184,7 @@ def aist_project_list_view(request: HttpRequest) -> HttpResponse:
         request,
         "aist/projects.html",
         {
+            "ordering_param": ORDERING_PARAM,
             "script_update_scope": ScriptUpdateScope,
             "script_source": ScriptSource,
             "version_type": VersionType,

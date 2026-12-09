@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import timedelta
+from html.parser import HTMLParser
 from unittest.mock import MagicMock, patch
 
 from django.conf import settings
@@ -159,6 +160,21 @@ class FakeGateway:
 @contextmanager
 def _as_gateway(fake):
     yield fake
+
+
+class _QueueBlockAttributes(HTMLParser):
+
+    """The attributes of the pipeline page's queue block element, the one that names its queue URL."""
+
+    def __init__(self, html: str):
+        super().__init__()
+        self.attributes: dict[str, str] = {}
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if "data-queue-url" in attributes:
+            self.attributes = attributes
 
 
 class DastQueueAPITests(AISTApiBase):
@@ -796,6 +812,131 @@ class DastQueueAPITests(AISTApiBase):
             # The operator's own Refresh is not debounced: they asked for it.
             self.client.get(self.read_url, {"force": "true"})
         self.assertEqual(asked.call_count, 2)
+
+    def _ordered_snapshot(self):
+        """A finished run's queue as DAST lists it: its vocabulary sets the status order, not the alphabet."""
+        descriptor = _descriptor()
+        descriptor["vocabulary"]["status"] = [
+            {"id": status, "label": status.title(), "help": "", "icon": "", "severity": "", "group": ""}
+            for status in ("running", "pending", "completed", "failed")
+        ]
+        descriptor["vocabulary"]["phase"] = [
+            {"id": phase, "label": f"Phase {phase}", "help": "", "icon": "", "severity": "", "group": ""}
+            for phase in ("7b", "2", "10")
+        ]
+
+        def job(item_id, title, status, total, *, phase, attempt):
+            row = _item(item_id=item_id, queue_item=title, status=status, phase=phase, attempt=attempt, actions=[])
+            if total is not None:
+                row["tokens"] = {"total": total, "accepted": total, "discarded": 0, "running": 0}
+            return row
+
+        self._snapshot(descriptor=descriptor, page=_page(items=[
+            job("job-a", "Probe the login form", "completed", 900_000, phase="10", attempt=2),
+            job("job-b", "Check security headers", "failed", 2_400_000, phase="2", attempt=1),
+            # A row with no token figure, as a snapshot from a DAST build before per-job tokens
+            # has it, and a phase the vocabulary does not list: placed after every row that has one.
+            job("hold-c", "Analyst review", "pending", None, phase="", attempt=0),
+            job("job-d", "Enumerate the API", "running", 150_000, phase="7b", attempt=3),
+        ], total=4))
+
+    def _row_ids(self, ordering):
+        with patch("aist.tasks.dast_queue.refresh_dast_queue.delay"):
+            response = self.client.get(self.read_url, {"ordering": ordering})
+        self.assertEqual(response.status_code, 200)
+        return [item["item_id"] for item in response.json()["page"]["items"]]
+
+    def test_the_queue_is_ordered_by_tokens_with_rows_lacking_a_figure_last_either_way(self):
+        self._ordered_snapshot()
+
+        self.assertEqual(self._row_ids("-tokens"), ["job-b", "job-a", "job-d", "hold-c"])
+        self.assertEqual(self._row_ids("tokens"), ["job-d", "job-a", "job-b", "hold-c"])
+
+    def test_the_queue_is_ordered_by_status_as_dast_lists_its_statuses_and_by_the_title_shown(self):
+        self._ordered_snapshot()
+
+        self.assertEqual(self._row_ids("status"), ["job-d", "hold-c", "job-a", "job-b"])
+        self.assertEqual(self._row_ids("job"), ["hold-c", "job-b", "job-d", "job-a"])
+
+    def test_the_queue_is_ordered_by_phase_as_dast_lists_its_phases_and_by_attempt(self):
+        self._ordered_snapshot()
+
+        # 7b, 2, 10 is DAST's order; an alphabet would give 10, 2, 7b.
+        self.assertEqual(self._row_ids("phase"), ["job-d", "job-b", "job-a", "hold-c"])
+        self.assertEqual(self._row_ids("-phase"), ["job-a", "job-b", "job-d", "hold-c"])
+        self.assertEqual(self._row_ids("-attempt"), ["job-d", "job-a", "job-b", "hold-c"])
+
+    def test_without_an_order_the_queue_keeps_dast_s_order_and_an_unknown_order_is_refused(self):
+        self._ordered_snapshot()
+
+        self.assertEqual(self._row_ids(""), ["job-a", "job-b", "hold-c", "job-d"])
+        with patch("aist.tasks.dast_queue.refresh_dast_queue.delay"):
+            self.assertEqual(self.client.get(self.read_url, {"ordering": "cost_usd"}).status_code, 400)
+
+    def test_every_row_is_served_under_the_title_the_table_shows_and_orders_by(self):
+        self._snapshot(page=_page(items=[
+            _item(item_id="job-a", queue_item="Probe the login form", objective="Prove the lead"),
+            _item(item_id="job-b", queue_item="", objective="Check security headers"),
+            _item(item_id="job-c", queue_item="", objective=""),
+        ], total=3))
+
+        with patch("aist.tasks.dast_queue.refresh_dast_queue.delay"):
+            items = self.client.get(self.read_url).json()["page"]["items"]
+
+        self.assertEqual(
+            [item["title"] for item in items], ["Probe the login form", "Check security headers", "job-c"],
+        )
+
+    def test_a_token_figure_the_gateway_sends_malformed_costs_the_figure_not_the_row_or_the_order(self):
+        def row(item_id, tokens):
+            return {**_item(item_id=item_id, actions=[]), "tokens": tokens}
+
+        fake = FakeGateway(page=_page(items=[
+            row("job-list", [1, 2]),
+            row("job-text", {"total": "many", "accepted": 0, "discarded": 0, "running": 0}),
+            row("job-partial", {"total": 5}),
+            row("job-ok", {"total": 70, "accepted": 50, "discarded": 20, "running": 0}),
+        ], total=4))
+        with self._patch(fake):
+            refresh_snapshot(self.pipeline)
+
+        with patch("aist.tasks.dast_queue.refresh_dast_queue.delay"):
+            response = self.client.get(self.read_url, {"ordering": "-tokens"})
+
+        self.assertEqual(response.status_code, 200)
+        items = response.json()["page"]["items"]
+        self.assertEqual([item["item_id"] for item in items], ["job-ok", "job-list", "job-text", "job-partial"])
+        self.assertEqual(items[0]["tokens"], {"total": 70, "accepted": 50, "discarded": 20, "running": 0})
+        self.assertEqual(["tokens" in item for item in items[1:]], [False, False, False])
+
+    def test_a_snapshot_stored_before_the_split_was_read_is_ordered_without_failing(self):
+        # A finished run's snapshot is never read from the gateway again, so it keeps what was stored.
+        self._snapshot(page=_page(items=[
+            {**_item(item_id="job-list", actions=[]), "tokens": [1, 2]},
+            {**_item(item_id="job-ok", actions=[]), "tokens": {"total": 9, "accepted": 9, "discarded": 0, "running": 0}},
+            {**_item(item_id="job-text", actions=[]), "tokens": {"total": "9", "accepted": "x"}},
+        ], total=3))
+
+        with patch("aist.tasks.dast_queue.refresh_dast_queue.delay"):
+            response = self.client.get(self.read_url, {"ordering": "tokens"})
+
+        self.assertEqual(response.status_code, 200)
+        items = response.json()["page"]["items"]
+        self.assertEqual([item["item_id"] for item in items], ["job-ok", "job-list", "job-text"])
+        self.assertEqual(["tokens" in item for item in items], [True, False, False])
+
+    def test_the_pipeline_page_asks_its_queue_for_an_order_the_way_the_read_api_accepts_it(self):
+        self._ordered_snapshot()
+        self.login_as_superuser()
+
+        page = self.client.get(reverse("aist:pipeline_detail", kwargs={"pipeline_id": self.pipeline.id}))
+
+        block = _QueueBlockAttributes(page.content.decode()).attributes
+        with patch("aist.tasks.dast_queue.refresh_dast_queue.delay"):
+            response = self.client.get(block["data-queue-url"], {block["data-ordering-param"]: "-tokens"})
+        self.assertEqual(
+            [item["item_id"] for item in response.json()["page"]["items"]], ["job-b", "job-a", "job-d", "hold-c"],
+        )
 
 
 class DastQueueBlockPresenceTests(AISTApiBase):

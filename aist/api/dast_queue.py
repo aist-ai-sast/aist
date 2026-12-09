@@ -22,10 +22,12 @@ from aist.api.schema import AISTApiTag
 from aist.authz import Action, AISTAPIView, ResourcePolicy
 from aist.models import AISTPipeline
 from aist.services.dast_queue import (
+    QUEUE_ORDERING_CHOICES,
     DastQueueError,
     QueueView,
     command_outcome,
     enqueue_command,
+    presented_page,
     read_queue,
 )
 
@@ -51,12 +53,14 @@ class DastQueueReadRequestSerializer(serializers.Serializer):
     """
     How a page asks for the queue.
 
-    There is no filter here: one snapshot holds the whole queue, and the page filters what it
-    already has. ``force`` is the operator's own Refresh, which asks a worker for a fresh read
-    instead of waiting for the gateway's own cadence to come round.
+    One snapshot holds the whole queue, and the page selects the gateway's declared memberships
+    from what it already has. ``ordering`` asks for the rows in one column's order, which this
+    endpoint applies rather than the page. ``force`` is the operator's own Refresh, which asks a
+    worker for a fresh read instead of waiting for the gateway's own cadence to come round.
     """
 
     force = serializers.BooleanField(required=False, default=False)
+    ordering = serializers.ChoiceField(choices=QUEUE_ORDERING_CHOICES, required=False, allow_blank=True, default="")
 
 
 class DastQueueCommandRequestSerializer(serializers.Serializer):
@@ -141,7 +145,7 @@ class DastQueueCommandOutcomeSerializer(serializers.Serializer):
     refusal = serializers.JSONField(required=False)
 
 
-def _view_payload(view: QueueView) -> dict[str, object]:
+def _view_payload(view: QueueView, ordering: str) -> dict[str, object]:
     if view.unavailable is not None:
         return {
             "available": False,
@@ -158,7 +162,7 @@ def _view_payload(view: QueueView) -> dict[str, object]:
         "run_id": view.run_id,
         "fetched_at": view.fetched_at,
         "descriptor": view.descriptor,
-        "page": view.page,
+        "page": presented_page(view.page, view.descriptor, ordering),
     }
 
 
@@ -198,7 +202,7 @@ class PipelineDastQueueAPI(AISTAPIView):
         query = DastQueueReadRequestSerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         view = read_queue(pipeline, force=query.validated_data["force"])
-        return Response(_view_payload(view), status=status.HTTP_200_OK)
+        return Response(_view_payload(view, query.validated_data["ordering"]), status=status.HTTP_200_OK)
 
 
 class PipelineDastQueueCommandAPI(AISTAPIView):

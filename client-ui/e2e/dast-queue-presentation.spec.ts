@@ -46,7 +46,8 @@ test("live attempts and phase tokens update without losing selection", async ({
   payload.page.items[0].attempt = 0;
   await page.route(endpoint, (route) => route.fulfill({ json: payload }));
   await page.goto(path);
-  const attempt = page.locator('[data-job-id="first"]').getByRole("cell").nth(-2);
+  // Attempt, Tokens and Actions are the row's last three columns.
+  const attempt = page.locator('[data-job-id="first"]').getByRole("cell").nth(-3);
   await expect(page.getByRole("columnheader", { name: "Attempt", exact: true })).toBeVisible();
   await expect(attempt).toHaveText("0");
   await expect(page.locator(".wb-token-chart").first()).toHaveAttribute(
@@ -347,7 +348,10 @@ test("a manual refresh updates the open card and removes controls for a missing 
     .locator('[data-job-id="first"]')
     .getByRole("button", { name: "Details for first", exact: true })
     .click();
-  payload.page.items[0].queue_item = "Updated provider title";
+  Object.assign(payload.page.items[0], {
+    queue_item: "Updated provider title",
+    title: "Updated provider title",
+  });
   // The visible toolbar is behind the drawer; invoke the same refresh button without dismissing the card.
   await page
     .locator("#dq-refresh")
@@ -454,13 +458,17 @@ test("a large queue keeps ordered phases, active work and reachable row controls
   payload.page.presentation.active_item_ids = ["last-active"];
   payload.page.presentation.control_item_ids = [];
   const row = payload.page.items[0];
-  payload.page.items = Array.from({ length: 232 }, (_, index) => ({
-    ...structuredClone(row),
-    item_id: index === 231 ? "last-active" : `job-${index}`,
-    phase: "phase-5",
-    parent_job_id: "",
-    queue_item: `Investigation ${index}: ${"A long provider supplied work description. ".repeat(5)}`,
-  }));
+  payload.page.items = Array.from({ length: 232 }, (_, index) => {
+    const title = `Investigation ${index}: ${"A long provider supplied work description. ".repeat(5)}`;
+    return {
+      ...structuredClone(row),
+      item_id: index === 231 ? "last-active" : `job-${index}`,
+      phase: "phase-5",
+      parent_job_id: "",
+      queue_item: title,
+      title,
+    };
+  });
   payload.page.total = 232;
   Object.assign(payload.page, { next_offset: null });
   await page.route(endpoint, (route) => route.fulfill({ json: payload }));
@@ -569,6 +577,7 @@ test("discovery updates the ordered phases, remaining work and current jobs duri
   child.parent_job_id = "first";
   child.phase = discovered.id;
   child.queue_item = "Investigate a newly discovered lead";
+  child.title = child.queue_item;
   payload.page.items.push(child);
   payload.page.presentation.active_item_ids.push(child.item_id);
   await expect(

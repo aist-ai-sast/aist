@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import dataclass
 from enum import StrEnum
@@ -8,17 +9,29 @@ from typing import TYPE_CHECKING
 from django import template
 from django.utils import timezone
 from django.utils.timesince import timesince
+from dojo.templatetags.navigation_tags import dojo_sort
 
 from aist.action_runs import ActionRunStatus
 from aist.launch_data import PipelineLaunchData
 from aist.models import AISTStatus
 from aist.services.pipeline_actions import rerunnable_actions
 from aist.services.pipeline_lifecycle import is_terminal_pipeline_status, pipeline_elapsed
+from aist.utils.ordering import ORDERING_PARAM
 
 if TYPE_CHECKING:
     from datetime import timedelta
 
 register = template.Library()
+
+
+@register.simple_tag
+def table_sort(request, display, value, default=None, field=ORDERING_PARAM, page_param="page"):
+    """DefectDojo's sortable header for one table column; choosing an order returns to the table's first page."""
+    first_page = copy.copy(request)
+    first_page.GET = request.GET.copy()
+    first_page.GET.pop(page_param, None)
+    return dojo_sort(first_page, display, value, default, field)
+
 
 _STATUS_BADGE_CLASSES = {
     AISTStatus.FINISHED: "bg-green-600",

@@ -36,3 +36,12 @@ export function installPopoverTestEnv() {
     Element.prototype.setPointerCapture = () => {};
   }
 }
+
+/** jsdom lacks `matchMedia`, which antd reads on mount to pick its responsive layout. */
+export function installMatchMediaStub() {
+  window.matchMedia = vi.fn().mockImplementation(() => ({
+    matches: false,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+  }));
+}

@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import UserAccessPanel from "./UserAccessPanel";
+import { installMatchMediaStub } from "../../lib/testPopoverEnv";
 import type { OrgMember } from "../../lib/orgMembers";
 
 const fetchJson = vi.hoisted(() => vi.fn());
@@ -21,7 +22,7 @@ let member: OrgMember;
 let clients: QueryClient[] = [];
 
 beforeEach(() => {
-  window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() }));
+  installMatchMediaStub();
   member = {
     user_id: 8, email: target.email, username: target.username, first_name: "", last_name: "",
     is_active: true, membership_type: "full", role_id: 2, role_name: "Writer",

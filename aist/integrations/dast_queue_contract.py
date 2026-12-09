@@ -427,6 +427,26 @@ class WorkSubjectSerializer(ProviderDocumentSerializer):
     conclusion = _text(8192)
 
 
+class TokenSplitSerializer(serializers.Serializer):
+
+    """A job's tokens as DAST splits them, every part a count."""
+
+    total = serializers.IntegerField(min_value=0)
+    accepted = serializers.IntegerField(min_value=0)
+    discarded = serializers.IntegerField(min_value=0)
+    running = serializers.IntegerField(min_value=0)
+
+
+def token_split(value: Any) -> dict[str, int] | None:
+    """
+    A row's ``tokens`` as AIST orders and shows them, or ``None`` when it is not a full split of counts.
+
+    A split this build cannot read costs that figure, never the row it sits on.
+    """
+    split = TokenSplitSerializer(data=value)
+    return dict(split.validated_data) if isinstance(value, dict) and split.is_valid() else None
+
+
 class QueueItemSerializer(ProviderDocumentSerializer):
 
     """One queue row: a job, work the run owes, a pause, or a lead it would not admit."""
@@ -471,6 +491,7 @@ class QueueItemSerializer(ProviderDocumentSerializer):
     released_at = _text(64)
     actor = _text(256)
     reason = _text()
+    tokens = serializers.JSONField(required=False, allow_null=True)
     # Both are validated one at a time below. A result this build cannot read, or an action it will
     # not send, must cost that one record -- not the row it sits on.
     work_subjects = serializers.ListField(child=serializers.JSONField(), required=False, default=list)
@@ -485,6 +506,15 @@ class QueueItemSerializer(ProviderDocumentSerializer):
             WorkSubjectSerializer, value[:MAX_WORK_SUBJECTS], "work subject", "verdict_id",
         )
         return kept
+
+    def validate_tokens(self, value: Any) -> dict[str, int] | None:
+        return token_split(value)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        # A split this build cannot read leaves the row as a row with no figure, never a null one.
+        if "tokens" in attrs and attrs["tokens"] is None:
+            del attrs["tokens"]
+        return attrs
 
 
 class QueueReceiptSerializer(ProviderDocumentSerializer):

@@ -368,6 +368,15 @@ series and update with the snapshot even when the command revision is unchanged.
 DAST publishes those samples from its execution host through its existing usage
 report; neither AIST nor the DAST gateway needs the host’s private transcripts.
 
+Token figures come from the provider too; the view displays them without computing any:
+
+| Provider figure | How the view shows it |
+|---|---|
+| A job row's tokens: its total and the parts taken by accepted, discarded, and still-running attempts | A token column with the total and the discarded part beside it, over a bar that splits that row's own total into its accepted, running, and discarded parts. Bars share no scale across rows, so bar length does not compare one job's spend with another's |
+| A phase's and the run's spend measures, as the provider labels them | Token figures are read-only. A measure that counts jobs, such as retried or unaccepted jobs, selects those rows through the provider's declared membership, like the phase's other counts |
+| A phase's measure of work the run ended without finishing | Shown beside remaining work and selects those rows the same way |
+| A job's sessions, each with its outcome | An attempts list in the job's detail, each attempt with its call count and its outcome worded from the provider's vocabulary. An attempt expands to that session's usage, laid out as the metric series the presentation document declares for the job's phase; when that phase is not among the presentation's phases or declares no metric series, the attempts are listed but cannot expand. Usage that no series of the phase names is not shown |
+
 DAST computes these summaries on each fresh read. Jobs and phases can change during
 execution: remaining work describes what is known now, and can increase when a job
 discovers more work. AIST follows provider-issued continuations to retrieve a complete
@@ -376,9 +385,27 @@ that another refresh has already published. It does not reconstruct the queue or
 business totals. The next refresh starts a fresh provider read. There is no new AIST
 metrics or phase API.
 
+AIST's server does two things to the rows of the stored snapshot, and neither changes
+a figure or a total: it gives each row a title, and it orders the rows when asked. A
+row's title is its queue item, else its objective, else its identifier; the table
+and the job's detail show the row under that title. The queue read endpoint accepts
+an `ordering` of `job`, `status`, `phase`, `attempt`, or `tokens`, prefixed with `-`
+for descending order; any other value is refused. `job` orders by title, status and
+phase follow the order in which the provider's vocabulary lists them rather than an
+alphabet, and `tokens` uses the row's provider total. Rows with no value for the
+column — including a status or phase the vocabulary does not list — follow every row
+that has one in either direction. Rows that tie keep the provider's order, which is
+also the order when none is requested.
+
+The view then selects among the rows it receives — by the provider's declared
+memberships and by a free-text search over each row's contents — without reordering
+them. A header click only asks the server for the next `ordering`; the view never
+sorts rows itself.
+
 These summaries depend on provider support. Without them, the page explicitly
 reports missing phase and token information and retains the ordinary rows and
-commands. It does not estimate remaining work or token usage from logs, reports
+commands. A token figure, spend measure, or attempt list the provider does not send
+is shown as "—" or left out. AIST does not estimate remaining work or token usage from logs, reports
 or the visible subset. An older provider without read continuations can still return a
 partial page; this is labelled with the received and reported row counts. A completed
 read includes parents and active jobs beyond the first page. An expired continuation
@@ -440,10 +467,15 @@ in place with its own age on it rather than emptying the block over one bad
 call. A command is followed by a fresh read, so what the operator sees next
 reports what the command actually did.
 
-Collecting a command's answer costs the gateway nothing: it reads what the
-worker left behind. It is therefore bounded separately from the reads and
-commands that do leave the deployment, so a page waiting on one answer cannot
-spend the budget the next command needs.
+Reading the queue and sending commands share one rate limit per user. A sort is
+a read too: each column-header click re-reads the stored queue in the new order.
+When the limit is reached, the block keeps the queue it shows and says the reads
+were too frequent, and a command sent meanwhile is reported as not sent.
+
+Collecting a command's answer reads what the worker left behind, and a page asks
+for one answer many times while it waits. It is therefore bounded separately
+from reads and commands, so a page waiting on one answer cannot spend the budget
+the next command needs.
 
 ### What an operator may send
 
@@ -494,6 +526,7 @@ to cost the smallest thing it can.
 |---|---|
 | A value longer, or a list fuller, than the block shows | The excess only; the row is listed, cut to fit. A field the gateway has no value for reads as absent |
 | One result or one action on a row that this build cannot read, or an action it will not send | That record only; the row keeps its other results and controls |
+| A row's `tokens` that is not an object giving every part (`total`, `accepted`, `discarded`, `running`) as a non-negative whole number | That figure only; the row is listed with no token figure, shown as "—" and ordered with the rows that have none |
 | A row this build cannot read | That row. It still counts in the run's totals, and the block names the rows it is not listing |
 | More rows than one page holds | The rows past the limit; the run's own total still reports everything it owes |
 | A page envelope with no usable revision | The whole page, because the revision is what a command is decided against |
@@ -589,7 +622,7 @@ pipeline detail API carries the full accepted inventory and diagnostics.
 | Run identity and context: target, run, stand, descriptors, and timestamps | Stored with the pipeline; identity is also used for binding and delivery checks, while context is returned by the detail API |
 | Coverage counts and analysed/beyond-plan names | Headline counts appear in the preview and pipeline list; names and derived duration/overshoot appear in the detail API |
 | Agent token totals and per-phase/per-agent breakdowns | Headline total appears in the preview and list; breakdowns appear in the detail API. Thinking tokens remain separate because the provider already includes them in output |
-| Per-job token breakdown (`by_job`): each job's purpose, contract, phase, status, checks, attempt counts, and the tokens of its accepted attempt and of its discarded attempts | Stored as one entry per job, identified by its job id, and returned by the detail API with a total for each attempt bucket. It is a separate cut of the spend and is not compared against the run total. An absent field, an empty label, and an empty attempt bucket are omitted; an empty check list is kept, because it means the job ran no checks. A job entry that AIST cannot read withholds the whole per-job breakdown: a value of the wrong type, including an empty value of another type, a negative count, an empty check name, an attempt bucket that carries a phase `name` or an `agents` count, or an attempt bucket with no token counter AIST reads. The totals, the other breakdowns, and the findings are unaffected |
+| Per-job token breakdown (`by_job`): each job's purpose, contract, phase, status, checks, attempt counts, and the tokens of its sessions, charged to three attempt buckets by how the job's ledger answered each attempt: `accepted`, `running` for an attempt the job still held when the report was written, and `discarded` for every other answer | Stored as one entry per job, identified by its job id, and returned by the detail API with a total for each attempt bucket. It is a separate cut of the spend and is not compared against the run total. An absent field, an empty label, and an empty attempt bucket are omitted; an empty check list is kept, because it means the job ran no checks. A job entry that AIST cannot read withholds the whole per-job breakdown: a value of the wrong type, including an empty value of another type, a negative count, an empty check name, an attempt bucket that carries a phase `name` or an `agents` count, or an attempt bucket with no token counter AIST reads. The totals, the other breakdowns, and the findings are unaffected |
 | Provider `economy`: tokens per check, total tokens, checks, commands, waits, artifact reads, and contract reads | Recognized non-negative counters are stored as provider measurements without AIST recomputation. The detail API returns the stored `tokens` counter under the unambiguous name `total_tokens` |
 | Delivery quality, audit state, and finding completeness | Stored with the pipeline and returned by the summary and detail APIs |
 | Operator actions and excluded-finding diagnostics | Stored with the pipeline and returned by the detail API. An exclusion normally carries equal `finding_ref` and `check_id`; `CHECK_PROVENANCE_INVALID` may be identity-free when the producer could not establish that identity safely |

@@ -46,8 +46,8 @@ class FakeCanaryClient:
             return [{"provider_id": "safe-clean"}, {"provider_id": "safe-findings"}]
         if path.endswith("/start/"):
             return {"id": 77, "pipeline_id": None, "queued": True}
-        if path == "launch-requests/?limit=2000":
-            return {"results": [{"id": 77, "state": "DISPATCHED", "pipeline_id": "pipe-77"}]}
+        if path == "launch-requests/77/":
+            return {"id": 77, "state": "DISPATCHED", "pipeline_id": "pipe-77"}
         if path == "pipelines/pipe-77":
             return {
                 "status": "FINISHED",

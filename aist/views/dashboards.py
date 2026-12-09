@@ -8,8 +8,9 @@ from django.views.decorators.http import require_http_methods
 from dojo.authorization.roles_permissions import Permissions
 from dojo.utils import add_breadcrumb
 
-from aist.models import AISTLaunchConfigAction, AISTStatus
+from aist.models import AISTLaunchConfigAction, AISTStatus, PipelineExecutionType, VersionType
 from aist.queries import get_authorized_aist_organizations, get_authorized_aist_projects
+from aist.utils.ordering import ORDERING_PARAM
 
 
 @login_required
@@ -28,6 +29,14 @@ def launching_dashboard(request: HttpRequest) -> HttpResponse:
     ctx = {
         "organizations": organizations,
         "projects": projects,
+        # How the page's tables ask their endpoints for an ordered page (aist/static/aist/js/server-table.js).
+        "ordering_param": ORDERING_PARAM,
+        # The enum values the page's scripts compare and send, by member name.
+        "launching_enums": {
+            "executionType": {member.name: member.value for member in PipelineExecutionType},
+            "actionType": {member.name: member.value for member in AISTLaunchConfigAction.ActionType},
+            "versionType": {member.name: member.value for member in VersionType},
+        },
 
         # API endpoints used by the JS on the page (single source of truth)
         "api_launch_schedules_url": reverse("aist_api:launch_schedule_list"),

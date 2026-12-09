@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
@@ -24,12 +26,6 @@ from dojo.models import (
 
 from aist.integrations.dast_config import DastLaunchRequirement
 from aist.integrations.dast_queue_contract import normalise_descriptor, normalise_page
-from aist.integrations.dast_report import (
-    DastCoverage,
-    DastTokenBucket,
-    DastTokenUsage,
-    ValidatedDastRunMetadata,
-)
 from aist.launch_data import AIMode, AITriageType
 from aist.models import (
     AISTAIFindingResponse,
@@ -63,8 +59,13 @@ from aist.models import (
 )
 from aist.profile import AiTriageConfig, ProjectProfile
 from aist.scm_import import seed_imported_project
-from aist.services.dast_queue_demo import demo_descriptor, demo_page
+from aist.services.dast_outcomes import classify_terminal_run
+from aist.services.dast_queue_demo_run import DEMO_DAST_RUNS
+from aist.utils.pipeline import finished_pipeline_status
 from aist.utils.pipeline_imports import _import_sast_pipeline_package
+
+if TYPE_CHECKING:
+    from aist.services.dast_queue_demo import DemoDastRun
 
 _import_sast_pipeline_package()
 
@@ -151,43 +152,8 @@ ORG_NAMES = [
 # Test type name used by the DAST parser registration and demo records.
 DAST_DEMO_SCAN_TYPE = "DAST Autonomous Scan"
 MANUAL_DEMO_SCAN_TYPE = "Demo Manual Report Import"
-DAST_DEMO_RUN_COUNT = 3
 MANUAL_DEMO_IMPORT_COUNT = 3
 
-# Reported run metadata for the demo DAST runs, so the pipeline card's coverage and spend panels
-# have something to show. Shaped like a real report's dast_run_metadata (see
-# docs/integrations/dast.md), one entry per historical run.
-#
-# The plan/analysed relationship deliberately differs across the three: run 1 overshot its plan by
-# a lot, run 2 stayed inside it, run 3 overshot slightly — so the conditional "beyond plan" chip is
-# visible on some rows and absent on others rather than always on.
-DAST_DEMO_COVERAGE = (
-    # (discovered, reachable, analysed, planned)
-    (784, 176, 38, 10),
-    (312, 96, 24, 30),
-    (540, 130, 31, 25),
-)
-# (input, output, thinking, cache_creation, cache_read, calls) per run, in the proportions a real
-# agent run produces — cache reads dominate, direct input is negligible.
-DAST_DEMO_TOKEN_TOTALS = (
-    (2234, 951808, 331554, 2578204, 90024238, 1117),
-    (874, 372615, 129804, 1009436, 35240117, 437),
-    (1508, 642391, 223760, 1740083, 60746902, 754),
-)
-# Phase and agent-type shares. Each split adds back up to the run total exactly, so the demo data
-# is internally consistent and never trips the accounting-mismatch note.
-DAST_DEMO_PHASES = (
-    ("5", "regression", 13),
-    ("6", "depth: floor, explore, discovery", 61),
-    ("7", "verify", 18),
-    ("8", "audit, report, durability", 8),
-)
-DAST_DEMO_AGENT_TYPES = (
-    ("orchestrator", 1, 24),
-    ("dast-discovery", 1, 10),
-    ("dast-check-runner", 9, 52),
-    ("dast-verify", 4, 14),
-)
 _DAST_DEMO_COVERAGE_SERVICES = (
     "auth",
     "cdb",
@@ -201,13 +167,6 @@ _DAST_DEMO_COVERAGE_SERVICES = (
     "stats",
 )
 _DAST_DEMO_COVERAGE_STANDS = ("prod", "stage", "test", "dev")
-
-
-def _split_exactly(total: int, weights: tuple[int, ...]) -> list[int]:
-    """Split an integer into weighted shares that always add back up to it."""
-    denominator = sum(weights)
-    shares = [total * weight // denominator for weight in weights[:-1]]
-    return [*shares, total - sum(shares)]
 
 
 def demo_coverage_names(count: int) -> tuple[str, ...]:
@@ -650,39 +609,31 @@ class Command(BaseCommand):
         self.stdout.write(f"Organizations: {', '.join(org.name for org in organizations)}")
         self.stdout.write(f"Demo projects: {', '.join(spec.product_name for spec in DEMO_PROJECTS)}")
 
-    def _ensure_dast_queue_snapshot(self, *, pipeline, binding, provider_run_id: str, finished_at) -> None:
+    def _ensure_dast_queue_snapshot(self, *, pipeline, provider_run_id: str, digest: str, run: DemoDastRun) -> None:
         """
         Leave this finished demo run the queue snapshot a worker would have stored.
 
         On a real installation a worker reads the queue from the provider's gateway; a development
         machine has no gateway and no route it is allowed to take to one. The page renders whatever
-        snapshot exists and never asks who wrote it, so a demo install shows the whole surface --
-        what the run covered, what it dropped, the pause still on record -- without a line of
-        demo-only code anywhere near it.
+        snapshot exists and never asks who wrote it, so a demo install shows the whole surface
+        without a line of demo-only code anywhere near it.
 
         It is stored the way a worker would store it, through the same contract normalisation.
         That is what decides, among other things, which form fields this build can render: a demo
         written straight to the row would hand the page a form it refuses to fill in.
         """
-        digest = f"sha256:demo-{provider_run_id[:16]}"
-        target_host = f"https://{binding.target.provider_id}.demo.invalid"
-        stamp = finished_at.isoformat(timespec="seconds")
         DastQueueSnapshot.objects.update_or_create(
             pipeline=pipeline,
             defaults={
                 "run_id": provider_run_id,
-                "descriptor": normalise_descriptor(
-                    demo_descriptor(digest=digest, target_host=target_host),
-                ),
-                "page": normalise_page(demo_page(
-                    run_id=provider_run_id, digest=digest, target_host=target_host, finished_at=stamp,
-                )),
+                "descriptor": normalise_descriptor(run.descriptor),
+                "page": normalise_page(run.page),
                 "etag": "demo-42",
                 "descriptor_digest": digest,
                 "unavailable_code": "",
                 "unavailable_detail": "",
                 "source": DastQueueSnapshot.SOURCE_BOOTSTRAP,
-                "fetched_at": finished_at,
+                "fetched_at": run.finished_at,
             },
         )
 
@@ -1438,7 +1389,7 @@ class Command(BaseCommand):
         provider_run_id: str,
         sequence: int,
         started,
-        finished_at,
+        run: DemoDastRun,
     ) -> None:
         """
         Give the demo run the same reported metadata an accepted report would carry.
@@ -1446,83 +1397,25 @@ class Command(BaseCommand):
         Written through the one writer the real import paths use, so the demo data can only ever
         have the shape production data has.
         """
-        index = (sequence - 1) % DAST_DEMO_RUN_COUNT
-        discovered, reachable, analysed, planned = DAST_DEMO_COVERAGE[index]
-        analysed_names = demo_coverage_names(analysed)
-        totals = DAST_DEMO_TOKEN_TOTALS[index]
-        total = DastTokenBucket(
-            input_tokens=totals[0],
-            output_tokens=totals[1],
-            thinking_tokens=totals[2],
-            cache_creation_tokens=totals[3],
-            cache_read_tokens=totals[4],
-            calls=totals[5],
-        )
-        phase_splits = [
-            _split_exactly(counter, tuple(weight for _key, _name, weight in DAST_DEMO_PHASES))
-            for counter in totals
-        ]
-        by_phase = tuple(
-            DastTokenBucket(
-                key=key,
-                name=name,
-                input_tokens=phase_splits[0][position],
-                output_tokens=phase_splits[1][position],
-                thinking_tokens=phase_splits[2][position],
-                cache_creation_tokens=phase_splits[3][position],
-                cache_read_tokens=phase_splits[4][position],
-                calls=phase_splits[5][position],
-            )
-            for position, (key, name, _weight) in enumerate(DAST_DEMO_PHASES)
-        )
-        agent_splits = [
-            _split_exactly(counter, tuple(weight for _key, _agents, weight in DAST_DEMO_AGENT_TYPES))
-            for counter in totals
-        ]
-        by_agent_type = tuple(
-            DastTokenBucket(
-                key=key,
-                agents=agents,
-                input_tokens=agent_splits[0][position],
-                output_tokens=agent_splits[1][position],
-                thinking_tokens=agent_splits[2][position],
-                cache_creation_tokens=agent_splits[3][position],
-                cache_read_tokens=agent_splits[4][position],
-                calls=agent_splits[5][position],
-            )
-            for position, (key, agents, _weight) in enumerate(DAST_DEMO_AGENT_TYPES)
-        )
-        metadata = ValidatedDastRunMetadata(
+        report = run.outcome.report
+        analysed_names = demo_coverage_names(report.coverage.analysed)
+        metadata = dataclasses.replace(
+            report,
             run_id=provider_run_id,
             target_id=binding.target.provider_id,
             stand_id=f"{binding.target.provider_id}-stand-{sequence:02d}",
             product_family=binding.target.provider_id,
             tier="external",
-            run_type="deep" if analysed > planned else "baseline",
             target_host=analysed_names[0] if analysed_names else None,
             scan_started=started,
-            scan_finished=finished_at,
-            coverage=DastCoverage(
-                unit="endpoint",
-                discovered=discovered,
-                reachable=reachable,
-                analysed=analysed,
-                planned=planned,
+            scan_finished=run.finished_at,
+            coverage=dataclasses.replace(
+                report.coverage,
                 analysed_names=analysed_names,
                 # Everything past the plan; empty when the run stayed inside it, which is a
                 # reported empty rather than an absence.
-                beyond_plan_names=analysed_names[planned:],
+                beyond_plan_names=analysed_names[report.coverage.planned:],
             ),
-            token_usage=DastTokenUsage(
-                total=total,
-                by_phase=by_phase,
-                by_agent_type=by_agent_type,
-                # True by construction: _split_exactly guarantees both breakdowns add back up.
-                accounting_consistent=True,
-            ),
-            delivery_quality="complete",
-            audit_state="complete",
-            findings_complete=True,
         )
         DastRunMetadata.objects.update_or_create(
             pipeline_id=pipeline.pk,
@@ -1543,8 +1436,8 @@ class Command(BaseCommand):
         now,
         base_date,
     ) -> None:
-        day_offsets = (12, 7, 2)
-        for sequence, day_offset in enumerate(day_offsets, start=1):
+        for sequence, slot in enumerate(DEMO_DAST_RUNS, start=1):
+            day_offset = slot.days_ago
             binding_index = (sequence - 1) % len(bindings)
             binding = bindings[binding_index]
             launch_config = launch_configs[binding_index]
@@ -1553,7 +1446,21 @@ class Command(BaseCommand):
             pipeline_version = project_version if requires_source else None
             pipeline_trigger_version = project_version if requires_source else None
             started = now - timedelta(days=day_offset, minutes=sequence * 11)
-            finished_at = started + timedelta(minutes=18 + sequence * 4)
+            provider_run_id = f"demo-provider-{spec.slug}-{sequence:02d}"
+            digest = f"sha256:demo-{provider_run_id[:16]}"
+            run = slot.build(
+                run_id=provider_run_id,
+                digest=digest,
+                target_host=f"https://{binding.target.provider_id}.demo.invalid",
+                started=started,
+            )
+            finished_at = run.finished_at
+            # Every demo run imports a finding, so it ended with findings; its outcome and status follow
+            # from how it ended by the rules a real run's do.
+            classified = classify_terminal_run(run.outcome.run_state, has_findings=True)
+            status = finished_pipeline_status(
+                degraded=classified.degraded, dast_delivery_quality=run.outcome.report.delivery_quality,
+            )
             finding_id, dojo_test = self._ensure_dast_demo_finding(
                 spec=spec,
                 project=project,
@@ -1567,7 +1474,6 @@ class Command(BaseCommand):
             dojo_test.save(update_fields=["target_start", "target_end"])
             project_version.findings.add(finding_id)
 
-            provider_run_id = f"demo-provider-{spec.slug}-{sequence:02d}"
             pipeline = self._upsert_demo_pipeline(
                 pipeline_id=f"demo-{spec.slug}-dast-run-{sequence:02d}",
                 project=project,
@@ -1577,6 +1483,7 @@ class Command(BaseCommand):
                 dast_binding=binding,
                 started=started,
                 finished_at=finished_at,
+                status=status,
                 launch_data={
                     "source": "bootstrap_demo_access",
                     "dast_binding_id": binding.pk,
@@ -1584,7 +1491,7 @@ class Command(BaseCommand):
                     "target_id": binding.target.provider_id,
                     "dast_outcome": {
                         "version": "1",
-                        "code": "SUCCESS_WITH_FINDINGS",
+                        "code": classified.code.value,
                     },
                 },
                 dojo_test=dojo_test,
@@ -1607,13 +1514,10 @@ class Command(BaseCommand):
                 provider_run_id=provider_run_id,
                 sequence=sequence,
                 started=started,
-                finished_at=finished_at,
+                run=run,
             )
             self._ensure_dast_queue_snapshot(
-                pipeline=pipeline,
-                binding=binding,
-                provider_run_id=provider_run_id,
-                finished_at=finished_at,
+                pipeline=pipeline, provider_run_id=provider_run_id, digest=digest, run=run,
             )
             PipelineLaunchRequest.objects.update_or_create(
                 pipeline=pipeline,

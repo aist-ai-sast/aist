@@ -1,0 +1,554 @@
+{
+ "status": [
+  {
+   "id": "pending",
+   "label": "Pending",
+   "help": "Queued and unclaimed. The row's wait reason says what it is waiting for.",
+   "icon": "clock",
+   "severity": "",
+   "group": "open"
+  },
+  {
+   "id": "running",
+   "label": "Running",
+   "help": "Handed out to a session that holds its claim.",
+   "icon": "play",
+   "severity": "info",
+   "group": "open"
+  },
+  {
+   "id": "waiting",
+   "label": "Waiting",
+   "help": "Holding its claim while the host supervises a registered experiment.",
+   "icon": "hourglass",
+   "severity": "",
+   "group": "open"
+  },
+  {
+   "id": "publication_pending",
+   "label": "Publishing",
+   "help": "Holding its claim while an accepted result is written down.",
+   "icon": "upload",
+   "severity": "",
+   "group": "open"
+  },
+  {
+   "id": "completed",
+   "label": "Completed",
+   "help": "Finished, and its result taken by the run.",
+   "icon": "check",
+   "severity": "good",
+   "group": "settled"
+  },
+  {
+   "id": "failed",
+   "label": "Failed",
+   "help": "The attempt failed. The run may hand it out again unless its effects need reconciling.",
+   "icon": "x",
+   "severity": "bad",
+   "group": "settled"
+  },
+  {
+   "id": "cancelled",
+   "label": "Cancelled",
+   "help": "Withdrawn by an operator. The run counts it as not covered and invents no verdict.",
+   "icon": "ban",
+   "severity": "attention",
+   "group": "settled"
+  },
+  {
+   "id": "delayed",
+   "label": "Deferred",
+   "help": "Offered to the next compatible run. This run counts it as not covered.",
+   "icon": "forward",
+   "severity": "attention",
+   "group": "settled"
+  },
+  {
+   "id": "active",
+   "label": "Active",
+   "help": "A pause an operator placed. No new work is handed out while it stands.",
+   "icon": "pause",
+   "severity": "attention",
+   "group": "open"
+  },
+  {
+   "id": "released",
+   "label": "Released",
+   "help": "A pause that has been lifted.",
+   "icon": "check",
+   "severity": "",
+   "group": "settled"
+  },
+  {
+   "id": "admission-rejected",
+   "label": "Retained lead",
+   "help": "A lead the run would not admit. An edit that answers the refusal admits it.",
+   "icon": "bulb",
+   "severity": "attention",
+   "group": "open"
+  }
+ ],
+ "wait": [
+  {
+   "id": "operator-hold",
+   "label": "Paused by an operator",
+   "help": "A pause stands on the whole queue; releasing it resumes issuance.",
+   "icon": "pause",
+   "severity": "attention",
+   "group": ""
+  },
+  {
+   "id": "operation-wait",
+   "label": "Supervised experiment running",
+   "help": "The host is supervising a registered experiment this job started.",
+   "icon": "hourglass",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "publication-pending",
+   "label": "Writing down an accepted result",
+   "help": "The result is accepted and is being published locally.",
+   "icon": "upload",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "retry-backoff",
+   "label": "Waiting out a retry delay",
+   "help": "A previous attempt set a delay before this work may be handed out again.",
+   "icon": "clock",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "repair-blocked",
+   "label": "Blocked on a repair",
+   "help": "A derived artifact this work depends on is being repaired.",
+   "icon": "alert",
+   "severity": "bad",
+   "group": ""
+  },
+  {
+   "id": "no-operation-ready",
+   "label": "No operation ready to run",
+   "help": "The work this job owns has nothing ready for the host to start.",
+   "icon": "hourglass",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "research-environment",
+   "label": "Waiting for the research environment",
+   "help": "Another investigating session holds the run's one research reservation.",
+   "icon": "hourglass",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "session-capacity",
+   "label": "Waiting for a model session",
+   "help": "Every model session this run may open at once is in use.",
+   "icon": "hourglass",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "concurrency-key",
+   "label": "Waiting for a resource another job holds",
+   "help": "Another job holds the resource this work names, and the two may not overlap.",
+   "icon": "hourglass",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "cancel",
+   "label": "Settling: cancelled",
+   "help": "An operator withdrew this work; it settles once its executor confirms it stopped.",
+   "icon": "ban",
+   "severity": "attention",
+   "group": ""
+  },
+  {
+   "id": "delay",
+   "label": "Settling: deferred",
+   "help": "An operator deferred this work; it settles once its executor confirms it stopped.",
+   "icon": "forward",
+   "severity": "attention",
+   "group": ""
+  }
+ ],
+ "kind": [
+  {
+   "id": "job",
+   "label": "Job",
+   "help": "Work the run has declared and may hand out.",
+   "icon": "play",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "planned",
+   "label": "Planned",
+   "help": "Work the run owes but has not declared yet. Acting on it declares it first.",
+   "icon": "clock",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "hold",
+   "label": "Pause",
+   "help": "A pause an operator placed on the whole queue.",
+   "icon": "pause",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "proposal",
+   "label": "Retained lead",
+   "help": "A lead an agent raised that the run would not admit as executable work.",
+   "icon": "bulb",
+   "severity": "",
+   "group": ""
+  }
+ ],
+ "phase": [
+  {
+   "id": "0",
+   "label": "spec & environment",
+   "help": "Work belonging to phase 0 of the run: spec & environment.",
+   "icon": "forward",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "1",
+   "label": "auth & history",
+   "help": "Work belonging to phase 1 of the run: auth & history.",
+   "icon": "forward",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "2",
+   "label": "snapshot & logging canary",
+   "help": "Work belonging to phase 2 of the run: snapshot & logging canary.",
+   "icon": "forward",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "3",
+   "label": "preconditions",
+   "help": "Work belonging to phase 3 of the run: preconditions.",
+   "icon": "forward",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "4",
+   "label": "drift & check plan",
+   "help": "Work belonging to phase 4 of the run: drift & check plan.",
+   "icon": "forward",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "5",
+   "label": "regression",
+   "help": "Work belonging to phase 5 of the run: regression.",
+   "icon": "forward",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "6",
+   "label": "depth: floor, explore, discovery",
+   "help": "Work belonging to phase 6 of the run: depth: floor, explore, discovery.",
+   "icon": "forward",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "7",
+   "label": "verify",
+   "help": "Work belonging to phase 7 of the run: verify.",
+   "icon": "forward",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "7b",
+   "label": "prod cross-validation",
+   "help": "Work belonging to phase 7b of the run: prod cross-validation.",
+   "icon": "forward",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "8",
+   "label": "audit, report, durability",
+   "help": "Work belonging to phase 8 of the run: audit, report, durability.",
+   "icon": "forward",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "9",
+   "label": "teardown",
+   "help": "Work belonging to phase 9 of the run: teardown.",
+   "icon": "forward",
+   "severity": "",
+   "group": ""
+  }
+ ],
+ "run_state": [
+  {
+   "id": "accepted",
+   "label": "Accepted",
+   "help": "Admitted and waiting for the host to start it.",
+   "icon": "clock",
+   "severity": "",
+   "group": "open"
+  },
+  {
+   "id": "selecting",
+   "label": "Selecting work",
+   "help": "Choosing what this run will cover before it hands anything out.",
+   "icon": "hourglass",
+   "severity": "",
+   "group": "open"
+  },
+  {
+   "id": "running",
+   "label": "Running",
+   "help": "Handing out work and taking its results.",
+   "icon": "play",
+   "severity": "info",
+   "group": "open"
+  },
+  {
+   "id": "stop_requested",
+   "label": "Stopping",
+   "help": "A stop was asked for and work already handed out is winding down. The queue still takes every command: withdrawing the rest of the work is what an operator wants here.",
+   "icon": "hourglass",
+   "severity": "attention",
+   "group": "open"
+  },
+  {
+   "id": "succeeded",
+   "label": "Succeeded",
+   "help": "Finished. The queue is the record of what it covered and what it did not.",
+   "icon": "check",
+   "severity": "",
+   "group": "settled"
+  },
+  {
+   "id": "completed_with_degradation",
+   "label": "Completed with degradation",
+   "help": "Finished, having lost something it recorded as a caveat.",
+   "icon": "alert",
+   "severity": "attention",
+   "group": "settled"
+  },
+  {
+   "id": "failed_with_partial_results",
+   "label": "Failed with partial results",
+   "help": "Failed after delivering part of what it owed.",
+   "icon": "alert",
+   "severity": "bad",
+   "group": "settled"
+  },
+  {
+   "id": "failed",
+   "label": "Failed",
+   "help": "Failed without delivering what it owed.",
+   "icon": "x",
+   "severity": "bad",
+   "group": "settled"
+  },
+  {
+   "id": "stopped",
+   "label": "Stopped",
+   "help": "Stopped on request. The work it never covered is listed as such.",
+   "icon": "ban",
+   "severity": "attention",
+   "group": "settled"
+  }
+ ],
+ "subject_role": [
+  {
+   "id": "assigned",
+   "label": "Will answer",
+   "help": "A registered result this work owes and has not answered yet.",
+   "icon": "clock",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "outcome",
+   "label": "Answered",
+   "help": "A verdict this work recorded. Its own status says what it found.",
+   "icon": "check",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "source",
+   "label": "Working from",
+   "help": "The verdict this work was raised from \u2014 what it validates, re-tests or writes up.",
+   "icon": "bulb",
+   "severity": "",
+   "group": ""
+  }
+ ],
+ "verdict_status": [
+  {
+   "id": "safe",
+   "label": "Safe",
+   "help": "The check looked and the defect is not there.",
+   "icon": "check",
+   "severity": "good",
+   "group": ""
+  },
+  {
+   "id": "vuln",
+   "label": "Vulnerable",
+   "help": "The check found the defect it was looking for on this asset.",
+   "icon": "alert",
+   "severity": "bad",
+   "group": ""
+  },
+  {
+   "id": "inconclusive",
+   "label": "Inconclusive",
+   "help": "The check could not settle it with what this run could reach.",
+   "icon": "hourglass",
+   "severity": "attention",
+   "group": ""
+  },
+  {
+   "id": "not-tested",
+   "label": "Not tested",
+   "help": "No claim was made about this asset, so nothing may be read as an answer.",
+   "icon": "ban",
+   "severity": "attention",
+   "group": ""
+  }
+ ],
+ "contract": [
+  {
+   "id": "recon",
+   "label": "Reconnaissance",
+   "help": "Maps the surface the run will work from.",
+   "icon": "bulb",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "account-provision",
+   "label": "Account provisioning",
+   "help": "Provisions the accounts later work signs in with.",
+   "icon": "clock",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "environment-preparation",
+   "label": "Environment preparation",
+   "help": "Prepares the fixtures and dependencies this run needs.",
+   "icon": "clock",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "change-analysis",
+   "label": "Change analysis",
+   "help": "Reads what changed in the target's source since the last run.",
+   "icon": "bulb",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "check",
+   "label": "Check",
+   "help": "Hunts one registered question and records a verdict against it.",
+   "icon": "play",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "discovery",
+   "label": "Discovery",
+   "help": "Extends the worklist from versions, advisories and attack chains.",
+   "icon": "bulb",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "verify",
+   "label": "Verification",
+   "help": "Independently challenges a stored finding before it is reported.",
+   "icon": "check",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "prodval",
+   "label": "Production validation",
+   "help": "Re-tests a confirmed finding against the production asset.",
+   "icon": "alert",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "report",
+   "label": "Report",
+   "help": "Writes one finding up for the people who will act on it.",
+   "icon": "note",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "close",
+   "label": "Close-out",
+   "help": "Cleans up what the run created and proposes what it learned.",
+   "icon": "check",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "skill-audit",
+   "label": "Skill audit",
+   "help": "Rules on a proposed change to a methodology.",
+   "icon": "pencil",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "skill-revision",
+   "label": "Skill revision",
+   "help": "Answers an audit's objections in the proposed methodology.",
+   "icon": "pencil",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "repair",
+   "label": "Repair",
+   "help": "Repairs a derived artifact other work depends on.",
+   "icon": "alert",
+   "severity": "",
+   "group": ""
+  },
+  {
+   "id": "research",
+   "label": "Research",
+   "help": "Answers one research question the run needs settled.",
+   "icon": "bulb",
+   "severity": "",
+   "group": ""
+  }
+ ]
+}

@@ -67,6 +67,13 @@ def create_pipeline(pipeline_id: str, *, status: str, project_version, **fields)
     return pipeline
 
 
+def listed_in_order(test: TestCase, url: str, names: tuple[str, ...], **params) -> list[str]:
+    """``names`` in the order the page at ``url`` lists them, read by ``test``'s client; every one must be listed."""
+    body = test.client.get(url, data=params).content.decode()
+    test.assertEqual([name for name in names if name not in body], [])
+    return sorted(names, key=body.find)
+
+
 class AISTApiBase(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -141,6 +148,16 @@ class AISTApiBase(TestCase):
         self.user.is_superuser = True
         self.user.save(update_fields=["is_superuser"])
         self.client.force_login(self.user)
+
+    def listed_in_order(self, url: str, names: tuple[str, ...], **params) -> list[str]:
+        return listed_in_order(self, url, names, **params)
+
+    def table_rows(self, url: str, field: str, **params) -> tuple[list, int]:
+        """One page of a table endpoint: ``field`` of each row in the order served, and the count of every row."""
+        response = self.client.get(url, data=params)
+        self.assertEqual(response.status_code, 200, response.content[:300])
+        page = response.json()
+        return [row[field] for row in page["results"]], page["count"]
 
     def make_pipeline(self, pipeline_id: str, *, status: str, project_version=None, **fields) -> AISTPipeline:
         """A pipeline of ``project_version``, the base version by default; see ``create_pipeline``."""
@@ -2580,6 +2597,51 @@ class LaunchConfigAPITests(AISTApiBase):
         results = resp.data if isinstance(resp.data, list) else resp.data.get("results", [])
         self.assertTrue(results)
         self.assertEqual(results[0].get("params", {}).get("env", {}).get("PRIVATE_TOKEN"), MASKED_VALUE)
+
+    def test_launch_config_dashboard_orders_searches_and_pages_on_the_server(self):
+        for name, description in (("Weekly", "Full scan"), ("Hotfix", ""), ("Nightly", "Smoke run")):
+            AISTProjectLaunchConfig.objects.create(project=self.project, name=name, description=description, params={})
+        # Another organization's config: never listed, never counted.
+        AISTProjectLaunchConfig.objects.create(project=self.other_project, name="Foreign", description="", params={})
+        url = self._dashboard_url()
+
+        self.assertEqual(self.table_rows(url, "name", ordering="name"), (["Hotfix", "Nightly", "Weekly"], 3))
+        self.assertEqual(self.table_rows(url, "name", ordering="-name", limit=1, offset=1), (["Nightly"], 3))
+        self.assertEqual(self.client.get(url, data={"ordering": "params"}).status_code, 400)
+
+    def test_the_launch_config_search_matches_every_text_column_the_table_shows(self):
+        for name, description in (("Weekly", "Full scan"), ("Hotfix", ""), ("Nightly", "Smoke run")):
+            AISTProjectLaunchConfig.objects.create(project=self.project, name=name, description=description, params={})
+        url = self._dashboard_url()
+
+        for term, expected in (
+            ("hot", ["Hotfix"]),                                  # config name
+            ("smoke", ["Nightly"]),                               # description
+            (self.product.name, ["Weekly", "Hotfix", "Nightly"]),  # project
+            ("config api organization", ["Weekly", "Hotfix", "Nightly"]),  # organization
+        ):
+            with self.subTest(search=term):
+                names, count = self.table_rows(url, "name", search=term)
+                self.assertEqual((sorted(names), count), (sorted(expected), len(expected)))
+
+    def test_launch_configs_sharing_a_value_keep_the_tables_own_order_across_pages(self):
+        configs = {
+            name: AISTProjectLaunchConfig.objects.create(project=self.project, name=name, description="", params={})
+            for name in ("First", "Second", "Third")
+        }
+        # Edited last, so the table's own order (most recently updated first) lists it first, unlike its id.
+        AISTProjectLaunchConfig.objects.filter(pk=configs["First"].pk).update(
+            updated=configs["Third"].updated + timedelta(minutes=5),
+        )
+        url = self._dashboard_url()
+
+        # None is a default, so the column ties every row and the table's own order decides.
+        listed = [
+            name
+            for offset in range(3)
+            for name in self.table_rows(url, "name", ordering="is_default", limit=1, offset=offset)[0]
+        ]
+        self.assertEqual(listed, ["First", "Third", "Second"])
 
     @patch("celery.app.task.Task.apply_async")
     def test_start_by_launch_config_queues_merged_snapshot_without_direct_celery(self, mock_apply_async):

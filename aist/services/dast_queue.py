@@ -2,8 +2,8 @@
 Reading and steering one DAST run's work queue from AIST.
 
 AIST owns none of the queue's meaning. The gateway sends the vocabulary, the per-row affordances and
-the form fields; this service keeps the last payload a worker read and relays one authorized operator
-decision back.
+the form fields; this service keeps the last payload a worker read, serves its rows titled and in
+the column order a page asks for, and relays one authorized operator decision back.
 
 Two boundaries decide the shape of everything here:
 
@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from django.core.cache import caches
@@ -40,10 +41,12 @@ from aist.integrations.dast_queue_contract import (
     normalise_receipt,
     normalise_refusal,
     submitted_values,
+    token_split,
 )
 from aist.models import DastExecutionState, DastQueueSnapshot, PipelineExecutionType
 from aist.services.pipeline_lifecycle import is_terminal_pipeline_status
 from aist.utils.cache import QUEUE_CACHE_ALIAS
+from aist.utils.ordering import RequestedOrdering, ordering_choices, sorted_missing_last
 
 if TYPE_CHECKING:
     from aist.models import AISTPipeline, OrgIntegration
@@ -605,3 +608,81 @@ def _send_command(
         )
         return CommandOutcome(state="done", accepted=True, receipt=normalise_receipt(result.payload))
     return CommandOutcome(state="done", accepted=False, refusal=normalise_refusal(result.payload))
+
+
+# ---------------------------------------------------------------------------
+# Read side: the stored rows as a page shows them.
+# ---------------------------------------------------------------------------
+
+
+class QueueRowOrder(StrEnum):
+
+    """The queue columns a page can ask the rows to be ordered by."""
+
+    JOB = "job"
+    STATUS = "status"
+    PHASE = "phase"
+    ATTEMPT = "attempt"
+    TOKENS = "tokens"
+
+
+QUEUE_ORDERING_CHOICES = ordering_choices(QueueRowOrder)
+
+
+def queue_row_title(row: dict[str, Any]) -> str:
+    """The title a row is shown and ordered under: its queue item, else its objective, else its id."""
+    return row.get("queue_item") or row.get("objective") or row.get("item_id") or ""
+
+
+def _vocabulary_rank(descriptor: dict[str, Any], dimension: str) -> dict[str, int]:
+    """Where each id sits in the gateway's own list for ``dimension``: the order the gateway declares."""
+    entries = (descriptor.get("vocabulary") or {}).get(dimension) or []
+    return {entry.get("id"): index for index, entry in enumerate(entries)}
+
+
+def _row_order_key(column: QueueRowOrder, descriptor: dict[str, Any]):
+    """How a row reads for ``column``; ``None`` when the row carries no value for it."""
+    if column is QueueRowOrder.JOB:
+        return lambda row: row["title"].casefold() or None
+    if column is QueueRowOrder.ATTEMPT:
+        return lambda row: row.get("attempt")
+    if column is QueueRowOrder.TOKENS:
+        return lambda row: (row.get("tokens") or {}).get("total")
+    # Status and phase are both a row field named after the vocabulary dimension that lists its ids;
+    # an id the vocabulary does not list has no place in its order.
+    rank = _vocabulary_rank(descriptor, column.value)
+    return lambda row: rank.get(row.get(column.value))
+
+
+def _presented_row(row: dict[str, Any]) -> dict[str, Any]:
+    """
+    A stored row titled, its token split read by the contract's rule.
+
+    A snapshot stored before the contract declared the split keeps the gateway's value as it was
+    sent, and a finished run's snapshot is never read again, so the rule applies here as well.
+    """
+    presented = {**row, "title": queue_row_title(row)}
+    split = token_split(row.get("tokens"))
+    if split is None:
+        presented.pop("tokens", None)
+    else:
+        presented["tokens"] = split
+    return presented
+
+
+def presented_page(page: dict[str, Any], descriptor: dict[str, Any], ordering: str) -> dict[str, Any]:
+    """
+    The stored page as the queue block shows it: every row titled, in one column's order if asked.
+
+    ``ordering`` is a ``QUEUE_ORDERING_CHOICES`` value, or empty for the gateway's own order.
+    Statuses and phases follow the order the gateway's vocabulary lists them in, never an alphabet
+    AIST would impose. A row without a value for the column, or whose id the vocabulary does not
+    list, comes after every row that has one in either direction, and rows that tie keep the
+    gateway's order.
+    """
+    rows = [_presented_row(row) for row in page.get("items") or []]
+    requested = RequestedOrdering.parse(ordering)
+    if requested is not None:
+        key = _row_order_key(QueueRowOrder(requested.key), descriptor)
+        rows = sorted_missing_last(rows, key, descending=requested.descending)
+    return {**page, "items": rows}

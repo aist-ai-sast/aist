@@ -122,9 +122,10 @@
                      style="display:flex; align-items:center; gap:.5rem; flex-wrap:nowrap; white-space:nowrap;">
                     <form method="get" class="d-flex align-items-center gap-2 flex-nowrap"
                           style="display:flex; align-items:center; gap:.5rem; flex-wrap:nowrap; margin:0;">
-                        <input type="hidden" name="findings_page" value="1">
-                        <input type="hidden" name="findings_sort" value="{{ findings_sort }}">
-                        <input type="hidden" name="findings_dir" value="{{ findings_dir }}">
+                        <input type="hidden" name="{{ findings_page_param }}" value="1">
+                        {% if findings_ordering %}
+                            <input type="hidden" name="{{ findings_ordering_param }}" value="{{ findings_ordering }}">
+                        {% endif %}
                         {% if findings_apply_ai_filter %}
                             <input type="hidden" name="apply_ai_filter" value="1">
                         {% endif %}
@@ -190,17 +191,11 @@
                     <table class="table text-sm table-hover align-middle mb-0">
                         <thead class="bg-gray-50">
                         <tr>
-                            {% for option in findings_sort_options %}{% if option.label %}
-                                <th{% if option.width %} style="width: {{ option.width }};"{% endif %}>
-                                    <a class="no-underline"
-                                       href="?{{ findings_qs_no_sort }}{% if findings_qs_no_sort %}&{% endif %}findings_sort={{ option.key }}&findings_dir={% if findings_sort == option.key and findings_dir == 'asc' %}desc{% else %}asc{% endif %}">
-                                        {{ option.label }}
-                                        {% if findings_sort == option.key %}
-                                            <i class="fa-solid fa-caret-{% if findings_dir == 'asc' %}up{% else %}down{% endif %} ms-1"></i>
-                                        {% endif %}
-                                    </a>
-                                </th>
-                            {% endif %}{% endfor %}
+                            <th style="width: 120px;">{% table_sort request "Severity" "severity" None findings_ordering_param findings_page_param %}</th>
+                            <th>{% table_sort request "Finding" "title" None findings_ordering_param findings_page_param %}</th>
+                            <th>{% table_sort request "Location" "file" None findings_ordering_param findings_page_param %}</th>
+                            <th style="width: 90px;">{% table_sort request "CWE" "cwe" None findings_ordering_param findings_page_param %}</th>
+                            <th style="width: 140px;">{% table_sort request "Analyzer" "analyzer" None findings_ordering_param findings_page_param %}</th>
                             <th style="width: 110px;">Actions</th>
                         </tr>
                         </thead>

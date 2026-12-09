@@ -34,6 +34,7 @@ export function queuePresentationFixture() {
     collection: string,
   ) => ({
     item_id: id,
+    title: `Job ${id}`,
     type: "provider-work",
     phase,
     status,

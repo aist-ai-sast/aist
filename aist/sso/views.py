@@ -1,5 +1,7 @@
+import django_filters
 from allauth.socialaccount.adapter import get_adapter
 from allauth.socialaccount.providers.base import AuthProcess
+from django import forms
 from django.contrib import messages
 from django.contrib.auth import get_user_model, logout
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -28,6 +30,7 @@ from aist.sso.forms import (
     GoogleStartForm,
 )
 from aist.sso.service import approve_request, prepare_account, reject_request, require_administrator
+from aist.utils.ordering import ORDERING_PARAM, TableOrderingFilter, requested_ordering
 
 
 @never_cache
@@ -60,25 +63,63 @@ def google_status(request):
     return render(request, "aist/sso/status.html", {"application": application})
 
 
+class AccessRequestFilter(django_filters.FilterSet):
+
+    """The access-requests table's status and email filters and its column order; newest first by default."""
+
+    status = django_filters.ChoiceFilter(choices=GoogleRequestStatus.choices, empty_label="All statuses")
+    q = django_filters.CharFilter(
+        field_name="email", lookup_expr="icontains", label="Email", max_length=254,
+        widget=forms.TextInput(attrs={"placeholder": "Search email"}),
+    )
+    ordering = TableOrderingFilter(fields=(
+        ("email", "email"),
+        ("hosted_domain", "workspace"),
+        ("organization__name", "organization"),
+        ("status", "status"),
+        ("created", "requested"),
+    ))
+
+    class Meta:
+        model = GoogleAccessRequest
+        fields = ()
+
+
+class OrganizationPolicyOrdering(django_filters.FilterSet):
+
+    """The column the organization sign-in table is ordered by; by name when none is asked for."""
+
+    ordering = TableOrderingFilter(fields=(
+        ("name", "organization"),
+        ("google_login_mode", "policy"),
+        ("google_accept_requests", "accepts"),
+    ))
+
+    class Meta:
+        model = Organization
+        fields = ()
+
+
 @require_http_methods(["GET"])
 def access_requests(request):
     require_administrator(request.user)
-    applications = GoogleAccessRequest.objects.select_related("organization", "decided_by")
     filter_data = request.GET.copy()
     filter_data.setdefault("status", GoogleRequestStatus.PENDING)
     filter_data.setdefault("page_size", 25)
-    filters = GoogleRequestFilterForm(filter_data)
-    page_size = 25
-    if filters.is_valid():
-        page_size = filters.cleaned_data["page_size"]
-        if filters.cleaned_data["status"]:
-            applications = applications.filter(status=filters.cleaned_data["status"])
-        if filters.cleaned_data["q"]:
-            applications = applications.filter(email__icontains=filters.cleaned_data["q"])
-    else:
-        applications = applications.none()
+    filters = AccessRequestFilter(
+        filter_data, queryset=GoogleAccessRequest.objects.select_related("organization", "decided_by"),
+    )
+    paging = GoogleRequestFilterForm(filter_data)
+    page_size = paging.cleaned_data["page_size"] if paging.is_valid() else 25
+    # A filter or page size that cannot be read shows nothing rather than everything; an unknown order keeps
+    # the default.
+    unreadable = paging.errors or filters.form.errors.keys() - {ORDERING_PARAM}
+    applications = GoogleAccessRequest.objects.none() if unreadable else filters.qs
     return render(request, "aist/sso/requests.html", {
-        "applications": Paginator(applications, page_size).get_page(request.GET.get("page", 1)), "filters": filters,
+        "applications": Paginator(applications, page_size).get_page(request.GET.get("page", 1)),
+        "filters": filters.form,
+        "paging": paging,
+        "ordering_param": ORDERING_PARAM, "ordering": requested_ordering(filters, ORDERING_PARAM),
     })
 
 
@@ -135,8 +176,11 @@ def prepare_user(request, uid):
 @require_http_methods(["GET"])
 def organization_policies(request):
     require_administrator(request.user)
-    organizations = queryset_for_action(resource=Organization, action=Action.ORG_MANAGE, user=request.user)
-    return render(request, "aist/sso/organizations.html", {"organizations": organizations})
+    organizations = OrganizationPolicyOrdering(
+        request.GET,
+        queryset=queryset_for_action(resource=Organization, action=Action.ORG_MANAGE, user=request.user).order_by("name"),
+    ).qs
+    return render(request, "aist/sso/organizations.html", {"organizations": organizations, "ordering_param": ORDERING_PARAM})
 
 
 @require_http_methods(["GET", "POST"])

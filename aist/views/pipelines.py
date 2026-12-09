@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass, field, fields
+from typing import TYPE_CHECKING
 
 import django_filters
 from django.contrib import messages
@@ -21,7 +23,6 @@ from aist.ai_filter import (
     apply_ai_filter,
     get_ai_filter_reference,
     select_by_ai_filter,
-    severity_ordering,
     validate_and_normalize_filter,
 )
 from aist.execution.enqueue import LaunchEnqueueError, LaunchPrincipal, enqueue_pipeline_launch
@@ -36,9 +37,15 @@ from aist.queries import (
 from aist.services.ai_triage import resolve_triage_type
 from aist.services.dast_queue import queue_is_addressable
 from aist.services.pipeline_actions import ActionRunRefusedError, request_action_run
-from aist.services.pipeline_lifecycle import PipelineTransitionError, delete_released_pipeline, transition_allowed
+from aist.services.pipeline_lifecycle import (
+    PipelineTransitionError,
+    delete_released_pipeline,
+    pipeline_elapsed_expression,
+    transition_allowed,
+)
 from aist.tasks.actions import run_pipeline_action
 from aist.utils.http import _qs_without, page_of
+from aist.utils.ordering import ORDERING_PARAM, TableOrderingFilter, requested_ordering
 from aist.utils.pipeline import (
     get_terminal_pipeline_statuses,
     is_terminal_pipeline_status,
@@ -47,7 +54,10 @@ from aist.utils.pipeline import (
 )
 from aist.views._common import ERR_PIPELINE_NOT_FOUND
 
-FINDINGS_PAGE_SIZES = [25, 50, 100, 200]
+if TYPE_CHECKING:
+    from django.core.paginator import Page
+
+FINDINGS_PAGE_SIZES = (25, 50, 100, 200)
 START_HISTORY_PAGE_SIZES = [8]
 PIPELINE_LIST_PAGE_SIZES = [10, 20, 50, 100]
 # Seconds between refreshes of the pipeline list: quick while a listed run can still change, slow otherwise.
@@ -60,29 +70,32 @@ FINDINGS_SEVERITY_BADGES = {
     "Low": "success",
     "Info": "secondary",
 }
-# Each sort key with its ordering per direction; keys with a label are the table's sortable column headers.
-FINDINGS_SORT_OPTIONS = [
-    {
-        "key": "severity",
-        "label": "Severity",
-        "width": "120px",
-        "order": {
-            "desc": severity_ordering(most_severe_first=True),
-            "asc": severity_ordering(most_severe_first=False),
-        },
-    },
-    {"key": "title", "label": "Finding", "order": {"desc": "-title", "asc": "title"}},
-    {"key": "file", "label": "Location", "order": {"desc": "-file_path", "asc": "file_path"}},
-    {"key": "cwe", "label": "CWE", "width": "90px", "order": {"desc": "-cwe", "asc": "cwe"}},
-    {
-        "key": "analyzer",
-        "label": "Analyzer",
-        "width": "140px",
-        "order": {"desc": "-test__test_type__name", "asc": "test__test_type__name"},
-    },
-    {"key": "date", "order": {"desc": "-date", "asc": "date"}},
-]
-_FINDINGS_ORDERINGS = {option["key"]: option["order"] for option in FINDINGS_SORT_OPTIONS}
+# The findings table shares its page with other blocks, so its parameters carry their own prefix.
+FINDINGS_PARAM_PREFIX = "findings_"
+FINDINGS_ORDERING_PARAM = f"{FINDINGS_PARAM_PREFIX}{ORDERING_PARAM}"
+FINDINGS_PAGE_PARAM = f"{FINDINGS_PARAM_PREFIX}page"
+
+
+class PipelineFindingsOrdering(django_filters.FilterSet):
+
+    """The column a pipeline's findings table is ordered by; newest first when none is asked for."""
+
+    findings_ordering = TableOrderingFilter(
+        fields=(
+            ("numerical_severity", "severity"),
+            ("title", "title"),
+            ("file_path", "file"),
+            ("cwe", "cwe"),
+            ("test__test_type__name", "analyzer"),
+            ("date", "date"),
+        ),
+        # The platform ranks Critical S0 .. Info S4, so "descending" severity is the ascending rank.
+        reversed_keys=("severity",),
+    )
+
+    class Meta:
+        model = Finding
+        fields = ()
 
 
 def _parse_bool_param(value: str | None) -> bool:
@@ -115,35 +128,46 @@ def _summarize_ai_filter(snapshot: dict | None) -> str:
     return ", ".join(parts)
 
 
-def _build_findings_context(request: HttpRequest, pipeline: AISTPipeline) -> dict:
-    base_context = {
-        "findings_total": 0,
-        "findings_filtered_total": 0,
-        "findings_showing_total": 0,
-        "findings_page": None,
-        "findings_rows": [],
-        "findings_page_size": FINDINGS_PAGE_SIZES[0],
-        "findings_page_sizes": FINDINGS_PAGE_SIZES,
-        "findings_apply_ai_filter": False,
-        "findings_ai_filter_available": False,
-        "findings_ai_filter_summary": "",
-        "findings_ai_filter_snapshot": None,
-        "findings_ai_filter_error": "",
-        "findings_qs_no_page": "",
-        "findings_qs_no_ai": "",
-        "findings_qs_no_sort": "",
-        "findings_sort": "date",
-        "findings_dir": "desc",
-        "findings_sort_options": FINDINGS_SORT_OPTIONS,
-        "findings_limit": None,
-    }
+@dataclass(frozen=True, slots=True)
+class FindingsTable:
 
+    """The pipeline page's findings table; the template reads each field as ``findings_<field>``."""
+
+    total: int = 0
+    filtered_total: int = 0
+    showing_total: int = 0
+    page: Page | None = None
+    rows: list[dict] = field(default_factory=list)
+    page_size: int = FINDINGS_PAGE_SIZES[0]
+    page_sizes: tuple[int, ...] = FINDINGS_PAGE_SIZES
+    apply_ai_filter: bool = False
+    ai_filter_available: bool = False
+    ai_filter_summary: str = ""
+    ai_filter_snapshot: dict | None = None
+    ai_filter_error: str = ""
+    qs_no_page: str = ""
+    qs_no_ai: str = ""
+    ordering_param: str = FINDINGS_ORDERING_PARAM
+    page_param: str = FINDINGS_PAGE_PARAM
+    # The column the table is ordered by, kept when the page-size form is submitted.
+    ordering: str = ""
+    limit: int | None = None
+
+    def context(self) -> dict[str, object]:
+        return {f"findings_{column.name}": getattr(self, column.name) for column in fields(self)}
+
+
+def _build_findings_context(request: HttpRequest, pipeline: AISTPipeline) -> dict:
+    return _findings_table(request, pipeline).context()
+
+
+def _findings_table(request: HttpRequest, pipeline: AISTPipeline) -> FindingsTable:
     if not is_terminal_pipeline_status(pipeline.status):
-        return base_context
+        return FindingsTable()
 
     tests_qs = pipeline.tests.all()
     if not tests_qs.exists():
-        return base_context
+        return FindingsTable()
 
     base_qs = (
         Finding.objects
@@ -166,37 +190,33 @@ def _build_findings_context(request: HttpRequest, pipeline: AISTPipeline) -> dic
             ai_filter_error = str(exc)
             apply_ai_filter_flag = False
 
-    sort_key, direction, ordering = _findings_ordering(request)
+    ordering = PipelineFindingsOrdering(request.GET, queryset=qs.order_by("-date", "-id"))
     page_obj = page_of(
         request,
-        qs.order_by(ordering, "-id"),
+        ordering.qs,
         sizes=FINDINGS_PAGE_SIZES,
         default=FINDINGS_PAGE_SIZES[0],
-        prefix="findings_",
+        prefix=FINDINGS_PARAM_PREFIX,
     )
     rows = [_finding_row(finding) for finding in page_obj.object_list]
 
-    return {
-        "findings_total": base_total,
-        "findings_filtered_total": filtered_total,
-        "findings_showing_total": showing_total,
-        "findings_page": page_obj,
-        "findings_rows": rows,
-        "findings_page_size": page_obj.paginator.per_page,
-        "findings_page_sizes": FINDINGS_PAGE_SIZES,
-        "findings_apply_ai_filter": apply_ai_filter_flag,
-        "findings_ai_filter_available": ai_filter_available,
-        "findings_ai_filter_summary": _summarize_ai_filter(ai_filter_snapshot),
-        "findings_ai_filter_snapshot": ai_filter_snapshot,
-        "findings_ai_filter_error": ai_filter_error,
-        "findings_qs_no_page": _qs_without(request, "findings_page"),
-        "findings_qs_no_ai": _qs_without(request, "findings_page", "apply_ai_filter"),
-        "findings_qs_no_sort": _qs_without(request, "findings_page", "findings_sort", "findings_dir"),
-        "findings_sort": sort_key,
-        "findings_dir": direction,
-        "findings_sort_options": FINDINGS_SORT_OPTIONS,
-        "findings_limit": limit,
-    }
+    return FindingsTable(
+        total=base_total,
+        filtered_total=filtered_total,
+        showing_total=showing_total,
+        page=page_obj,
+        rows=rows,
+        page_size=page_obj.paginator.per_page,
+        apply_ai_filter=apply_ai_filter_flag,
+        ai_filter_available=ai_filter_available,
+        ai_filter_summary=_summarize_ai_filter(ai_filter_snapshot),
+        ai_filter_snapshot=ai_filter_snapshot,
+        ai_filter_error=ai_filter_error,
+        qs_no_page=_qs_without(request, FINDINGS_PAGE_PARAM),
+        qs_no_ai=_qs_without(request, FINDINGS_PAGE_PARAM, "apply_ai_filter"),
+        ordering=requested_ordering(ordering, FINDINGS_ORDERING_PARAM),
+        limit=limit,
+    )
 
 
 def _ai_filter_selection(base_qs, snapshot: dict) -> tuple:
@@ -204,17 +224,6 @@ def _ai_filter_selection(base_qs, snapshot: dict) -> tuple:
     selected_ids = list(select_by_ai_filter(base_qs, snapshot).values_list("id", flat=True))
     matched_total = apply_ai_filter(base_qs, snapshot).count()
     return base_qs.filter(id__in=selected_ids), matched_total, validate_and_normalize_filter(snapshot)["limit"]
-
-
-def _findings_ordering(request: HttpRequest) -> tuple[str, str, str]:
-    """Return the requested sort key, its direction and the ordering expression; unknown values fall back."""
-    sort_key = (request.GET.get("findings_sort") or "date").strip()
-    if sort_key not in _FINDINGS_ORDERINGS:
-        sort_key = "date"
-    direction = (request.GET.get("findings_dir") or "desc").strip().lower()
-    if direction not in {"asc", "desc"}:
-        direction = "desc"
-    return sort_key, direction, _FINDINGS_ORDERINGS[sort_key][direction]
 
 
 def _finding_row(finding: Finding) -> dict:
@@ -270,6 +279,15 @@ class PipelineHistoryFilter(django_filters.FilterSet):
     status = django_filters.ChoiceFilter(choices=PipelineListStatusFilter.choices, method="filter_status")
     created_from = django_filters.DateFilter(field_name="created", lookup_expr="date__gte")
     created_to = django_filters.DateFilter(field_name="created", lookup_expr="date__lte")
+    ordering = TableOrderingFilter(fields=(
+        ("id", "id"),
+        ("project__product__name", "project"),
+        ("project_version__version", "version"),
+        ("created", "created"),
+        ("updated", "updated"),
+        ("elapsed", "duration"),
+        ("status", "status"),
+    ))
 
     class Meta:
         model = AISTPipeline
@@ -291,7 +309,9 @@ class PipelineHistoryFilter(django_filters.FilterSet):
 
 
 def _pipeline_history(request: HttpRequest, pipelines) -> PipelineHistoryFilter:
-    return PipelineHistoryFilter(request.GET, queryset=pipelines.order_by("-updated"))
+    return PipelineHistoryFilter(
+        request.GET, queryset=pipelines.annotate(elapsed=pipeline_elapsed_expression()).order_by("-updated", "-pk"),
+    )
 
 
 def _manual_launch_form(execution_type, data, *, projects, client_request_key):
@@ -394,6 +414,7 @@ def pipeline_list(request):
     table_context = {
         "page_obj": page_obj,
         "pipelines": listed,
+        "ordering_param": ORDERING_PARAM,
         "poll_seconds": (
             PIPELINE_LIST_POLL_ACTIVE_SECONDS
             if any(not is_terminal_pipeline_status(p.status) for p in listed)
@@ -417,6 +438,8 @@ def pipeline_list(request):
             "search_query": history.selected.get("q") or "",
             "status": history.selected.get("status") or PipelineListStatusFilter.ALL,
             "status_choices": PipelineListStatusFilter.choices,
+            # The column the table is ordered by, kept when the filter form is submitted again.
+            "ordering": requested_ordering(history, ORDERING_PARAM),
             "projects": projects,
             "page_sizes": PIPELINE_LIST_PAGE_SIZES,
         },
@@ -449,6 +472,7 @@ def pipeline_detail(request, pipeline_id: str):
             # Whether this pipeline names a DAST run at all. What the queue then shows -- including
             # whether the run is over and may no longer be commanded -- is the gateway's answer.
             "dast_queue_addressable": queue_is_addressable(pipeline),
+            "ordering_param": ORDERING_PARAM,
         },
     )
 

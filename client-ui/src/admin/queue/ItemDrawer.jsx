@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   Alert,
   Button,
@@ -33,6 +33,7 @@ import {
   UploadOutlined,
 } from "@ant-design/icons";
 import { QueueAction } from "./QueueActions.jsx";
+import { TokenBars, TokenFigures } from "./TokenBars.jsx";
 
 const { Text, Paragraph } = Typography;
 const iconMap = {
@@ -64,7 +65,7 @@ export const term = (run, kind, id) =>
   };
 export const shade = (t) =>
   `var(--color-${{ bad: "panel-red", attention: "panel-yellow", good: "panel-green", info: "dd-interactive-700" }[t.severity] || "text-faint"})`;
-export const title = (row) => row.queue_item || row.objective || row.item_id;
+export const title = (row) => row.title || row.item_id;
 const present = (v) =>
   v !== null &&
   v !== undefined &&
@@ -72,8 +73,8 @@ const present = (v) =>
   (!Array.isArray(v) || v.length > 0);
 const label = (k) =>
   k.replaceAll("_", " ").replace(/^./, (s) => s.toUpperCase());
-export function Status({ run, row }) {
-  const t = term(run, "status", row.status);
+/** A worded term — label, help, icon, severity — as a tinted tag; `attributes` go on the tag. */
+export function TermTag({ term: t, ...attributes }) {
   return (
     <Tooltip title={t.help}>
       <Tag
@@ -83,12 +84,19 @@ export function Status({ run, row }) {
           color: shade(t),
           background: `color-mix(in srgb, ${shade(t)} 7%, transparent)`,
         }}
+        {...attributes}
       >
         {t.label}
       </Tag>
     </Tooltip>
   );
 }
+
+/** One id from the run's vocabulary — a status, an attempt outcome — as the descriptor words and marks it. */
+export const Term = ({ run, kind, id }) => <TermTag term={term(run, kind, id)} />;
+export const Status = ({ run, row }) => (
+  <Term run={run} kind="status" id={row.status} />
+);
 function Fields({ value }) {
   return (
     <Descriptions
@@ -112,6 +120,69 @@ function Fields({ value }) {
 }
 function ActionButton(props) {
   return <QueueAction {...props} Icon={Icon} />;
+}
+
+/** One attempt's usage laid out as its phase's token metrics, so every token chart on the page reads alike. */
+function sessionMetrics(metrics, usage) {
+  return (metrics || []).map((metric) => ({
+    ...metric,
+    values: metric.values.map((entry) => ({
+      ...entry,
+      value: usage?.[entry.id] ?? null,
+    })),
+  }));
+}
+
+/** A job's attempts, one per DAST session, each with how it ended and what it spent. */
+function SessionAttempts({ run, row }) {
+  const [open, setOpen] = useState(null);
+  if (!row.sessions?.length) return null;
+  const metrics = run.page.presentation?.phases?.find(
+    (phase) => phase.id === row.phase,
+  )?.metrics;
+  return (
+    <section className="wb-attempts" aria-label="Attempts">
+      <h3>Attempts</h3>
+      {row.sessions.map((session) => {
+        const key = `${session.session_id}:${session.agent_id || ""}`;
+        const expanded = open === key;
+        return (
+          <div className="wb-attempt" key={key} data-attempt={session.attempt}>
+            <Button
+              type="text"
+              block
+              className="wb-attempt-row"
+              aria-expanded={expanded}
+              disabled={!metrics?.length}
+              onClick={() => setOpen(expanded ? null : key)}
+            >
+              <Space>
+                <b>Attempt {session.attempt}</b>
+                {session.usage?.calls != null && (
+                  <span className="muted">{session.usage.calls} calls</span>
+                )}
+                {session.agent_id && (
+                  <span className="muted">{session.agent_type || "agent"}</span>
+                )}
+                {session.outcome && (
+                  <Term run={run} kind="attempt_outcome" id={session.outcome} />
+                )}
+              </Space>
+            </Button>
+            {expanded && (
+              <div className="wb-token-pair">
+                {sessionMetrics(metrics, session.usage).map((metric) => (
+                  <section key={metric.id}>
+                    <TokenBars group={metric} />
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
 }
 
 export function ItemDrawer({
@@ -229,11 +300,17 @@ export function ItemDrawer({
                   <span>
                     Sessions <b>{row.session_count}</b>
                   </span>
+                  {row.tokens?.total != null && (
+                    <span>
+                      Tokens <TokenFigures tokens={row.tokens} />
+                    </span>
+                  )}
                   <span>
                     {term(run, "contract", row.agent_contract).label ||
                       row.executor}
                   </span>
                 </div>
+                <SessionAttempts run={run} row={row} />
                 {row.wait_reason && (
                   <Alert
                     showIcon

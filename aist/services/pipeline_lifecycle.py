@@ -6,6 +6,8 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from django.db import transaction
+from django.db.models import Case, DurationField, ExpressionWrapper, F, Value, When
+from django.db.models.functions import Coalesce, Greatest, Now
 from django.utils import timezone
 
 from aist.launch_data import PipelineLaunchData
@@ -108,6 +110,18 @@ def pipeline_elapsed(pipeline: AISTPipeline, now: datetime) -> timedelta:
     """A pipeline's run time: from launch to its finish, or to ``now`` while it is not terminal."""
     end = pipeline_finished_at(pipeline) or now
     return max(end - pipeline.created, timedelta(0))
+
+
+def pipeline_elapsed_expression() -> Greatest:
+    """:func:`pipeline_elapsed` as a database expression, so a list can be ordered by run time."""
+    end = Case(
+        When(status__in=TERMINAL_PIPELINE_STATUSES, then=Coalesce(F("finished_at"), F("updated"))),
+        default=Now(),
+    )
+    return Greatest(
+        ExpressionWrapper(end - F("created"), output_field=DurationField()),
+        Value(timedelta(0), output_field=DurationField()),
+    )
 
 
 def transition_allowed(current_status: str, new_status: str) -> bool:

@@ -1,8 +1,13 @@
 {% extends "aist/sso/admin_base.html" %}
+{% load navigation_tags %}
 {% block title %}Organization sign-in{% endblock %}
 {% block access_content %}
 <p class="access-muted">Configure eligible Google accounts separately for each organization.</p>
-<div class="access-table"><table class="table table-striped"><thead><tr><th>Organization</th><th>Google policy</th><th>Accept requests</th></tr></thead>
+<div class="access-table"><table class="table table-striped"><thead><tr>
+<th>{% dojo_sort request "Organization" "organization" "asc" ordering_param %}</th>
+<th>{% dojo_sort request "Google policy" "policy" None ordering_param %}</th>
+<th>{% dojo_sort request "Accept requests" "accepts" None ordering_param %}</th>
+</tr></thead>
 <tbody>{% for organization in organizations %}<tr>
 <td><a href="{% url 'google_organization_policy' organization.pk %}">{{ organization.name }}</a></td>
 <td>{{ organization.get_google_login_mode_display }}</td><td>{{ organization.google_accept_requests|yesno:"Yes,No" }}</td>

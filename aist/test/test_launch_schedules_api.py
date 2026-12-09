@@ -140,8 +140,7 @@ class LaunchSchedulesAPITests(AISTApiBase):
         list_url = reverse("aist_api:launch_schedule_list")
         resp = self.client.get(list_url, data={"project_id": self.project.id})
         self.assertEqual(resp.status_code, 200)
-        results = self._json(resp)
-        self.assertTrue(results)
+        self.assertEqual([row["id"] for row in self._json(resp)["results"]], [sched.id])
 
         detail_url = reverse("aist_api:launch_schedule_detail", kwargs={"launch_schedule_id": sched.id})
         resp2 = self.client.get(detail_url)
@@ -286,3 +285,44 @@ class LaunchSchedulesAPITests(AISTApiBase):
         url = reverse("aist_api:launch_schedule_run_once", kwargs={"launch_schedule_id": 999999})
         resp = self.client.post(url)
         self.assertEqual(resp.status_code, 404)
+
+
+class LaunchScheduleTableAPITests(AISTApiBase):
+
+    """The schedules table on the Launch Scheduling page: the server filters, orders and pages it."""
+
+    def setUp(self):
+        super().setUp()
+        self.url = reverse("aist_api:launch_schedule_list")
+        # Created so that name order disagrees with creation order.
+        self.minutely = self._schedule(self.project, "Smoke", "* * * * *")
+        self.yearly = self._schedule(self.project, "Nightly", "0 0 1 1 *")
+        # Another organization's schedule: never listed, never counted.
+        self._schedule(self.other_project, "Foreign", "*/5 * * * *")
+
+    def _schedule(self, project, name, cron):
+        config = AISTProjectLaunchConfig.objects.create(project=project, name=name, description="", params={})
+        return LaunchSchedule.objects.create(
+            cron_expression=cron, enabled=True, max_concurrent_runs=1, launch_config=config,
+        )
+
+    def _ids(self, **params):
+        return self.table_rows(self.url, "id", **params)
+
+    def test_the_next_run_orders_every_schedule_before_the_page_is_cut(self):
+        self.assertEqual(self._ids(ordering="next_tick", limit=1), ([self.minutely.pk], 2))
+        self.assertEqual(self._ids(ordering="next_tick", limit=1, offset=1), ([self.yearly.pk], 2))
+        self.assertEqual(self._ids(ordering="-next_tick", limit=1), ([self.yearly.pk], 2))
+
+    def test_every_column_the_table_sorts_by_is_accepted(self):
+        self.assertEqual(self._ids(ordering="id"), ([self.minutely.pk, self.yearly.pk], 2))
+        self.assertEqual(self._ids(ordering="-id"), ([self.yearly.pk, self.minutely.pk], 2))
+        for key in ("project", "cron", "enabled", "max_concurrent_runs", "due_tick", "next_tick"):
+            with self.subTest(ordering=key):
+                self.assertEqual(self.client.get(self.url, data={"ordering": key}).status_code, 200)
+
+    def test_launch_config_order_and_search_cover_the_names_the_table_shows(self):
+        self.assertEqual(self._ids(ordering="launch_config"), ([self.yearly.pk, self.minutely.pk], 2))
+        self.assertEqual(self._ids(ordering="-launch_config"), ([self.minutely.pk, self.yearly.pk], 2))
+        self.assertEqual(self._ids(search="smoke"), ([self.minutely.pk], 1))
+        self.assertEqual(self._ids(search=self.project.product.name), ([self.yearly.pk, self.minutely.pk], 2))

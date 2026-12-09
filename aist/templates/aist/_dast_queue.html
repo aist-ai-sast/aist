@@ -4,6 +4,7 @@
 <div id="dast-queue"
      data-can-operate="{% if pipeline.project.product|has_object_permission:'Product_Edit' %}true{% else %}false{% endif %}"
      data-queue-url="{% url 'aist_api:pipeline_dast_queue' pipeline.id %}"
+     data-ordering-param="{{ ordering_param }}"
      data-command-url="{% url 'aist_api:pipeline_dast_queue_command' pipeline.id %}"
      data-outcome-url="{% url 'aist_api:pipeline_dast_queue_command_outcome' pipeline.id 'REQUEST_ID' %}">
     <header class="wb-header">
@@ -33,6 +34,7 @@
     var root = document.getElementById("dast-queue");
     if (!root) { return; }
     var QUEUE_URL = root.dataset.queueUrl;
+    var ORDERING_PARAM = root.dataset.orderingParam;
     var COMMAND_URL = root.dataset.commandUrl;
     var OUTCOME_URL = root.dataset.outcomeUrl;
 
@@ -66,7 +68,11 @@
         //: Consecutive reads that asked for a fresh gateway read and got the same one back.
         //: A worker that cannot reach the gateway leaves the snapshot untouched, which a page
         //: cannot tell apart from a quiet queue unless it counts.
-        unanswered: 0
+        unanswered: 0,
+        //: The column the server orders the rows by, as the table asked for it; empty is the gateway's order.
+        ordering: "",
+        //: The order the rows on screen arrived in.
+        shownOrdering: ""
     };
 
     function $(id) { return document.getElementById(id); }
@@ -133,13 +139,29 @@
             return;
         }
         // The whole queue arrives in one snapshot, so a filter change costs nothing and never
-        // waits on a gateway. `force` asks a worker to read again now.
-        var query = manual ? "?force=true" : "";
+        // waits on a gateway. `force` asks a worker to read again now; the server orders the rows.
+        var params = new URLSearchParams();
+        if (manual) { params.set("force", "true"); }
+        var ordering = state.ordering;
+        if (ordering) { params.set(ORDERING_PARAM, ordering); }
+        var query = params.toString() ? "?" + params.toString() : "";
         state.readInFlight = true;
         state.lastRead = Date.now();
         fetch(QUEUE_URL + query, { credentials: "same-origin", cache: "no-store" })
-            .then(function (response) { return response.json(); })
+            .then(function (response) {
+                if (response.status === 429) {
+                    // Reads, sorts and commands share one per-user limit; the queue on screen stays
+                    // and the next poll reads again.
+                    note("Too many queue reads in a short time: the queue shown is kept and read again at the next refresh.");
+                    // The header names the order the rows on screen are in, not the one refused.
+                    state.ordering = state.shownOrdering;
+                    render();
+                    return null;
+                }
+                return response.json();
+            })
             .then(function (payload) {
+                if (payload === null) { return; }
                 state.deferred = false;
                 state.lastRead = Date.now();
                 state.reading = Boolean(payload.reading);
@@ -170,6 +192,7 @@
                 var previous = state.page;
                 state.descriptor = payload.descriptor || state.descriptor;
                 state.page = payload.page;
+                state.shownOrdering = ordering;
                 state.fetchedAt = payload.fetched_at;
                 var hints = (state.descriptor && state.descriptor.client_hints) || {};
                 state.pollSeconds = hints.poll_interval_seconds || 60;
@@ -193,6 +216,8 @@
             })
             .finally(function () {
                 state.readInFlight = false;
+                // The table asked for another order while this read was out.
+                if (state.ordering !== ordering) { read(false); }
             });
     }
 
@@ -439,6 +464,11 @@
         dialogChanged: function (open) {
             state.dialogOpen = open;
             if (!open && state.deferred) { read(false); }
+        },
+        orderingChanged: function (ordering) {
+            state.ordering = ordering || "";
+            render();
+            read(false);
         }
     });
     read(false);

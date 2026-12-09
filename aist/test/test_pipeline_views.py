@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 from dojo.models import Engagement, Finding, Test, Test_Type
 
-from aist.models import AISTPipeline, AISTStatus
+from aist.models import AISTPipeline, AISTStatus, PipelineExecutionType
 from aist.test.test_api import AISTApiBase
 
 
@@ -108,11 +108,56 @@ class AISTPipelineDetailFindingsTests(AISTApiBase):
         )
 
         url = reverse("aist:pipeline_detail", kwargs={"pipeline_id": self.pipeline.id})
-        resp = self.client.get(url, data={"findings_sort": "title", "findings_dir": "asc"})
+        resp = self.client.get(url, data={"findings_ordering": "title"})
 
         self.assertEqual(resp.status_code, 200)
         body = resp.content.decode("utf-8")
         self.assertLess(body.find(first.title), body.find(second.title))
+
+        body = self.client.get(url, data={"findings_ordering": "-title"}).content.decode("utf-8")
+        self.assertLess(body.find(second.title), body.find(first.title))
+
+    def test_pipeline_detail_orders_findings_from_most_to_least_severe_and_back(self):
+        # Titles as the platform stores them: a finding's title is saved in title case.
+        for title, severity in (("Info Leak", "Info"), ("Remote Code Execution", "Critical"), ("Weak Cookie", "Medium")):
+            Finding.objects.create(
+                test=self.test, title=title, severity=severity, date=timezone.now(), reporter=self.user,
+            )
+        url = reverse("aist:pipeline_detail", kwargs={"pipeline_id": self.pipeline.id})
+        titles = ("Remote Code Execution", "Weak Cookie", "Info Leak")
+
+        self.assertEqual(
+            self.listed_in_order(url, titles, findings_ordering="-severity"),
+            ["Remote Code Execution", "Weak Cookie", "Info Leak"],
+        )
+        self.assertEqual(
+            self.listed_in_order(url, titles, findings_ordering="severity"),
+            ["Info Leak", "Weak Cookie", "Remote Code Execution"],
+        )
+
+    def test_choosing_a_findings_order_returns_to_the_first_page_and_the_page_size_form_keeps_it(self):
+        for index in range(30):
+            Finding.objects.create(
+                test=self.test, title=f"Finding {index:02d}", severity="Low", date=timezone.now(), reporter=self.user,
+            )
+        url = reverse("aist:pipeline_detail", kwargs={"pipeline_id": self.pipeline.id})
+
+        body = self.client.get(url, data={"findings_page": 2, "findings_ordering": "-title"}).content.decode()
+
+        # Every sortable header links to the first page of its order.
+        self.assertIn('href="?findings_ordering=title"', body)
+        self.assertIn('href="?findings_ordering=severity"', body)
+        # Changing the page size keeps the order the table is in.
+        self.assertIn('<input type="hidden" name="findings_ordering" value="-title">', body)
+
+    def test_pipeline_detail_ignores_an_unknown_findings_order(self):
+        Finding.objects.create(test=self.test, title="Kept", severity="Low", date=timezone.now(), reporter=self.user)
+        url = reverse("aist:pipeline_detail", kwargs={"pipeline_id": self.pipeline.id})
+
+        resp = self.client.get(url, data={"findings_ordering": "reporter__password"})
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Kept")
 
     def test_pipeline_detail_allows_other_product_for_superuser(self):
         other = self.make_pipeline("pipe-views-other", status=AISTStatus.FINISHED, project_version=self.other_pv)
@@ -308,6 +353,108 @@ class AISTPipelineListTests(AISTApiBase):
 
         self.assertIn("?q=pipe-page&amp;page_size=10&amp;page=2", body)
         self.assertIn("?q=pipe-page&amp;page_size=10&amp;page=3", body)
+
+    def test_a_run_whose_recorded_finish_precedes_its_launch_ranks_with_the_zero_length_runs(self):
+        now = timezone.now()
+        # Clock skew between hosts: shown as 00:00:00, so it ranks as zero, not below it.
+        self.make_pipeline(
+            "pipe-skewed", status=AISTStatus.FINISHED,
+            created=now - timedelta(hours=1), finished_at=now - timedelta(hours=1, minutes=3),
+            updated=now - timedelta(minutes=10),
+        )
+        # Updated later, so the list's own order (most recently updated first) settles the tie.
+        self.make_pipeline(
+            "pipe-instant", status=AISTStatus.FINISHED,
+            created=now - timedelta(hours=1), finished_at=now - timedelta(hours=1), updated=now,
+        )
+
+        self.assertEqual(
+            self.listed_in_order(self.url, ("pipe-skewed", "pipe-instant"), ordering="duration"),
+            ["pipe-instant", "pipe-skewed"],
+        )
+
+    def test_sorting_by_duration_ranks_finished_and_running_pipelines_by_how_long_they_took(self):
+        now = timezone.now()
+        self.make_pipeline(
+            "pipe-quick", status=AISTStatus.FINISHED,
+            created=now - timedelta(hours=5), finished_at=now - timedelta(hours=5) + timedelta(minutes=2),
+            updated=now,
+        )
+        self.make_pipeline(
+            "pipe-slow", status=AISTStatus.FINISHED,
+            created=now - timedelta(days=1), finished_at=now - timedelta(days=1) + timedelta(minutes=50),
+            updated=now,
+        )
+        # Still running, so its duration is the time since launch: longer than either finished run.
+        self.make_pipeline(
+            "pipe-still-running", status=AISTStatus.EXECUTING,
+            created=now - timedelta(hours=2), updated=now - timedelta(hours=2),
+        )
+
+        names = ("pipe-quick", "pipe-slow", "pipe-still-running")
+        self.assertEqual(
+            self.listed_in_order(self.url, names, ordering="duration"), ["pipe-quick", "pipe-slow", "pipe-still-running"],
+        )
+        self.assertEqual(
+            self.listed_in_order(self.url, names, ordering="-duration"),
+            ["pipe-still-running", "pipe-slow", "pipe-quick"],
+        )
+
+    def test_sorting_by_project_and_refreshing_keep_the_chosen_order_and_filters(self):
+        now = timezone.now()
+        self.make_pipeline("pipe-own", status=AISTStatus.FINISHED, created=now, updated=now, finished_at=now)
+        # Updated later, so the newest-first default lists it first and only the project order moves it.
+        self.make_pipeline(
+            "pipe-other", status=AISTStatus.FINISHED, created=now, updated=now + timedelta(minutes=1),
+            finished_at=now, project_version=self.other_pv,
+        )
+        names = ("pipe-own", "pipe-other")
+
+        # "Test Product" sorts after "Other Product".
+        self.assertEqual(self.listed_in_order(self.url, names, ordering="-project"), ["pipe-own", "pipe-other"])
+        self.assertEqual(self.listed_in_order(self.url, names, ordering="project"), ["pipe-other", "pipe-own"])
+        page = self.client.get(self.url, data={"ordering": "-project", "status": "FINISHED"}).content.decode()
+        # The filter form carries the order, so applying a filter keeps it.
+        self.assertIn('<input type="hidden" name="ordering" value="-project">', page)
+        refresh = self._refresh(ordering="-project", status="FINISHED").content.decode()
+        self.assertIn(f'hx-get="{self.url}?ordering=-project&amp;status=FINISHED"', refresh)
+
+    def test_a_pipeline_without_a_version_comes_after_the_versioned_ones_either_way(self):
+        now = timezone.now()
+        self.make_pipeline("pipe-versioned", status=AISTStatus.FINISHED, created=now, updated=now, finished_at=now)
+        # A DAST run scans a target rather than a source version.
+        AISTPipeline.objects.create(
+            id="pipe-unversioned", project=self.project, project_version=None,
+            execution_type=PipelineExecutionType.DAST, status=AISTStatus.FINISHED,
+        )
+        names = ("pipe-versioned", "pipe-unversioned")
+
+        for ordering in ("version", "-version"):
+            with self.subTest(ordering=ordering):
+                self.assertEqual(
+                    self.listed_in_order(self.url, names, ordering=ordering), ["pipe-versioned", "pipe-unversioned"],
+                )
+
+    def test_sorting_the_list_returns_to_its_first_page(self):
+        now = timezone.now()
+        for index in range(25):
+            self.make_pipeline(f"pipe-page-{index:02d}", status=AISTStatus.FINISHED, created=now, updated=now)
+
+        body = self.client.get(self.url, data={"page_size": 10, "page": 2}).content.decode()
+
+        self.assertIn('href="?page_size=10&amp;ordering=status"', body)
+
+    def test_an_unknown_order_lists_the_most_recently_updated_pipelines_first(self):
+        now = timezone.now()
+        self.make_pipeline("pipe-older", status=AISTStatus.FINISHED, created=now, updated=now - timedelta(hours=1))
+        self.make_pipeline("pipe-newer", status=AISTStatus.FINISHED, created=now, updated=now)
+
+        resp = self.client.get(self.url, data={"ordering": "launch_data"})
+
+        self.assertEqual(resp.status_code, 200)
+        body = resp.content.decode()
+        self.assertLess(body.find("pipe-newer"), body.find("pipe-older"))
+        self.assertNotIn('name="ordering" value=', body)
 
     def test_a_pipeline_finished_with_warnings_has_the_same_badge_in_the_list_and_on_the_start_page(self):
         launched = timezone.now() - timedelta(hours=1)

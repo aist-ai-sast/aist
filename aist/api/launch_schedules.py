@@ -2,44 +2,64 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from operator import attrgetter
 
-from croniter import croniter
+from croniter import CroniterError, croniter
 from django.db import transaction
 from django.utils import timezone
 from django_filters import rest_framework as django_filters
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, extend_schema_field
-from rest_framework import serializers, status
+from rest_framework import generics, serializers, status
 from rest_framework.exceptions import NotFound
+from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
 from aist.api.launch_requests import enqueue_requested_launch
 from aist.api.schema import AISTApiTag
-from aist.authz import PUBLIC, Action, AISTAPIView, ResourcePolicy
+from aist.authz import PUBLIC, Action, AISTAPIView, AISTAuthzMixin, ResourcePolicy
 from aist.models import (
     AISTProjectLaunchConfig,
     LaunchSchedule,
 )
 from aist.pipeline_args import PipelineArguments
+from aist.utils.ordering import (
+    ORDERING_PARAM,
+    RequestedOrdering,
+    TableOrderingFilter,
+    TablePagination,
+    sorted_missing_last,
+)
 
 
 @dataclass(frozen=True, slots=True)
-class LaunchScheduleApiChoices:
-    ordering: list[str]
+class ScheduleTicks:
+
+    """A schedule's cron read at ``now``: the tick that last fell due and the next one; ``None`` where it yields none."""
+
+    now: datetime
+    due: datetime | None
+    next: datetime | None
 
 
-LAUNCH_SCHEDULE_API_CHOICES = LaunchScheduleApiChoices(
-    ordering=[
-        "id",
-        "-id",
-        "enabled",
-        "-enabled",
-        "max_concurrent_runs",
-        "-max_concurrent_runs",
-        "next_tick",
-        "-next_tick",
-    ],
-)
+def _tick(read, now: datetime) -> datetime | None:
+    try:
+        return read(now=now)
+    except (CroniterError, ValueError):
+        return None
+
+
+def schedule_ticks(schedule: LaunchSchedule, now: datetime) -> ScheduleTicks:
+    """When ``schedule`` last fell due and when it next fires, by the model's own tick rules."""
+    return ScheduleTicks(
+        now=now,
+        due=_tick(schedule.get_next_run_time, now),
+        next=_tick(schedule.get_next_scheduled_time, now),
+    )
+
+
+# The schedules table's columns whose value is a tick computed from the cron when read.
+_TICK_COLUMNS = {"due_tick": attrgetter("due"), "next_tick": attrgetter("next")}
 
 
 def _ensure_aware(value: datetime) -> datetime:
@@ -149,40 +169,21 @@ class LaunchScheduleSerializer(serializers.ModelSerializer):
         cfg = getattr(obj, "launch_config", None)
         return getattr(cfg, "name", None)
 
-    def _safe_due_next(self, obj):
-        """
-        SSOT: rely ONLY on LaunchSchedule model methods.
-        - due_tick uses get_next_run_time(prev <= now) semantics
-        - next_tick uses get_next_scheduled_time(strictly > now)
-        """
-        now = timezone.now()
-        try:
-            due = obj.get_next_run_time(now=now)
-        except Exception:
-            due = None
-        try:
-            nxt = obj.get_next_scheduled_time(now=now)
-        except Exception:
-            nxt = None
-        return now, due, nxt
-
     @extend_schema_field(OpenApiTypes.DATETIME)
     def get_due_tick(self, obj) -> datetime | None:
-        _, due, _ = self._safe_due_next(obj)
-        return due
+        return schedule_ticks(obj, timezone.now()).due
 
     @extend_schema_field(OpenApiTypes.DATETIME)
     def get_next_tick(self, obj) -> datetime | None:
-        _, _, nxt = self._safe_due_next(obj)
-        return nxt
+        return schedule_ticks(obj, timezone.now()).next
 
     @extend_schema_field(OpenApiTypes.BOOL)
     def get_due_now(self, obj) -> bool:
-        now, due, _ = self._safe_due_next(obj)
-        if not obj.enabled or not due:
+        ticks = schedule_ticks(obj, timezone.now())
+        if not obj.enabled or not ticks.due:
             return False
         # "Due now" means within last 2 minutes (UI note uses this)
-        return 0 <= (now - due).total_seconds() <= 120
+        return 0 <= (ticks.now - ticks.due).total_seconds() <= 120
 
     def _fmt_local(self, value) -> str | None:
         if not value:
@@ -196,13 +197,11 @@ class LaunchScheduleSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(OpenApiTypes.STR)
     def get_due_tick_human(self, obj) -> str | None:
-        _, due, _ = self._safe_due_next(obj)
-        return self._fmt_local(due)
+        return self._fmt_local(schedule_ticks(obj, timezone.now()).due)
 
     @extend_schema_field(OpenApiTypes.STR)
     def get_next_tick_human(self, obj) -> str | None:
-        _, _, nxt = self._safe_due_next(obj)
-        return self._fmt_local(nxt)
+        return self._fmt_local(schedule_ticks(obj, timezone.now()).next)
 
     @extend_schema_field(OpenApiTypes.STR)
     def get_timezone(self, obj) -> str | None:
@@ -371,8 +370,15 @@ class LaunchConfigScheduleAPI(AISTAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class LaunchScheduleListAPI(AISTAPIView):
+class LaunchScheduleListAPI(AISTAuthzMixin, generics.ListAPIView):
+
+    """The Launch Scheduling page's schedules table: one filtered, searched, ordered page."""
+
     authz = ResourcePolicy(resource=LaunchSchedule, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    serializer_class = LaunchScheduleSerializer
+    pagination_class = TablePagination
+    filter_backends = (django_filters.DjangoFilterBackend, SearchFilter)
+    search_fields = ("cron_expression", "launch_config__project__product__name", "launch_config__name")
 
     class FilterSet(django_filters.FilterSet):
         project_id = django_filters.NumberFilter(field_name="launch_config__project_id")
@@ -385,68 +391,49 @@ class LaunchScheduleListAPI(AISTAPIView):
             choices=(("true", "true"), ("false", "false")),
             coerce=_coerce_strict_bool,
         )
-        search = django_filters.CharFilter(field_name="cron_expression", lookup_expr="icontains")
+        ordering = TableOrderingFilter(
+            fields=(
+                ("id", "id"),
+                ("launch_config__project__product__name", "project"),
+                ("launch_config__name", "launch_config"),
+                ("cron_expression", "cron"),
+                ("enabled", "enabled"),
+                ("max_concurrent_runs", "max_concurrent_runs"),
+            ),
+            computed_keys=tuple(_TICK_COLUMNS),
+        )
 
         class Meta:
             model = LaunchSchedule
-            fields = ("project_id", "organization_id", "launch_config_id", "enabled", "search")
+            fields = ("project_id", "organization_id", "launch_config_id", "enabled", "ordering")
 
-    class QuerySerializer(serializers.Serializer):
-        ordering = serializers.ChoiceField(required=False, choices=LAUNCH_SCHEDULE_API_CHOICES.ordering, default="-id")
-        limit = serializers.IntegerField(required=False, min_value=1, max_value=500, default=50)
-        offset = serializers.IntegerField(required=False, min_value=0, default=0)
+    filterset_class = FilterSet
+
+    def get_queryset(self):
+        return self.authorized_queryset_for_request().select_related(
+            "launch_config",
+            "launch_config__project",
+            "launch_config__project__product__prod_type__aist_organization",
+        ).order_by("-id")
+
+    def filter_queryset(self, queryset):
+        """The filtered rows; a tick column orders every row by its computed tick before the page is cut."""
+        rows = super().filter_queryset(queryset)
+        requested = RequestedOrdering.parse(self.request.query_params.get(ORDERING_PARAM, ""))
+        if requested is not None and requested.key in _TICK_COLUMNS:
+            tick, now = _TICK_COLUMNS[requested.key], timezone.now()
+            rows = sorted_missing_last(
+                rows, lambda schedule: tick(schedule_ticks(schedule, now)), descending=requested.descending,
+            )
+        return rows
 
     @extend_schema(
         operation_id="aist_launch_schedules_list",
         tags=[AISTApiTag.LAUNCH_SCHEDULES.value],
         summary="List all launch schedules",
-        parameters=[
-            OpenApiParameter(name="project_id", type=int, required=False),
-            OpenApiParameter(name="organization_id", type=int, required=False),
-            OpenApiParameter(name="launch_config_id", type=int, required=False),
-            OpenApiParameter(name="enabled", type=bool, required=False),
-            OpenApiParameter(name="search", type=str, required=False, description="Search in cron_expression"),
-            OpenApiParameter(name="ordering", type=str, required=False, enum=LAUNCH_SCHEDULE_API_CHOICES.ordering),
-            OpenApiParameter(name="limit", type=int, required=False),
-            OpenApiParameter(name="offset", type=int, required=False),
-        ],
-        responses={200: OpenApiResponse(description="Paginated list")},
     )
     def get(self, request, *args, **kwargs):
-        filterset = self.FilterSet(
-            data=request.query_params,
-            queryset=self.authorized_queryset_for_request().select_related(
-                "launch_config",
-                "launch_config__project",
-                "launch_config__project__product__prod_type__aist_organization",
-            ),
-            request=request,
-        )
-        if not filterset.is_valid():
-            return Response(filterset.errors, status=status.HTTP_400_BAD_REQUEST)
-
-        query_serializer = self.QuerySerializer(data=request.query_params)
-        query_serializer.is_valid(raise_exception=True)
-        query_data = query_serializer.validated_data
-
-        qs = filterset.qs
-
-        ordering = query_data["ordering"]
-        limit = query_data["limit"]
-        offset = query_data["offset"]
-        qs = qs.order_by("id") if ordering in {"next_tick", "-next_tick"} else qs.order_by(ordering)
-
-        page = qs[offset : offset + limit]
-        results = LaunchScheduleSerializer(page, many=True).data
-        if ordering in {"next_tick", "-next_tick"}:
-            reverse = ordering.startswith("-")
-            # Put None to the end
-            results.sort(
-                key=lambda x: (x.get("next_tick") is None, x.get("next_tick")),
-                reverse=reverse,
-            )
-
-        return Response(results, status=status.HTTP_200_OK)
+        return super().get(request, *args, **kwargs)
 
 
 class LaunchScheduleDetailAPI(AISTAPIView):

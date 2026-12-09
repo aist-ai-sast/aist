@@ -11,13 +11,13 @@
     <table class="table text-sm table-hover align-middle mb-0">
       <thead class="bg-gray-50">
         <tr>
-          <th style="width: 16%;">Pipeline ID</th>
-          <th style="width: 24%;">Project</th>
-          <th style="width: 16%;">Project version</th>
-          <th style="width: 14%;">Created</th>
-          <th style="width: 14%;">Updated</th>
-          <th style="width: 8%;">Duration</th>
-          <th style="width: 8%;">Status</th>
+          <th style="width: 16%;">{% table_sort request "Pipeline ID" "id" None ordering_param %}</th>
+          <th style="width: 24%;">{% table_sort request "Project" "project" None ordering_param %}</th>
+          <th style="width: 16%;">{% table_sort request "Project version" "version" None ordering_param %}</th>
+          <th style="width: 14%;">{% table_sort request "Created" "created" None ordering_param %}</th>
+          <th style="width: 14%;">{% table_sort request "Updated" "updated" "desc" ordering_param %}</th>
+          <th style="width: 8%;">{% table_sort request "Duration" "duration" None ordering_param %}</th>
+          <th style="width: 8%;">{% table_sort request "Status" "status" None ordering_param %}</th>
           <th style="width: 6%;">Actions</th>
         </tr>
       </thead>

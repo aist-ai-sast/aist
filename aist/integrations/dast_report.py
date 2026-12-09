@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from functools import cache
 from io import BytesIO
 from typing import Any
@@ -44,19 +45,65 @@ _TOKEN_COUNTER_ATTRIBUTES = tuple(_TOKEN_BUCKET_COUNTERS.values())
 _TOKEN_ECONOMY_COUNTS = (
     "tokens_per_check", "tokens", "checks", "commands", "waits", "artifact_reads", "contract_reads",
 )
-# ``by_job`` is the per-job spend: which job it was, how many attempts it took, and the
-# attempt it kept versus the attempts it discarded, each as an unkeyed token bucket.
+# ``by_job`` is the per-job spend: which job it was, how many attempts it took, and its
+# sessions' tokens charged by how DAST's job ledger answers each attempt — accepted, still
+# running, or discarded — each as an unkeyed token bucket.
 _TOKEN_JOB_LABELS = ("purpose", "contract", "phase", "status")
 _TOKEN_JOB_COUNTS = ("attempts", "accepted_attempt", "discarded_attempts")
 # Public: the read API adds a total inside each of these buckets.
-TOKEN_JOB_BUCKETS = ("accepted", "discarded")
-_DELIVERY_QUALITIES = {"complete", "degraded", "partial"}
-_AUDIT_STATES = {"complete", "incomplete", "failed", "unavailable"}
-_OPERATOR_CLASSIFICATIONS = {
-    "engine_defect", "contract_defect", "authority_required", "evidence_corrupt",
-    "infrastructure", "delivery", "teardown", "operator_stop",
-}
-_OPERATOR_IMPACTS = {"coverage", "findings", "audit", "delivery", "cleanup", "source", "none"}
+TOKEN_JOB_BUCKETS = ("accepted", "discarded", "running")
+
+
+class DeliveryQuality(StrEnum):
+
+    """How much of what it owed a run delivered."""
+
+    COMPLETE = "complete"
+    DEGRADED = "degraded"
+    PARTIAL = "partial"
+
+
+# A run that delivered less than it owed finishes its pipeline with warnings.
+DEGRADED_DELIVERY = frozenset({DeliveryQuality.DEGRADED, DeliveryQuality.PARTIAL})
+
+
+class AuditState(StrEnum):
+
+    """Whether a run's own audit of its results finished."""
+
+    COMPLETE = "complete"
+    INCOMPLETE = "incomplete"
+    FAILED = "failed"
+    UNAVAILABLE = "unavailable"
+
+
+class OperatorClassification(StrEnum):
+
+    """What kind of problem an operator action in a run report answered."""
+
+    ENGINE_DEFECT = "engine_defect"
+    CONTRACT_DEFECT = "contract_defect"
+    AUTHORITY_REQUIRED = "authority_required"
+    EVIDENCE_CORRUPT = "evidence_corrupt"
+    INFRASTRUCTURE = "infrastructure"
+    DELIVERY = "delivery"
+    TEARDOWN = "teardown"
+    OPERATOR_STOP = "operator_stop"
+
+
+class OperatorImpact(StrEnum):
+
+    """What an operator action in a run report affected."""
+
+    COVERAGE = "coverage"
+    FINDINGS = "findings"
+    AUDIT = "audit"
+    DELIVERY = "delivery"
+    CLEANUP = "cleanup"
+    SOURCE = "source"
+    NONE = "none"
+
+
 _EXCLUDED_FINDING_CODES = {
     "CHECK_PROVENANCE_INVALID", "CURATED_REPORT_AMBIGUOUS", "CURATED_REPORT_INVALID",
     "CURATED_REPORT_MISSING", "INVALID_FIELD_VALUE", "MISSING_REQUIRED_FIELD", "UNDECLARED_FIELD",
@@ -137,7 +184,7 @@ class DastTokenBucket:
 @dataclass(frozen=True, slots=True)
 class DastTokenJob:
 
-    """One DAST job's spend, split into the attempt it kept and the attempts it discarded."""
+    """One DAST job's spend, split by how DAST answered each attempt: accepted, discarded or still running."""
 
     key: str
     purpose: str | None = None
@@ -150,6 +197,7 @@ class DastTokenJob:
     discarded_attempts: int | None = None
     accepted: DastTokenBucket | None = None
     discarded: DastTokenBucket | None = None
+    running: DastTokenBucket | None = None
 
     def as_wire(self) -> dict[str, Any]:
         """Persisted shape — the job id as ``key`` plus only what the provider reported."""
@@ -206,8 +254,8 @@ class DastTokenUsage:
 @dataclass(frozen=True, slots=True)
 class DastOperatorAction:
     issue_id: str
-    classification: str
-    impact: str
+    classification: OperatorClassification
+    impact: OperatorImpact
     action_summary: str
 
     def as_wire(self) -> dict[str, str]:
@@ -249,8 +297,8 @@ class ValidatedDastRunMetadata:
     scan_finished: datetime | None = None
     coverage: DastCoverage | None = None
     token_usage: DastTokenUsage | None = None
-    delivery_quality: str | None = None
-    audit_state: str | None = None
+    delivery_quality: DeliveryQuality | None = None
+    audit_state: AuditState | None = None
     findings_complete: bool | None = None
     operator_actions_persisted: bool | None = None
     operator_actions: tuple[DastOperatorAction, ...] | None = None
@@ -453,8 +501,9 @@ def _optional_bool(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
-def _optional_enum(value: object, allowed: set[str]) -> str | None:
-    return value if isinstance(value, str) and value in allowed else None
+def optional_member[T: StrEnum](value: object, members: type[T]) -> T | None:
+    """``value`` as a member of ``members``, or ``None`` when it is not one of their values."""
+    return members(value) if isinstance(value, str) and value in members else None
 
 
 def _optional_timestamp(value: object) -> datetime | None:
@@ -483,8 +532,8 @@ def _operator_action(value: object) -> DastOperatorAction | None:
     if not isinstance(value, dict):
         return None
     issue_id = _optional_text(value.get("issue_id"))
-    classification = _optional_enum(value.get("classification"), _OPERATOR_CLASSIFICATIONS)
-    impact = _optional_enum(value.get("impact"), _OPERATOR_IMPACTS)
+    classification = optional_member(value.get("classification"), OperatorClassification)
+    impact = optional_member(value.get("impact"), OperatorImpact)
     action_summary = _optional_text(value.get("action_summary"))
     if any(field is None for field in (issue_id, classification, impact, action_summary)):
         return None
@@ -684,7 +733,8 @@ def _accounting_consistent(
     return True if comparable else None
 
 
-def _token_usage(value: object) -> DastTokenUsage | None:
+def parse_token_usage(value: object) -> DastTokenUsage | None:
+    """A report's ``dast_run_metadata.token_usage``, or None when it carries none."""
     if not isinstance(value, dict) or not value:
         return None
     total = _token_bucket(value.get("total"))
@@ -710,13 +760,14 @@ def _token_usage(value: object) -> DastTokenUsage | None:
     )
 
 
-def _run_metadata(
+def parse_run_metadata(
     metadata: dict[str, Any],
     *,
     run_id: str,
     target_id: str,
     stand_id: str | None,
 ) -> ValidatedDastRunMetadata:
+    """A report's ``dast_run_metadata`` block read field by field: an unreadable field is ``None``, never an error."""
     return ValidatedDastRunMetadata(
         run_id=run_id,
         target_id=target_id,
@@ -730,9 +781,9 @@ def _run_metadata(
             for field in _RUN_TIMESTAMPS
         },
         coverage=_coverage(metadata.get("coverage")),
-        token_usage=_token_usage(metadata.get("token_usage")),
-        delivery_quality=_optional_enum(metadata.get("delivery_quality"), _DELIVERY_QUALITIES),
-        audit_state=_optional_enum(metadata.get("audit_state"), _AUDIT_STATES),
+        token_usage=parse_token_usage(metadata.get("token_usage")),
+        delivery_quality=optional_member(metadata.get("delivery_quality"), DeliveryQuality),
+        audit_state=optional_member(metadata.get("audit_state"), AuditState),
         findings_complete=_optional_bool(metadata.get("findings_complete")),
         operator_actions_persisted=_optional_bool(metadata.get("operator_actions_persisted")),
         operator_actions=_operator_actions(metadata.get("operator_actions")),
@@ -806,7 +857,7 @@ def validate_dast_report_bytes(
         allowed_repository_keys=allowed_repository_keys,
     )
     stand_id = _optional_text(metadata.get("stand"))
-    run_metadata = _run_metadata(
+    run_metadata = parse_run_metadata(
         metadata,
         run_id=run_id,
         target_id=target_id,

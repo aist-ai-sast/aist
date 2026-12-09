@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import patch
 
+from django.contrib.staticfiles import finders
+from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
 from dojo.models import Engagement, Finding, Test, Test_Type
 
-from aist.models import AISTAIResponse, AISTPipeline, AISTStatus
+from aist.models import AISTAIResponse, AISTPipeline, AISTStatus, PipelineLaunchRequestState
 from aist.test.test_api import AISTApiBase
 
 
@@ -230,8 +233,12 @@ class AISTAIViewsTests(AISTApiBase):
         self.assertEqual(resp.status_code, 200)
         body = resp.content.decode("utf-8")
 
-        for state in ("PENDING", "CLAIMED", "PLANNED", "PUBLISHED", "DISPATCHED", "SUPERSEDED", "FAILED", "EXPIRED", "CANCELLED"):
-            self.assertIn(state, body)
+        # The queue tab's badges come from the script the page loads.
+        self.assertIn(static("aist/js/launching/queue.js"), body)
+        queue_script = Path(finders.find("aist/js/launching/queue.js")).read_text(encoding="utf-8")
+        for state in PipelineLaunchRequestState:
+            with self.subTest(state=state.value):
+                self.assertIn(f"{state.value}: ", queue_script)
 
         self.assertIn("Only pending", body)
         self.assertNotIn("dispatched=false", body)

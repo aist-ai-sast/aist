@@ -6,6 +6,7 @@ import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_TAG_FILTER, type TagFilterValue } from "../lib/tagFilter";
+import { installPopoverTestEnv } from "../lib/testPopoverEnv";
 import TagFilter from "./TagFilter";
 
 const OPTIONS = ["dast", "inconclusive", "cve", "aist:duplicate:candidate"];
@@ -30,13 +31,7 @@ function openPopover() {
 }
 
 beforeAll(() => {
-  // jsdom lacks the layout APIs cmdk relies on for keeping the highlighted row visible.
-  Element.prototype.scrollIntoView = vi.fn();
-  vi.stubGlobal("ResizeObserver", class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  });
+  installPopoverTestEnv();
 });
 
 afterEach(() => {

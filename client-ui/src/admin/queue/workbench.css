@@ -177,6 +177,69 @@
   color: var(--color-text-muted);
   padding-left: 8px;
 }
+.wb-spend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 14px;
+  font-size: 12px;
+}
+.wb-spend .ant-btn {
+  font-size: 12px;
+}
+.wb-spend b,
+.wb-token-split b {
+  font-variant-numeric: tabular-nums;
+}
+.wb-spend-figure {
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.wb-spend-figure b {
+  color: var(--color-text);
+}
+.wb-sequence-caption .wb-spend {
+  margin-left: auto;
+}
+.wb-token-figures {
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.wb-token-discarded {
+  font-size: 11px;
+  color: var(--color-panel-yellow);
+}
+.wb-token-split-bar {
+  display: flex;
+  height: 4px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: var(--color-surface-2);
+  overflow: hidden;
+}
+.wb-token-accepted {
+  background: var(--color-panel-green);
+}
+.wb-token-running {
+  background: var(--color-dd-interactive-500);
+}
+.wb-token-rejected {
+  background: var(--color-panel-yellow);
+}
+.wb-attempts {
+  margin: 12px 0;
+}
+.wb-attempt {
+  border-bottom: 1px solid var(--color-border);
+}
+.wb-attempt-row.ant-btn {
+  text-align: left;
+  justify-content: flex-start;
+  height: auto;
+  padding: 6px 4px;
+}
 .wb-token-pick {
   font-size: 12px;
   color: var(--color-text-muted);

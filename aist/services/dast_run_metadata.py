@@ -61,7 +61,7 @@ def _buckets_view(buckets: list[dict[str, Any]] | None) -> list[dict[str, Any]] 
 
 
 def _jobs_view(jobs: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
-    """Each job's accepted and discarded buckets gain their totals the same way."""
+    """Each job's accepted, discarded and running buckets gain their totals the same way."""
     if jobs is None:
         return None
     return [

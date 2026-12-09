@@ -21,6 +21,7 @@ from aist.sso.decisions import GoogleAccessMode, GoogleApproval
 from aist.sso.identity import GoogleIdentity
 from aist.sso.notifications import notify_approval, notify_request
 from aist.sso.service import approve_request, prepare_account, reject_request, submit_request
+from aist.test.test_api import listed_in_order
 
 User = get_user_model()
 
@@ -166,6 +167,39 @@ class GoogleAccessTests(TestCase):
         self.assertNotContains(response, pending.email)
         response = self.client.get(url, {"status": "", "q": "unknown"})
         self.assertContains(response, "No matching requests")
+
+    def test_request_list_is_ordered_by_the_column_asked_for_and_keeps_it_across_filters(self):
+        for uid, email in (("b", "bravo@example.test"), ("a", "alpha@example.test"), ("c", "charlie@example.test")):
+            submit_request(GoogleIdentity(uid, email, "example.test"), self.org.pk)
+        self.client.force_login(self.admin)
+        url = reverse("google_access_requests")
+        emails = ("alpha@example.test", "bravo@example.test", "charlie@example.test")
+
+        self.assertEqual(listed_in_order(self, url, emails, ordering="email"), list(emails))
+        self.assertEqual(listed_in_order(self, url, emails, ordering="-email"), list(reversed(emails)))
+        # The filter form carries the order, so applying a filter keeps it.
+        body = self.client.get(url, {"ordering": "-email"}).content.decode()
+        self.assertIn('<input type="hidden" name="ordering" value="-email">', body)
+
+    def test_an_unknown_order_keeps_the_request_filters(self):
+        pending = submit_request(self.identity, self.org.pk)
+        rejected = submit_request(GoogleIdentity("rejected", "declined@example.test", "example.test"), self.org.pk)
+        reject_request(rejected.pk, actor=self.admin)
+        self.client.force_login(self.admin)
+
+        response = self.client.get(reverse("google_access_requests"), {"ordering": "decided_by__password"})
+
+        self.assertContains(response, pending.email)
+        self.assertNotContains(response, rejected.email)
+
+    def test_organization_sign_in_list_is_ordered_by_the_column_asked_for(self):
+        Organization.objects.create(name="Acme corp", google_login_mode=GoogleLoginMode.DISABLED)
+        self.client.force_login(self.admin)
+        url = reverse("google_organization_policies")
+        names = ("Acme corp", "Example customer")
+
+        self.assertEqual(listed_in_order(self, url, names), ["Acme corp", "Example customer"])
+        self.assertEqual(listed_in_order(self, url, names, ordering="-organization"), ["Example customer", "Acme corp"])
 
     def test_public_pending_page_uses_portal_shell_and_offers_status_refresh(self):
         application = submit_request(self.identity, self.org.pk)

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import ipaddress
+import json
+import re
 import subprocess
 import sys
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -17,8 +20,6 @@ from rest_framework.test import APIClient
 from aist.integrations.dast_queue_contract import normalise_descriptor, normalise_page
 from aist.launch_data import AIMode, AITriageType
 from aist.management.commands.bootstrap_demo_access import (
-    DAST_DEMO_COVERAGE,
-    DAST_DEMO_RUN_COUNT,
     DEMO_PROJECTS,
     DEMO_USERS,
     LIVE_SCAN_PROJECT,
@@ -44,10 +45,35 @@ from aist.models import (
     PipelineLaunchRequestState,
 )
 from aist.profile import ProjectProfile
+from aist.services.dast_outcomes import public_dast_outcome_code
 from aist.services.dast_queue import queue_is_addressable
+from aist.services.dast_queue_demo_run import DAST_DEMO_MEASURED_SEQUENCE
 from aist.services.pipeline_lifecycle import TERMINAL_PIPELINE_STATUSES
 from aist.test import PROJECT_ROOT
 from aist.utils.pipeline import has_unfinished_pipeline
+
+
+def _is_ip_address(token: str) -> bool:
+    """Whether ``token`` is an address, alone or followed by a port."""
+    for candidate in (token, token.rsplit(":", 1)[0]):
+        try:
+            ipaddress.ip_address(candidate)
+        except ValueError:
+            continue
+        return True
+    return False
+
+
+def _small_queue_snapshot() -> DastQueueSnapshot:
+    """The first demo DAST run's snapshot: the small queue with a pause, a cancel and a delay."""
+    return DastQueueSnapshot.objects.filter(pipeline__id__endswith="-dast-run-01").order_by("pipeline__id").first()
+
+
+def _measured_run_pipelines():
+    return AISTPipeline.objects.filter(
+        id__endswith=f"-dast-run-{DAST_DEMO_MEASURED_SEQUENCE:02d}",
+        execution_type=PipelineExecutionType.DAST,
+    )
 
 
 class BootstrapDemoAccessCommandTests(TestCase):
@@ -446,9 +472,6 @@ class BootstrapDemoAccessDastRunMetadataTests(BootstrapDemoAccessCommandTests):
             for row in DastRunMetadata.objects.exclude(beyond_plan_names=None)
         }
         self.assertEqual(overshoots, {True, False})
-        inside_plan = [coverage for coverage in DAST_DEMO_COVERAGE if coverage[2] <= coverage[3]]
-        self.assertTrue(inside_plan)
-        self.assertEqual(len(DAST_DEMO_COVERAGE), DAST_DEMO_RUN_COUNT)
 
     def test_rerunning_the_command_leaves_one_metadata_row_per_run(self):
         call_command("bootstrap_demo_access", "--demo", "--skip-admin", "--password", self.password)
@@ -524,7 +547,7 @@ class BootstrapDemoAccessQueueSnapshotTests(BootstrapDemoAccessCommandTests):
     def test_the_demo_payload_is_the_shape_a_gateway_would_send(self):
         call_command("bootstrap_demo_access", "--demo", "--skip-admin", "--password", self.password)
 
-        snapshot = DastQueueSnapshot.objects.first()
+        snapshot = _small_queue_snapshot()
         # Read exactly as stored: the page is served this row and normalises nothing of its own, so
         # a test that normalised it here would be checking a payload nobody is ever shown.
         descriptor = snapshot.descriptor
@@ -544,7 +567,7 @@ class BootstrapDemoAccessQueueSnapshotTests(BootstrapDemoAccessCommandTests):
     def test_a_finished_run_offers_only_the_pause_it_still_holds(self):
         call_command("bootstrap_demo_access", "--demo", "--skip-admin", "--password", self.password)
 
-        page = DastQueueSnapshot.objects.first().page
+        page = _small_queue_snapshot().page
         offered = [action["name"] for item in page["items"] for action in item["actions"]]
         self.assertEqual(offered, ["resume"])
 
@@ -554,7 +577,7 @@ class BootstrapDemoAccessQueueSnapshotTests(BootstrapDemoAccessCommandTests):
         # control read-only -- the whole surface, demonstrably unusable.
         call_command("bootstrap_demo_access", "--demo", "--skip-admin", "--password", self.password)
 
-        page = DastQueueSnapshot.objects.first().page
+        page = _small_queue_snapshot().page
         fields = [field for item in page["items"]
                   for action in item["actions"] for field in action["fields"]]
         self.assertTrue(fields)
@@ -569,3 +592,124 @@ class BootstrapDemoAccessQueueSnapshotTests(BootstrapDemoAccessCommandTests):
 
         for pipeline in AISTPipeline.objects.filter(execution_type=PipelineExecutionType.DAST):
             self.assertEqual(DastQueueSnapshot.objects.filter(pipeline=pipeline).count(), 1)
+
+
+class BootstrapDemoAccessMeasuredRunTests(BootstrapDemoAccessCommandTests):
+
+    """
+    The newest demo DAST run shows a whole measured run: every phase, every job, every attempt.
+
+    Its queue and its run metadata are two views of one run, so a demo is only believable when they
+    agree: the per-phase token strip must read what the metadata reports, and every job the metadata
+    names must be a queue row with one session per attempt.
+    """
+
+    def setUp(self):
+        super().setUp()
+        call_command("bootstrap_demo_access", "--demo", "--skip-admin", "--password", self.password)
+        self.pipelines = list(_measured_run_pipelines())
+        self.assertTrue(self.pipelines)
+
+    def test_every_phase_the_metadata_reports_shows_the_same_tokens_on_the_strip(self):
+        for pipeline in self.pipelines:
+            page = DastQueueSnapshot.objects.get(pipeline=pipeline).page
+            shown = {
+                phase["id"]: {value["id"]: value["value"] for metric in phase["metrics"] for value in metric["values"]}
+                for phase in page["presentation"]["phases"]
+            }
+            reported = DastRunMetadata.objects.get(pipeline_id=pipeline.pk).token_by_phase
+            self.assertTrue(reported)
+            for bucket in reported:
+                with self.subTest(pipeline=pipeline.pk, phase=bucket["key"]):
+                    self.assertEqual(shown.get(bucket["key"]), {
+                        "input": bucket["input_tokens"],
+                        "output": bucket["output_tokens"],
+                        "cache_creation": bucket["cache_creation_tokens"],
+                        "cache_read": bucket["cache_read_tokens"],
+                    })
+            # A phase the metadata does not report shows no figure rather than a zero.
+            unreported = set(shown) - {bucket["key"] for bucket in reported}
+            for phase_id in unreported:
+                self.assertEqual(set(shown[phase_id].values()), {None}, phase_id)
+
+    def test_each_phase_counts_the_work_listed_under_it(self):
+        for pipeline in self.pipelines:
+            page = DastQueueSnapshot.objects.get(pipeline=pipeline).page
+            self.assertEqual(page, normalise_page(page))
+            self.assertEqual(page["dropped_rows"], 0)
+            # A phase counts its jobs and planned work; leads the run did not admit are their own collection.
+            listed = Counter(item["phase"] for item in page["items"] if item["type"] in {"job", "planned"})
+            for phase in page["presentation"]["phases"]:
+                with self.subTest(pipeline=pipeline.pk, phase=phase["id"]):
+                    self.assertEqual(sum(count["value"] for count in phase["counts"]), listed[phase["id"]])
+
+    def test_a_run_that_failed_with_partial_results_finishes_with_warnings_and_says_so(self):
+        for pipeline in self.pipelines:
+            snapshot = DastQueueSnapshot.objects.get(pipeline=pipeline)
+            metadata = DastRunMetadata.objects.get(pipeline_id=pipeline.pk)
+            with self.subTest(pipeline=pipeline.pk):
+                # The measured run ended with partial results and delivered part of what it owed.
+                self.assertEqual(snapshot.page["run_state"], "failed_with_partial_results")
+                self.assertEqual(snapshot.descriptor["run_state"], "failed_with_partial_results")
+                self.assertEqual(metadata.delivery_quality, "partial")
+                self.assertEqual(public_dast_outcome_code(pipeline), "FAILED_WITH_PARTIAL_RESULTS")
+                self.assertEqual(pipeline.status, AISTStatus.FINISHED_WITH_WARNINGS)
+
+    def test_rows_keep_what_the_engine_sent_and_nothing_more(self):
+        for pipeline in self.pipelines:
+            items = DastQueueSnapshot.objects.get(pipeline=pipeline).page["items"]
+            engine_work = [item for item in items if item["executor"] == "engine"]
+            leads = [item for item in items if item["type"] == "proposal"]
+            self.assertTrue(engine_work)
+            self.assertTrue(leads)
+            for item in engine_work:
+                with self.subTest(pipeline=pipeline.pk, item=item["item_id"]):
+                    self.assertEqual(item["agent_contract"], "")
+            for item in leads:
+                with self.subTest(pipeline=pipeline.pk, item=item["item_id"]):
+                    self.assertEqual((item["phase"], item["session_count"], item["sessions"]), ("", 0, []))
+
+    def test_every_session_falls_inside_the_runs_window(self):
+        for pipeline in self.pipelines:
+            page = DastQueueSnapshot.objects.get(pipeline=pipeline).page
+            sessions = [session for item in page["items"] for session in item["sessions"]]
+            self.assertTrue(sessions)
+            self.assertGreater(pipeline.finished_at, pipeline.created)
+            # Session times are published to the second.
+            run_started = pipeline.created.replace(microsecond=0)
+            for session in sessions:
+                with self.subTest(pipeline=pipeline.pk, session=session["session_id"]):
+                    self.assertGreaterEqual(datetime.fromisoformat(session["registered_at"]), run_started)
+                    self.assertLessEqual(datetime.fromisoformat(session["updated_at"]), pipeline.finished_at)
+
+    def test_every_job_the_metadata_names_is_a_queue_row_with_one_session_per_attempt(self):
+        for pipeline in self.pipelines:
+            items = {item["item_id"]: item for item in DastQueueSnapshot.objects.get(pipeline=pipeline).page["items"]}
+            jobs = DastRunMetadata.objects.get(pipeline_id=pipeline.pk).token_by_job
+            self.assertTrue(jobs)
+            for job in jobs:
+                item = items[job["key"]]
+                with self.subTest(pipeline=pipeline.pk, job=job["key"]):
+                    self.assertEqual(len(item["sessions"]), job["attempts"])
+                    self.assertEqual((item["phase"], item["status"]), (job["phase"], job["status"]))
+            # A demo of spend has to show what a retry costs, not only runs that never retried.
+            self.assertTrue(any(job["discarded_attempts"] for job in jobs))
+
+    def test_the_payload_names_no_host_but_the_demo_target(self):
+        for pipeline in self.pipelines:
+            snapshot = DastQueueSnapshot.objects.get(pipeline=pipeline)
+            target_host = f"{pipeline.dast_binding.target.provider_id}.demo.invalid"
+            payload = json.dumps([snapshot.descriptor, snapshot.page]).lower()
+            # Any dotted DNS name, with or without a scheme: a bare host leaks a target as much as a URL.
+            names = set(re.findall(r"(?<![\w.-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?![\w-])", payload))
+            # An address leaks a target as much as a name does, in either family and with or without a port.
+            addresses = {
+                token for token in re.findall(r"[0-9a-f:.]{3,}", payload)
+                if _is_ip_address(token.strip(":."))
+            }
+            # A single-label host only appears as a URL's authority.
+            single_labels = set(re.findall(r"https?://([a-z0-9-]+)(?=[:/\"])", payload))
+            with self.subTest(pipeline=pipeline.pk):
+                self.assertEqual(names, {target_host})
+                self.assertEqual(addresses, set())
+                self.assertEqual(single_labels, set())

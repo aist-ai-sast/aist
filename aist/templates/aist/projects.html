@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load aist_extras static %}
+{% load aist_extras navigation_tags static %}
 
 {% block breadcrumbs %}
     <li class="active" aria-current="page">
@@ -75,13 +75,13 @@
             <table class="table table-hover" id="aist-projects-table">
                 <thead>
                 <tr>
-                    <th style="width: 40px;">ID</th>
-                    <th>Product</th>
+                    <th style="width: 40px;">{% dojo_sort request "ID" "id" None ordering_param %}</th>
+                    <th>{% dojo_sort request "Product" "product" "asc" ordering_param %}</th>
                     <th style="width: 120px;">Pipelines</th>
                     <th>Script</th>
                     <th>Supported languages</th>
                     <th>Profile</th>
-                    <th style="width: 90px;">Compilable</th>
+                    <th style="width: 90px;">{% dojo_sort request "Compilable" "compilable" None ordering_param %}</th>
                     <th style="width: 80px;">Edit</th>
                 </tr>
                 </thead>

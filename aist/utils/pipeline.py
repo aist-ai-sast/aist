@@ -12,6 +12,7 @@ from django.utils import timezone
 from aist.execution.contracts import ExecutionCancellationMode
 from aist.execution.observability import AuditContext, audit_event
 from aist.execution.registry import execution_driver_registry
+from aist.integrations.dast_report import DEGRADED_DELIVERY, DeliveryQuality, optional_member
 from aist.launch_data import PipelineLaunchData
 from aist.logging_transport import uninstall_pipeline_file_logging
 from aist.models import (
@@ -101,6 +102,15 @@ def finish_pipeline(pipeline_id: str, *, degraded: bool = False) -> None:
         _logger.exception("Failed to set terminal status (pipeline_id=%s)", pipeline_id)
 
 
+def finished_pipeline_status(
+    *, degraded: bool, dast_delivery_quality: DeliveryQuality | None = None, remaining_violations: int = 0,
+) -> AISTStatus:
+    """The terminal status of a pipeline: with warnings when anything degraded what it delivered."""
+    if degraded or dast_delivery_quality in DEGRADED_DELIVERY or remaining_violations > 0:
+        return AISTStatus.FINISHED_WITH_WARNINGS
+    return AISTStatus.FINISHED
+
+
 def _finalize_pipeline_status(pipeline_id: str, *, degraded: bool, remaining_violations: int) -> None:
     with transaction.atomic():
         pipeline = lock_existing_pipeline(pipeline_id)
@@ -110,14 +120,14 @@ def _finalize_pipeline_status(pipeline_id: str, *, degraded: bool, remaining_vio
             return
         launch_data_degraded = PipelineLaunchData(pipeline.launch_data).has_analyzer_degraded_reasons
         try:
-            dast_delivery_degraded = pipeline.dast_run_metadata.delivery_quality in {"degraded", "partial"}
+            stored_delivery_quality = pipeline.dast_run_metadata.delivery_quality
         except DastRunMetadata.DoesNotExist:
-            dast_delivery_degraded = False
-        target_status = (
-            AISTStatus.FINISHED_WITH_WARNINGS
-            if degraded or launch_data_degraded or dast_delivery_degraded
-            or remaining_violations > 0
-            else AISTStatus.FINISHED
+            stored_delivery_quality = None
+        dast_delivery_quality = optional_member(stored_delivery_quality, DeliveryQuality)
+        target_status = finished_pipeline_status(
+            degraded=degraded or launch_data_degraded,
+            dast_delivery_quality=dast_delivery_quality,
+            remaining_violations=remaining_violations,
         )
         set_pipeline_status(pipeline, target_status)
         transaction.on_commit(lambda: pipeline_finished.send(

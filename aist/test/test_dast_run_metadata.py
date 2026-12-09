@@ -21,15 +21,15 @@ from aist.models import AISTPipeline, AISTStatus, DastRunMetadata, PipelineExecu
 from aist.services.dast_run_metadata import dast_run_detail, dast_run_summary, reported_dast_run_preview
 from aist.test.test_api import AISTApiBase
 
-# Real values from run 80c744a2be37d91c07a7a8ef97c520be.
+# A run past its plan, in the proportions an agent run reports; every name is invented.
 COVERAGE = DastCoverage(
     unit="endpoint",
     discovered=784,
     reachable=176,
     analysed=38,
     planned=10,
-    analysed_names=("analytics3-test-hdw-mx", "auth-test-hdw-mx", "cloud-prod-hdw-mx"),
-    beyond_plan_names=("cloud-prod-hdw-mx",),
+    analysed_names=("shop-stage-example", "auth-stage-example", "billing-prod-example"),
+    beyond_plan_names=("billing-prod-example",),
 )
 TOTAL = DastTokenBucket(
     input_tokens=2234,
@@ -96,6 +96,13 @@ BY_JOB = (
         discarded=DastTokenBucket(input_tokens=10, output_tokens=300, cache_creation_tokens=200, cache_read_tokens=4000),
     ),
     DastTokenJob(key="job-unsettled", attempts=1, accepted_attempt=0, discarded_attempts=1),
+    DastTokenJob(
+        key="job-interrupted",
+        attempts=1,
+        accepted_attempt=0,
+        discarded_attempts=0,
+        running=DastTokenBucket(input_tokens=3, output_tokens=40, cache_creation_tokens=50, cache_read_tokens=700),
+    ),
 )
 GRAND_TOTAL = 2234 + 951808 + 2578204 + 90024238
 ECONOMY = DastRunEconomy(
@@ -111,13 +118,13 @@ ECONOMY = DastRunEconomy(
 
 def _metadata(**overrides) -> ValidatedDastRunMetadata:
     values = {
-        "run_id": "80c744a2be37d91c07a7a8ef97c520be",
+        "run_id": "run-0000000000000000000000000000a1",
         "target_id": "perimeter",
-        "stand_id": "external-10host",
+        "stand_id": "external-stand-a",
         "product_family": "perimeter",
         "tier": "external",
         "run_type": "deep",
-        "target_host": "analytics3.test.hdw.mx",
+        "target_host": "shop.stage.example",
         "scan_started": datetime(2026, 8, 17, 17, 37, 46, tzinfo=UTC),
         "scan_finished": datetime(2026, 8, 17, 19, 56, 35, tzinfo=UTC),
         "coverage": COVERAGE,
@@ -192,6 +199,7 @@ class DastRunMetadataDerivationTests(AISTApiBase):
         self.assertEqual(jobs["job-check-authn"]["accepted"]["total_tokens"], 12 + 200 + 300 + 5000)
         self.assertEqual(jobs["job-check-authn"]["discarded"]["total_tokens"], 10 + 300 + 200 + 4000)
         self.assertEqual(jobs["job-check-authn"]["checks"], ["authn"])
+        self.assertEqual(jobs["job-interrupted"]["running"]["total_tokens"], 3 + 40 + 50 + 700)
         # A job that never settled reports no attempt buckets, and none are invented for it.
         self.assertEqual(
             jobs["job-unsettled"],
@@ -319,13 +327,15 @@ class DastRunMetadataReadPathTests(AISTApiBase):
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()["dast_run"]
-        self.assertEqual(payload["stand_id"], "external-10host")
-        self.assertEqual(payload["target_host"], "analytics3.test.hdw.mx")
+        self.assertEqual(payload["stand_id"], "external-stand-a")
+        self.assertEqual(payload["target_host"], "shop.stage.example")
         self.assertEqual(len(payload["analysed_names"]), 3)
-        self.assertEqual(payload["beyond_plan_names"], ["cloud-prod-hdw-mx"])
+        self.assertEqual(payload["beyond_plan_names"], ["billing-prod-example"])
         self.assertEqual(payload["agents"], 22)
         self.assertEqual({bucket["key"] for bucket in payload["token_by_phase"]}, {"6", "4"})
-        self.assertEqual([job["key"] for job in payload["token_by_job"]], ["job-check-authn", "job-unsettled"])
+        self.assertEqual(
+            [job["key"] for job in payload["token_by_job"]], ["job-check-authn", "job-unsettled", "job-interrupted"],
+        )
         self.assertEqual(payload["token_by_job"][0]["accepted"]["output_tokens"], 200)
         self.assertEqual(payload["economy"], {
             **{key: value for key, value in ECONOMY.as_wire().items() if key != "tokens"},

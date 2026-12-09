@@ -5,7 +5,6 @@ from aist.api.org_integrations import OrgIntegrationSerializer
 from aist.authz.policy import Action, queryset_for_action
 from aist.members.service import AIST_ASSIGNABLE_ROLE_IDS
 from aist.models import AISTProject, Organization, OrgIntegrationType
-from aist.models.google_access import GoogleRequestStatus
 from aist.models.organizations import GoogleLoginMode
 from aist.sso.decisions import GoogleAccessMode, GoogleApproval, GoogleDecision
 
@@ -51,8 +50,9 @@ class GoogleIntegrationForm(forms.Form):
 
 
 class GoogleRequestFilterForm(forms.Form):
-    status = forms.ChoiceField(required=False, choices=[("", "All statuses"), *GoogleRequestStatus.choices])
-    q = forms.CharField(required=False, max_length=254, label="Email", widget=forms.TextInput(attrs={"placeholder": "Search email"}))
+
+    """The access-requests table's page size; its filters and order are ``AccessRequestFilter``'s."""
+
     page_size = forms.TypedChoiceField(
         required=False, coerce=int, empty_value=25, label="Per page",
         choices=[(size, str(size)) for size in (25, 50, 75, 100, 150)],

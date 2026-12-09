@@ -64,6 +64,7 @@ class GooglePermissionTests(OrgMembersApiBase):
         url = reverse("google_access_requests")
         response = self.client.get(url, {"page_size": "50"})
         self.assertEqual(response.context["applications"].paginator.per_page, 50)
+        self.assertEqual(list(response.context["applications"]), [self.application])
         self.assertContains(response, 'name="page_size"')
         self.assertContains(response, "aistEnhanceSelect")
         self.assertNotContains(response, 'id="page_size"')
@@ -71,7 +72,8 @@ class GooglePermissionTests(OrgMembersApiBase):
             with self.subTest(size=invalid):
                 response = self.client.get(url, {"page_size": invalid})
                 self.assertEqual(response.status_code, 200)
-                self.assertTrue(response.context["filters"].errors)
+                self.assertTrue(response.context["paging"].errors)
+                self.assertEqual(list(response.context["applications"]), [])
 
     def test_admin_preview_updates_scoped_projects_without_deciding_request(self):
         self.client.force_login(self.superuser)
