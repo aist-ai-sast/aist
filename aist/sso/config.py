@@ -52,9 +52,8 @@ def discover_google_client(email):
                 raise PermissionDenied(ROUTE_UNAVAILABLE)
             route["integration"] = integration.pk
             return route
-    # No silent downgrade of a configured organization client. Personal Gmail may
-    # use the instance client when no organization integration exists, including
-    # an approved Gmail account during initial organization setup.
-    if domain != "gmail.com" or not instance_google_enabled():
+    # A configured organization integration always takes precedence. Otherwise
+    # the instance client can authenticate the identity for manual approval.
+    if not instance_google_enabled():
         raise PermissionDenied(ROUTE_UNAVAILABLE)
     return route

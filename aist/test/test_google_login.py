@@ -91,12 +91,37 @@ class GoogleLoginTests(TestCase):
         response, _ = self.callback(self.start())
         self.assertRedirects(response, reverse("google_access_status"))
 
-    def test_ambiguous_or_unknown_corporate_domain_does_not_use_instance_client(self):
+    def test_ambiguous_corporate_domain_does_not_use_instance_client(self):
         self.other_organization(domain="EXAMPLE.TEST")
-        for email in (self.claims["email"], "new@unknown.test"):
-            response = self.client.post(reverse("google_access_start"), {"email": email})
-            self.assertContains(response, "Google sign-in is not available for this address")
-            self.assertNotIn("socialaccount_states", self.client.session)
+        response = self.client.post(reverse("google_access_start"), {"email": self.claims["email"]})
+        self.assertContains(response, "Google sign-in is not available for this address")
+        self.assertNotIn("socialaccount_states", self.client.session)
+
+    def test_unmapped_workspace_uses_instance_client_before_and_after_manual_approval(self):
+        organization = Organization.objects.create(
+            name="Onboarded organization", google_login_mode=GoogleLoginMode.ANY, google_accept_requests=True,
+        )
+        organization.ensure_product_type()
+        claims = {
+            **self.claims, "email": "new@unknown.test", "hd": "unknown.test", "aud": "test-google-client",
+        }
+        response, http = self.callback(self.start(email=claims["email"]), claims=claims)
+        self.assertRedirects(response, reverse("google_access_status"))
+        self.assertEqual(http.call_args.kwargs["data"]["client_id"], "test-google-client")
+        application = GoogleAccessRequest.objects.get(uid=claims["sub"])
+        self.assertIsNone(application.organization_id)
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertFalse(User.objects.filter(email=claims["email"]).exists())
+        self.assertFalse(Product_Type_Member.objects.exists())
+
+        user = approve_request(application.pk, actor=self.admin, approval=GoogleApproval(
+            organization=organization, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value,
+        ))
+        response, http = self.callback(self.start(email=claims["email"]), claims=claims)
+        self.assertRedirects(response, reverse("client_dashboard"), fetch_redirect_response=False)
+        self.assertEqual(http.call_args.kwargs["data"]["client_id"], "test-google-client")
+        self.assertEqual(int(self.client.session["_auth_user_id"]), user.pk)
+        self.assertFalse(user.is_superuser)
 
     def test_disabled_org_client_fails_closed_even_for_an_approved_gmail_user(self):
         self.org.google_login_mode = GoogleLoginMode.ANY

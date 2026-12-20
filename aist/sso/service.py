@@ -39,8 +39,8 @@ def request_organization(identity, organization_id=None):
 
 @transaction.atomic
 def submit_request(identity: GoogleIdentity, organization_id=None, *, unassigned=False):
-    if unassigned and (organization_id is not None or not identity.email.endswith("@gmail.com")):
-        msg = "Only an unassigned personal Gmail applicant can use the instance sign-in client."
+    if unassigned and organization_id is not None:
+        msg = "An unassigned request cannot specify an organization."
         raise PermissionDenied(msg)
     organization = None if unassigned else request_organization(identity, organization_id)
     identity_fields = {"email": identity.email, "hosted_domain": identity.hosted_domain,

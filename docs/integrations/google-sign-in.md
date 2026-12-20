@@ -27,7 +27,7 @@ an application.
    entry to rotate credentials. The secret uses AIST's encrypted integration
    storage, is never returned by the API, and a blank secret when editing keeps
    the stored value. Google Auth has no project override or VPN setting.
-5. For personal Gmail applicants who have no organization client yet, optionally
+5. For applicants who have no organization client yet, optionally
    configure a separate instance client through `AIST_GOOGLE_CLIENT_ID` and
    `AIST_GOOGLE_CLIENT_SECRET` in deployment secret management (`.env.dev` for local
    development). This client must allow an External audience. Restart the web
@@ -86,15 +86,15 @@ opens the general entry page; applicants do not select an organization.
    the organization. If this does not identify one organization, AIST matches the
    email domain against Organization Workspace domains. Exactly one match is
    required. Domain routing is available for new users without a membership.
-3. A personal `@gmail.com` address without an organization client uses the instance
-   client from the environment. Unmapped corporate domains and ambiguous domain
-   matches fail closed. An inactive organization integration never falls back to
-   the instance client.
+3. If there is no organization client, AIST uses the instance client from the
+   environment. This also covers corporate addresses without a Workspace mapping.
+   Ambiguous domain matches fail closed. An inactive organization integration
+   never falls back to the instance client.
 
 The typed email only chooses credentials. Google must verify the identity; a
 domain-routed login also requires the expected Google `hd` claim. Routing never
-creates a user, membership or permission. A new Gmail applicant can submit an
-unassigned request even before organization policies are configured; approval
+creates a user, membership or permission. When AIST cannot identify an organization,
+an applicant using the instance client can submit an unassigned request. Approval
 still requires an eligible organization. After approval, the assigned
 organization's client is used when configured, so it must permit that person's
 Google account. AIST cannot bypass an Internal audience or Workspace app policy.
