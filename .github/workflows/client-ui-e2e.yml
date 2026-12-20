@@ -20,7 +20,7 @@ jobs:
     # alongside the version in package.json and moves when that does.
     runs-on: ubuntu-24.04
     env:
-      COMPOSE_FILES: -f docker-compose.yml -f docker-compose.integration.yml
+      COMPOSE_FILE: docker-compose.yml:docker-compose.integration.yml
       DJANGO_VERSION: debian
       NGINX_VERSION: alpine
       DD_DATABASE_USER: aist
@@ -38,8 +38,6 @@ jobs:
       DD_AIST_AUTH_LOGIN_THROTTLE_RATE: 200/min
       DD_ADMIN_USER: admin
       DD_ADMIN_PASSWORD: AdminsLoveIntegrationtests!
-      DD_EMAIL_URL: smtp://user:password@localhost:25
-      DD_EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
       AIST_TMP_DIR: /tmp/aist
       ACME_WEBROOT_HOST: /tmp/aist/acme-webroot
       NGINX_SSL_HOST_DIR: /tmp/aist/nginx-ssl
@@ -58,7 +56,7 @@ jobs:
         working-directory: .
 
       - name: Build app images
-        run: docker compose $COMPOSE_FILES build uwsgi nginx
+        run: docker compose build uwsgi nginx
         working-directory: .
 
       - name: Prepare host mount paths
@@ -66,24 +64,27 @@ jobs:
         working-directory: .
 
       - name: Start database, cache, and email service
-        run: docker compose $COMPOSE_FILES up --no-deps -d postgres valkey mailhog
+        run: |
+          docker compose up --no-deps -d postgres valkey mailhog
+          inbox=$(docker compose port mailhog 8025)
+          echo "PLAYWRIGHT_MAILHOG_URL=http://$inbox" >> "$GITHUB_ENV"
         working-directory: .
 
       - name: Initialize app
-        run: docker compose $COMPOSE_FILES up --no-deps --exit-code-from initializer initializer
+        run: docker compose up --no-deps --exit-code-from initializer initializer
         working-directory: .
 
       - name: Seed demo business data
-        run: docker compose $COMPOSE_FILES run --rm --no-deps --entrypoint /bin/bash uwsgi -lc "cd /app && python3 manage.py bootstrap_demo_access --demo --password '${DD_ADMIN_PASSWORD}'"
+        run: docker compose run --rm --no-deps --entrypoint /bin/bash uwsgi -lc "cd /app && python3 manage.py bootstrap_demo_access --demo --password '${DD_ADMIN_PASSWORD}'"
         working-directory: .
 
       - name: Start app
-        run: docker compose $COMPOSE_FILES up --no-deps -d uwsgi nginx
+        run: docker compose up --no-deps -d uwsgi nginx
         working-directory: .
 
       - name: Wait for app readiness
         run: |
-          timeout 180 bash -c 'until curl -fsS "http://127.0.0.1:${DD_HTTP_PORT}/"; do sleep 5; done'
+          timeout 180 curl -fsS --retry 36 --retry-delay 5 --retry-all-errors "http://127.0.0.1:${DD_HTTP_PORT}/" -o /dev/null
         working-directory: .
 
       - name: Setup Node
@@ -112,10 +113,10 @@ jobs:
 
       - name: Logs
         if: always()
-        run: docker compose $COMPOSE_FILES logs --tail="2500"
+        run: docker compose logs --tail="2500"
         working-directory: .
 
       - name: Shutdown
         if: always()
-        run: docker compose $COMPOSE_FILES down
+        run: docker compose down
         working-directory: .

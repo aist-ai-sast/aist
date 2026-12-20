@@ -86,7 +86,7 @@ for (const width of [390, 1440]) {
   });
 }
 
-test("administrator manages roles and projects on the existing user edit form", async ({ page }) => {
+test("administrator manages roles and projects on the existing user edit form", async ({ page, browser, baseURL }) => {
   await loginByApi(page);
   const organizationsResponse = await page.request.get("/api/v2/aist/organizations/?manage=true");
   expect(organizationsResponse.ok()).toBe(true);
@@ -109,9 +109,12 @@ test("administrator manages roles and projects on the existing user edit form", 
   await checkColumnAlignment(table);
   await table.getByRole("columnheader", { name: "Email" }).click();
   await expect(table.getByRole("columnheader", { name: "Email" })).toHaveAttribute("aria-sort", "ascending");
-  const inbox = await page.request.get(`http://mailhog:8025/api/v2/search?kind=to&query=${encodeURIComponent(email)}`);
+  const mailhog = process.env.PLAYWRIGHT_MAILHOG_URL ?? "http://mailhog:8025";
+  const inbox = await page.request.get(`${mailhog}/api/v2/search`, { params: { kind: "to", query: email } });
+  expect(inbox.ok()).toBe(true);
   const message = (await inbox.json()).items[0];
-  const html = await page.request.get(`http://mailhog:8025/api/v1/messages/${message.ID}/mime/part/1/download`);
+  expect(message).toBeDefined();
+  const html = await page.request.get(`${mailhog}/api/v1/messages/${message.ID}/mime/part/1/download`);
   expect(html.ok()).toBe(true);
   const path = await page.evaluate((body) => {
     const document = new DOMParser().parseFromString(body, "text/html");
@@ -119,7 +122,7 @@ test("administrator manages roles and projects on the existing user edit form", 
     const url = new URL(link!.href);
     return url.pathname + url.search + url.hash;
   }, await html.text());
-  const owner = await page.context().browser()!.newPage({ baseURL: test.info().project.use.baseURL as string });
+  const owner = await browser.newPage({ baseURL });
   await loginByApi(owner, credentialsFor("org_owner"));
   await owner.goto("/users");
   const add = owner.getByRole("dialog");
@@ -137,7 +140,7 @@ test("administrator manages roles and projects on the existing user edit form", 
   await expect(page.getByRole("button", { name: "Manage access" }).first()).toBeVisible();
   await page.getByRole("tab", { name: "Invitations" }).click();
   await expect(page.getByRole("row").filter({ hasText: email })).toContainText("Pending");
-  const guest = await page.context().browser()!.newPage({ baseURL: test.info().project.use.baseURL as string });
+  const guest = await browser.newPage({ baseURL });
   await guest.goto(path);
   await expect(guest.getByText(email)).toBeVisible();
   await guest.locator("details:not([open]) summary").count().then(async (closed) => {
@@ -221,7 +224,7 @@ test("administrator manages roles and projects on the existing user edit form", 
   await expect(panel.getByText("Organization membership added.")).toHaveCount(0);
 });
 
-test("organization Google Auth is configured in Integrations and routes a new email to its client", async ({ page, browser }) => {
+test("organization Google Auth is configured in Integrations and routes a new email to its client", async ({ page, browser, baseURL }) => {
   await loginByApi(page);
   const organizations = await (await page.request.get("/api/v2/aist/organizations/?manage=true")).json();
   const org = organizations.results[0] as { id: number; name: string };
@@ -236,7 +239,7 @@ test("organization Google Auth is configured in Integrations and routes a new em
   const clientId = "e2e-organization.apps.googleusercontent.com";
   const integrationName = `E2E Google ${Date.now()}`;
   let integrationId: number | undefined;
-  const applicant = await browser.newContext({ baseURL: test.info().project.use.baseURL as string });
+  const applicant = await browser.newContext({ baseURL });
   try {
     const policy = await page.request.post(policyUrl, { form: {
       csrfmiddlewaretoken: csrf, google_login_mode: "workspace", google_workspace_domains: domain,
