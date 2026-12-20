@@ -98,7 +98,7 @@ export default function ProjectAccessEditor({
   }
 
   return (
-    <div className={appearance === "admin" ? "aist-project-access--admin" : "space-y-3"}>
+    <div className={appearance === "admin" ? "aist-project-access--admin" : "space-y-3 [color-scheme:dark]"}>
       <input
         type="text"
         className="project-access-search h-9 w-full rounded-lg border border-night-500 bg-night-800 px-3 text-xs text-slate-200 outline-none focus:border-brand-600"
@@ -109,7 +109,7 @@ export default function ProjectAccessEditor({
       />
 
       <div className="project-access-table max-h-80 overflow-y-auto rounded-xl border border-night-500/70">
-        <div className="project-access-header grid grid-cols-[2rem_1fr_9rem] items-center gap-2 border-b border-night-500/70 px-3 py-2 text-[11px] uppercase tracking-wide text-slate-400">
+        <div className="project-access-header bg-night-600 grid grid-cols-[2rem_1fr_9rem] items-center gap-2 border-b border-night-500/70 px-3 py-2 text-[11px] uppercase tracking-wide text-slate-400">
           <input
             type="checkbox"
             aria-label="Select all visible projects"

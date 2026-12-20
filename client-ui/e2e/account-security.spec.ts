@@ -1,6 +1,15 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { checkColumnAlignment, credentialsFor, failNextPost, getFirstFindingId, loginThroughUi } from "./support";
+
+const portalPanelBackground = "rgb(20, 28, 47)"; // bg-night-700, like the portal dialog
+const mobileViewport = { width: 390, height: 844 };
+
+async function expectAboveMobileNavigation(overlay: Locator) {
+  await expect.poll(() => overlay.evaluate((panel) =>
+    panel.contains(document.elementFromPoint(window.innerWidth / 2, window.innerHeight - 16)),
+  )).toBe(true);
+}
 
 const TOKENS_URL = "/api/v2/aist/me/tokens/";
 
@@ -133,8 +142,12 @@ test("organization owner receives a clear confirmation when resetting a member p
   await page.getByRole("link", { name: "Manage access" }).click();
   await expect(page.getByRole("heading", { name: "Users" })).toBeVisible({ timeout: 30_000 });
 
+  await page.setViewportSize(mobileViewport);
   const readerRow = page.getByRole("row").filter({ hasText: "org_reader@example.local" });
   await readerRow.getByRole("button", { name: "Manage access" }).click();
+  const drawer = page.locator(".ant-drawer-content");
+  await expect(drawer).toHaveCSS("background-color", portalPanelBackground);
+  await expectAboveMobileNavigation(drawer);
 
   const [response] = await Promise.all([
     page.waitForResponse((item) => item.url().includes("/reset-password/") && item.request().method() === "POST"),
@@ -254,11 +267,19 @@ test("readers cannot enumerate or open projects from another organization", asyn
 test("owner invites a member from Invitations and revokes the new link", async ({ page }) => {
   await loginThroughUi(page, credentialsFor("org_owner"));
   await page.goto("/users");
-  await expect(page.getByText("org_reader@example.local")).toBeVisible();
+  const owner = page.getByRole("row").filter({ hasText: "org_owner@example.local" });
+  const reader = page.getByRole("row").filter({ hasText: "org_reader@example.local" });
+  await expect(owner.getByText("Owner", { exact: true })).toHaveCSS("color", "rgb(77, 212, 255)");
+  await expect(reader.getByText("Reader", { exact: true })).toHaveCSS("background-color", "rgb(24, 34, 59)");
   await checkColumnAlignment(page.getByRole("table"));
+  const activeColor = await owner.getByText("Active", { exact: true }).evaluate((node) => getComputedStyle(node).color);
   await page.getByRole("tab", { name: "Invitations" }).click();
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize(mobileViewport);
   await page.getByRole("button", { name: "Add user" }).click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog.locator(".ant-modal-content")).toHaveCSS("background-color", portalPanelBackground);
+  await expectAboveMobileNavigation(page.locator(".ant-modal-wrap"));
   await expect(dialog.getByText("Account type")).toHaveCount(0);
   const email = `invited-by-owner-${Date.now()}@example.test`;
   await dialog.getByPlaceholder("name@company.com").fill(email);
@@ -272,6 +293,9 @@ test("owner invites a member from Invitations and revokes the new link", async (
   await send.click();
   const row = page.getByRole("row").filter({ hasText: email });
   await expect(row).toContainText("Writer");
+  await page.setViewportSize(desktop);
+  await expect(row.getByText("Sent", { exact: true })).toHaveCSS("color", activeColor);
+  await expect(row.locator("td.ant-table-column-sort")).toHaveCSS("background-color", portalPanelBackground);
   await checkColumnAlignment(page.locator(".aist-invitations"));
   await row.getByRole("button", { name: `Revoke for ${email}` }).click();
   await page.getByRole("button", { name: "Revoke", exact: true }).click();

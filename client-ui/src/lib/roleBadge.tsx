@@ -1,7 +1,7 @@
 import { CrownOutlined, EditOutlined, EyeOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 
-const owner = { icon: CrownOutlined, color: "border-brand-500/60 bg-brand-500/15 text-brand-100" };
-const reader = { icon: EyeOutlined, color: "border-night-400/70 bg-night-700/70 text-slate-200" };
+const owner = { icon: CrownOutlined, color: "border-brand-500/60 bg-brand-500/15 text-brand-500" };
+const reader = { icon: EyeOutlined, color: "border-night-500 bg-night-600 text-slate-200" };
 const styles = new Map([
   ["Owner", owner],
   ["Superuser", owner],

@@ -92,6 +92,11 @@ export function GoogleApprovalFields({ orgId, existing }: { orgId: number | null
   </div>;
 }
 
+const accountTypes = {
+  member: { value: "member", label: "Organization member" },
+  platform: { value: "platform", label: "Superuser" },
+} as const;
+
 export function AddUser({ orgId, inviteUrl, directoryUrl, onClose }: Options) {
   const admin = !!inviteUrl;
   const selection = useInitialAccess(orgId);
@@ -103,9 +108,10 @@ export function AddUser({ orgId, inviteUrl, directoryUrl, onClose }: Options) {
   const disabled = add.isPending || (!platform && (!organization || !selection.options.isSuccess || access.project_grants?.length === 0));
   const fields = <>
     {admin && <SelectField appearance="admin" label="Account type"
-      options={[{ value: "member", label: "Organization member" }, { value: "platform", label: "Superuser" }]}
-      disabled={add.isPending} value={platform ? "platform" : "member"} onChange={(value) => setPlatform(value === "platform")} />}
-    <label>Email
+      options={Object.values(accountTypes)} disabled={add.isPending}
+      value={platform ? accountTypes.platform.value : accountTypes.member.value}
+      onChange={(value) => setPlatform(value === accountTypes.platform.value)} />}
+    <label className={admin ? undefined : "grid gap-2 text-xs text-slate-400"}>Email
       <Input type="email" required maxLength={254} prefix={<MailOutlined />} placeholder="name@company.com"
         value={email} disabled={add.isPending} onChange={(event) => setEmail(event.target.value)} />
     </label>
@@ -149,7 +155,7 @@ export function AddUserDialog({ orgId, inviteUrl, onSuccess }: Pick<Options, "or
       <UserAddOutlined aria-hidden /> Add user
     </button>}
     {open && <Modal open centered title={<><UserAddOutlined aria-hidden /> Add user</>}
-      zIndex={inviteUrl ? 1050 : 50} footer={null} onCancel={() => setOpen(false)}>
+      zIndex={inviteUrl ? 1050 : undefined} footer={null} onCancel={() => setOpen(false)}>
       <AddUser orgId={orgId} inviteUrl={inviteUrl} onClose={(message) => {
         if (message) (onSuccess ?? setNotice)(message);
         setOpen(false);

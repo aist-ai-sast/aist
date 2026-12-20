@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { ConfigProvider, Drawer, Input, Tabs, theme } from "antd";
+import { ConfigProvider, Drawer, Input, Tabs } from "antd";
 import { MailOutlined, SearchOutlined, TeamOutlined, SettingOutlined } from "@ant-design/icons";
 import { AddUserDialog } from "../components/InitialAccess";
 import Invitations from "../components/Invitations";
@@ -8,6 +8,7 @@ import PermissionGate from "../components/PermissionGate";
 import { ObjectIcons } from "../components/ObjectIcons";
 import PageErrorState from "../components/PageErrorState";
 import MemberAccess, { useAccessFeedback } from "../components/MemberAccess";
+import { portalTheme } from "../lib/portalTheme";
 import { getDisplayName } from "../lib/userProfile";
 import SelectField from "../components/SelectField";
 import { useToast } from "../components/ToastProvider";
@@ -42,7 +43,7 @@ export default function UsersPage() {
         <div>
           <div className="text-xs uppercase tracking-[0.2em] text-slate-400">User Management</div>
           <h1 className="mt-2 flex items-center gap-2 text-2xl font-semibold text-white">
-            <span className="text-brand-200">{ObjectIcons.users}</span>
+            <span className="text-brand-500">{ObjectIcons.users}</span>
             Users
           </h1>
           <p className="mt-1 text-xs text-slate-400">Invite members, assign roles and per-project access.</p>
@@ -62,7 +63,7 @@ export default function UsersPage() {
       </div>
 
       {orgId ? <PermissionGate action="org_manage" decision={orgsQuery.data?.some((org) => org.id === orgId) ?? false}>
-        <ConfigProvider theme={{ algorithm: theme.darkAlgorithm, token: { colorPrimary: "#4dd4ff", colorBgContainer: "#101c30", borderRadius: 10, controlHeight: 40 } }}>
+        <ConfigProvider theme={portalTheme}>
           <OrgUsers key={orgId} orgId={orgId} />
         </ConfigProvider>
       </PermissionGate> : null}
@@ -164,7 +165,7 @@ function AccessDrawer({
 }) {
   const { apply, feedback } = useAccessFeedback();
   return (
-    <Drawer open title={getDisplayName(member)} onClose={onClose} width={540} zIndex={50}>
+    <Drawer open title={getDisplayName(member)} onClose={onClose} width={540}>
       {feedback}
       <MemberAccess apply={apply} orgId={orgId} member={member} />
     </Drawer>
