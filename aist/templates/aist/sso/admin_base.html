@@ -12,8 +12,8 @@
 {% block extra_javascript %}
   {{ block.super }}
   <script>
-    function enhanceAccessControls() {
-      document.querySelectorAll('.google-access select').forEach(function (select) {
+    function enhanceAccessControls(event) {
+      event.target.querySelectorAll('.google-access select').forEach(function (select) {
         // Django renders validation errors; a hidden required select cannot receive browser focus.
         if (select.required && select.form) select.form.noValidate = true;
         window.aistEnhanceSelect(select, {

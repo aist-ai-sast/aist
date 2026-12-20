@@ -1,20 +1,8 @@
-"""
-Our admin pages drive components the way the platform still supports.
-
-DefectDojo 3.x stopped shipping the Bootstrap bundle. Its plugin API — the ``modal``
-jQuery method, the ``bs.modal`` events, and the ``data-toggle``/``data-dismiss``
-attributes — is gone, but markup using it still renders: a modal written as a plain div
-simply shows up in the page, open and unclosable. Nothing fails server-side, so this is
-checked here rather than left to a browser.
-
-The same holds for what the bundle used to define rather than script. ``.collapse.show``
-and the ``bootstrap-select`` widget were a stylesheet and a plugin that no longer exist,
-and Font Awesome 6 dropped the version 4 outline names: in each case the page renders and
-the panel stays shut, the list stays plain, or the glyph comes out empty.
-"""
+"""Lint admin markup against supported platform component APIs and styles."""
 from __future__ import annotations
 
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 from django.test import SimpleTestCase
@@ -28,11 +16,6 @@ _COMPONENT_SCRIPT = "aist/js/platform-components.js"
 _COMPONENT_SOURCE = Path(__file__).resolve().parent.parent / "static" / _COMPONENT_SCRIPT
 
 RETIRED_PLUGIN_API = {
-    # Every plugin the bundle used to provide: the markup still renders, the behaviour
-    # does not. Tabs failed this way after the modals did, so the whole family is listed.
-    "bootstrap data-toggle": re.compile(
-        r'data-(?:bs-)?toggle="(?:modal|collapse|tab|dropdown|tooltip|popover|button)"'),
-    "bootstrap data-dismiss": re.compile(r'data-(?:bs-)?dismiss="(?:modal|alert)"'),
     "bootstrap jquery plugin": re.compile(
         r"""\.(?:modal|tab|collapse|dropdown|tooltip|popover|carousel)\(['"]"""),
     "bootstrap plugin event": re.compile(r"\bbs\.(?:modal|tab|collapse|dropdown|tooltip)\b"),
@@ -43,6 +26,24 @@ RETIRED_PLUGIN_API = {
     # Its change event, too: Chosen reports through a plain "change".
     "bootstrap-select event": re.compile(r"\bchanged\.bs\.select\b"),
 }
+
+
+class _RetiredAttributes(HTMLParser):
+    # dojo/js/index.js supports legacy dropdown/collapse attributes, but not data-bs-*.
+    unsupported = {
+        "data-bs-toggle": {"modal", "collapse", "tab", "dropdown", "tooltip", "popover", "button"},
+        "data-toggle": {"modal", "tab", "tooltip", "popover", "button"},
+        "data-bs-dismiss": {"modal", "alert"},
+        "data-dismiss": {"modal", "alert"},
+    }
+
+    def __init__(self):
+        super().__init__()
+        self.offenders = []
+
+    def handle_starttag(self, tag, attrs):
+        self.offenders.extend(f"{name}={value}" for name, value in attrs if value in self.unsupported.get(name, ()))
+
 
 # The platform's stylesheet marks an open collapsible panel ".collapse.in" and keeps
 # ".collapse" at display:none !important. Bootstrap 3 also carried a ".show" utility that
@@ -64,13 +65,30 @@ def _sources() -> dict[str, str]:
 
 class PlatformComponentTests(SimpleTestCase):
     def test_no_page_uses_the_retired_plugin_api(self):
+        sources = _sources()
         offenders = {
             f"{name} in {filename}": pattern.findall(text)[:3]
-            for filename, text in _sources().items()
+            for filename, text in sources.items()
             for name, pattern in RETIRED_PLUGIN_API.items()
             if pattern.search(text)
         }
+        for filename, text in sources.items():
+            parser = _RetiredAttributes()
+            parser.feed(text)
+            if parser.offenders:
+                offenders[f"unsupported attributes in {filename}"] = parser.offenders[:3]
         self.assertEqual(offenders, {}, f"templates still drive retired components: {offenders}")
+
+    def test_attribute_gate_recognizes_valid_html_spellings_and_preserves_supported_shims(self):
+        for markup in ("<button data-bs-toggle='modal'>", '<button data-toggle = "modal">',
+                       "<button DATA-BS-DISMISS=alert />"):
+            with self.subTest(markup=markup):
+                parser = _RetiredAttributes()
+                parser.feed(markup)
+                self.assertEqual(len(parser.offenders), 1)
+        parser = _RetiredAttributes()
+        parser.feed("<button data-toggle='collapse'><button data-toggle = dropdown>")
+        self.assertEqual(parser.offenders, [])
 
     def test_modals_are_native_dialogs(self):
         """A div keeps its markup but loses the open/close behaviour entirely."""

@@ -7,6 +7,9 @@ from datetime import UTC, datetime
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from dojo.authorization.roles_permissions import Roles
+from dojo.models import Product_Type_Member, Role
+from rest_framework.test import APIClient
 
 from aist.integrations.dast_report import (
     DastCoverage,
@@ -17,7 +20,15 @@ from aist.integrations.dast_report import (
     ValidatedDastReport,
     ValidatedDastRunMetadata,
 )
-from aist.models import AISTPipeline, AISTStatus, DastRunMetadata, PipelineExecutionType
+from aist.models import (
+    AISTApiToken,
+    AISTPipeline,
+    AISTStatus,
+    ApiTokenScope,
+    DastRunMetadata,
+    Organization,
+    PipelineExecutionType,
+)
 from aist.services.dast_run_metadata import dast_run_detail, dast_run_summary, reported_dast_run_preview
 from aist.test.test_api import AISTApiBase
 
@@ -298,7 +309,8 @@ class DastRunMetadataReadPathTests(AISTApiBase):
         self.assertEqual(run["analysed"], 38)
         self.assertEqual(run["reachable"], 176)
         self.assertEqual(run["beyond_plan"], 1)
-        self.assertEqual(run["total_tokens"], GRAND_TOTAL)
+        self.assertNotIn("total_tokens", run)
+        self.assertNotIn("model_calls", run)
         # The list stays counters-only: the inventory belongs to the detail endpoint.
         self.assertNotIn("analysed_names", run)
 
@@ -322,8 +334,9 @@ class DastRunMetadataReadPathTests(AISTApiBase):
         self.assertEqual(len(after), len(before))
         self.assertEqual(sum(1 for row in rows.values() if row["dast_run"]), 4)
 
-    def test_the_detail_endpoint_serves_the_inventory_to_the_owning_organization(self):
-        response = self.client.get(reverse("aist_api:pipeline_dast_run", kwargs={"pipeline_id": self.imported.id}))
+    def test_the_admin_detail_endpoint_preserves_accounting_and_diagnostics(self):
+        self.login_as_superuser()
+        response = self.client.get(reverse("aist_admin_api:pipeline_dast_run", kwargs={"pipeline_id": self.imported.id}))
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()["dast_run"]
@@ -332,6 +345,9 @@ class DastRunMetadataReadPathTests(AISTApiBase):
         self.assertEqual(len(payload["analysed_names"]), 3)
         self.assertEqual(payload["beyond_plan_names"], ["billing-prod-example"])
         self.assertEqual(payload["agents"], 22)
+        self.assertEqual(payload["total_tokens"], GRAND_TOTAL)
+        self.assertEqual(payload["tokens"]["input_tokens"], TOTAL.input_tokens)
+        self.assertEqual(payload["tokens"]["output_tokens"], TOTAL.output_tokens)
         self.assertEqual({bucket["key"] for bucket in payload["token_by_phase"]}, {"6", "4"})
         self.assertEqual(
             [job["key"] for job in payload["token_by_job"]], ["job-check-authn", "job-unsettled", "job-interrupted"],
@@ -343,12 +359,82 @@ class DastRunMetadataReadPathTests(AISTApiBase):
         })
 
     def test_the_detail_endpoint_returns_null_for_a_pipeline_without_an_accepted_report(self):
-        response = self.client.get(reverse("aist_api:pipeline_dast_run", kwargs={"pipeline_id": self.sast.id}))
+        response = self.client.get(reverse("aist_api:pipeline_dast_coverage", kwargs={"pipeline_id": self.sast.id}))
 
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.json()["dast_run"])
 
     def test_the_detail_endpoint_refuses_a_pipeline_from_another_organization(self):
-        response = self.client.get(reverse("aist_api:pipeline_dast_run", kwargs={"pipeline_id": self.foreign.id}))
+        response = self.client.get(reverse("aist_api:pipeline_dast_coverage", kwargs={"pipeline_id": self.foreign.id}))
 
         self.assertEqual(response.status_code, 404)
+
+    def test_client_coverage_has_no_accounting_or_operator_diagnostics_even_for_superusers(self):
+        url = reverse("aist_api:pipeline_dast_coverage", kwargs={"pipeline_id": self.imported.id})
+        expected = {
+            "run_id", "run_type", "coverage_unit", "discovered", "reachable", "analysed", "planned",
+            "beyond_plan", "delivery_quality", "audit_state", "findings_complete", "source_verified",
+            "target_id", "stand_id", "product_family", "tier", "target_host", "scan_started", "scan_finished",
+            "duration_seconds", "analysed_names", "beyond_plan_names",
+        }
+        for superuser in (False, True):
+            with self.subTest(superuser=superuser):
+                if superuser:
+                    self.login_as_superuser()
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                run = response.json()["dast_run"]
+                self.assertEqual(set(run), expected)
+                self.assertEqual(run["analysed"], 38)
+                self.assertEqual(run["duration_seconds"], 8329)
+                self.assertEqual(run["scan_started"], "2026-08-17T17:37:46Z")
+                self.assertEqual(len(run["analysed_names"]), 3)
+                summary = self._summary_rows()[self.imported.id]["dast_run"]
+                self.assertNotIn("total_tokens", summary)
+                self.assertNotIn("model_calls", summary)
+
+    def _admin_urls(self):
+        return [
+            reverse("aist_admin_api:pipeline_dast_run", args=[self.imported.id]),
+            reverse("aist_admin_api:pipeline_dast_queue", args=[self.imported.id]),
+            reverse("aist_admin_api:pipeline_dast_queue_command", args=[self.imported.id]),
+            reverse("aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.imported.id, "receipt"]),
+            reverse("aist_admin_api:project_dast_binding_list_create", args=[self.project.id]),
+        ]
+
+    def test_org_roles_cannot_read_or_operate_administrative_pipeline_surfaces(self):
+        membership = Product_Type_Member.objects.get(product_type=self.prod_type, user=self.user)
+        for role_id in (Roles.Reader, Roles.Writer, Roles.Maintainer, Roles.Owner):
+            membership.role, _ = Role.objects.get_or_create(id=role_id, defaults={"name": f"Role {role_id}"})
+            membership.save(update_fields=["role"])
+            for url in self._admin_urls():
+                with self.subTest(role=role_id, url=url):
+                    self.assertEqual(self.client.get(url).status_code, 403)
+                    self.assertEqual(self.client.post(url, {}, format="json").status_code, 403)
+
+    def test_administrative_routes_reject_anonymous_and_superuser_scoped_tokens(self):
+        self.login_as_superuser()
+        org, _ = Organization.objects.get_or_create(product_type=self.prod_type, defaults={"name": "Run org"})
+        _, raw = AISTApiToken.issue(user=self.user, organization=org, name="run stats", scope=ApiTokenScope.READ_ONLY)
+        anonymous = APIClient()
+        scoped = APIClient()
+        scoped.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+        for client in (anonymous, scoped):
+            for url in self._admin_urls():
+                with self.subTest(auth=client is scoped, url=url):
+                    self.assertEqual(client.get(url).status_code, 403)
+
+    def test_administrative_surfaces_have_no_public_aliases(self):
+        self.login_as_superuser()
+        for admin_url in self._admin_urls():
+            with self.subTest(url=admin_url):
+                self.assertEqual(self.client.get(admin_url.removeprefix("/aist-admin")).status_code, 404)
+
+    def test_imported_run_token_usage_is_visible_on_the_admin_pipeline_page(self):
+        self.login_as_superuser()
+        response = self.client.get(reverse("aist:pipeline_detail", args=[self.imported.id]))
+        self.assertContains(response, "Agent token usage")
+        self.assertContains(response, f"{GRAND_TOTAL:,}")
+        self.assertContains(response, "Tokens by phase")
+        self.assertContains(response, "dast-check-runner")
+        self.assertContains(response, reverse("aist_admin_api:pipeline_dast_run", args=[self.imported.id]))

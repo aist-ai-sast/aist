@@ -125,7 +125,7 @@ for (const width of [1440, 390]) {
       .locator('deep-chat [contenteditable="true"]')
       .fill("Continue with the public API");
     await project.screenshot({
-      path: `/workspace/.sdlc/work/ui-dast-review/production-conversation-${width}.png`,
+      path: test.info().outputPath(`production-conversation-${width}.png`),
     });
     await project
       .locator("deep-chat")
@@ -157,7 +157,7 @@ for (const width of [1440, 390]) {
     expect(bounds.right).toBeLessThanOrEqual(width);
     expect(bounds.scroll).toBeLessThanOrEqual(bounds.width + 1);
     await upload.screenshot({
-      path: `/workspace/.sdlc/work/ui-dast-review/production-upload-${width}.png`,
+      path: test.info().outputPath(`production-upload-${width}.png`),
     });
     await page.keyboard.press("Escape");
     await expect(upload).not.toBeVisible();

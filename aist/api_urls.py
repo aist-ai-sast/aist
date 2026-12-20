@@ -61,17 +61,12 @@ from aist.api import (
     OrgIntegrationValidateAPI,
     OrgIntegrationValidateStatusAPI,
     PipelineAPI,
-    PipelineDastQueueAPI,
-    PipelineDastQueueCommandAPI,
-    PipelineDastQueueCommandOutcomeAPI,
-    PipelineDastRunAPI,
     PipelineLaunchRequestCancelAPI,
     PipelineLaunchRequestClearDispatchedAPI,
     PipelineLaunchRequestDetailAPI,
     PipelineLaunchRequestListAPI,
     PipelineListAPI,
     PipelineStartAPI,
-    ProjectDastBindingListCreateAPI,
     ProjectIntegrationOverrideAPI,
     ProjectIntegrationOverrideDetailAPI,
     ProjectLaunchConfigActionDetailAPI,
@@ -97,11 +92,13 @@ from aist.api.ai import (
     AIPipelineCallbackAPI,
     AISendRequestAPI,
 )
+from aist.api.dast_targets import ProjectDastLaunchOptionsAPI
 from aist.api.gerrit_integration import ImportProjectFromGerritAPI
 from aist.api.gitea_integration import ImportProjectFromGiteaAPI
 from aist.api.gitlab_integration import ImportProjectFromGitlabAPI
 from aist.api.pipelines import (
     ExportAIResultsAPI,
+    PipelineDastCoverageAPI,
     PipelineDeduplicationProgressAPI,
     PipelineEnrichProgressAPI,
     PipelineLogsDownloadAPI,
@@ -165,18 +162,7 @@ urlpatterns = [
     path("pipelines/import/", PipelineImportAPI.as_view(), name="aist_pipeline_import"),
     path("pipelines/<str:pipeline_id>", PipelineAPI.as_view(), name="pipeline_status"),
     path("pipelines/<str:pipeline_id>/stop/", PipelineStopAPI.as_view(), name="pipeline_stop"),
-    path("pipelines/<str:pipeline_id>/dast-run/", PipelineDastRunAPI.as_view(), name="pipeline_dast_run"),
-    path("pipelines/<str:pipeline_id>/dast-queue/", PipelineDastQueueAPI.as_view(), name="pipeline_dast_queue"),
-    path(
-        "pipelines/<str:pipeline_id>/dast-queue/command/",
-        PipelineDastQueueCommandAPI.as_view(),
-        name="pipeline_dast_queue_command",
-    ),
-    path(
-        "pipelines/<str:pipeline_id>/dast-queue/command/<str:request_id>/",
-        PipelineDastQueueCommandOutcomeAPI.as_view(),
-        name="pipeline_dast_queue_command_outcome",
-    ),
+    path("pipelines/<str:pipeline_id>/dast-coverage/", PipelineDastCoverageAPI.as_view(), name="pipeline_dast_coverage"),
     path("pipelines/<str:pipeline_id>/source-info/", PipelineSourceInfoAPI.as_view(), name="pipeline_source_info"),
     path("pipelines/<str:pipeline_id>/send-request-to-ai/", AISendRequestAPI.as_view(), name="pipeline_send_request"),
     path("pipelines/<str:pipeline_id>/callback/", AIPipelineCallbackAPI.as_view(), name="pipeline_callback"),
@@ -371,9 +357,9 @@ urlpatterns = [
 
 
     path(
-        "projects/<int:project_id>/dast-bindings/",
-        ProjectDastBindingListCreateAPI.as_view(http_method_names=["get", "head", "options"]),
-        name="project_dast_binding_list_create",
+        "projects/<int:project_id>/dast-launch-options/",
+        ProjectDastLaunchOptionsAPI.as_view(),
+        name="project_dast_launch_options",
     ),
 
     path(

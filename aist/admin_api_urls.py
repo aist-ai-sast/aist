@@ -2,6 +2,7 @@
 
 from django.urls import path
 
+from aist.api.dast_queue import PipelineDastQueueAPI, PipelineDastQueueCommandAPI, PipelineDastQueueCommandOutcomeAPI
 from aist.api.dast_target_onboarding import DastOnboardingCommandAPI, DastOnboardingTaskAPI, ProjectDastOnboardingAPI
 from aist.api.dast_targets import (
     DastIntegrationCapabilitySyncAPI,
@@ -10,9 +11,16 @@ from aist.api.dast_targets import (
     ProjectDastBindingListCreateAPI,
 )
 from aist.api.org_integrations import OrgIntegrationListCreateAPI
+from aist.api.pipelines import PipelineDastRunAPI
 
 app_name = "aist_admin_api"
 urlpatterns = [
+    path("pipelines/<str:pipeline_id>/dast-run/", PipelineDastRunAPI.as_view(), name="pipeline_dast_run"),
+    path("pipelines/<str:pipeline_id>/dast-queue/", PipelineDastQueueAPI.as_view(), name="pipeline_dast_queue"),
+    path("pipelines/<str:pipeline_id>/dast-queue/command/", PipelineDastQueueCommandAPI.as_view(),
+         name="pipeline_dast_queue_command"),
+    path("pipelines/<str:pipeline_id>/dast-queue/command/<str:request_id>/", PipelineDastQueueCommandOutcomeAPI.as_view(),
+         name="pipeline_dast_queue_command_outcome"),
     path("projects/<int:project_id>/dast-onboarding/", ProjectDastOnboardingAPI.as_view(),
          name="project_dast_target_onboarding"),
     path("dast-onboarding/<uuid:task_id>/", DastOnboardingTaskAPI.as_view(), name="dast_target_onboarding"),

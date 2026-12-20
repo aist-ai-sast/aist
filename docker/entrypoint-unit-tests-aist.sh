@@ -53,6 +53,7 @@ python3 manage.py migrate
 
 echo "AIST Unit Tests"
 echo "------------------------------------------------------------"
-python3 manage.py test aist.test --keepdb --no-input || {
+# Django gives each worker its own database, including historical migration tests.
+python3 manage.py test aist.test --keepdb --no-input --parallel="${DJANGO_TEST_PROCESSES:-4}" --durations=20 || {
     exit 1
 }

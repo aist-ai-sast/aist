@@ -11,7 +11,8 @@ test("approval selects retain the admin widget after organization and access cha
   // Wait for HTMX's full settle phase: an early Chosen initialization can be undone
   // when HTMX restores the server-rendered class/style attributes on matching IDs.
   await page.evaluate(() => {
-    document.addEventListener("htmx:afterSettle", () => {
+    document.addEventListener("htmx:afterSettle", (event) => {
+      if (!(event.target instanceof Element) || event.target.id !== "approval-fields") return;
       document.body.dataset.approvalSettles = String(Number(document.body.dataset.approvalSettles ?? 0) + 1);
     });
   });
@@ -29,7 +30,21 @@ test("approval selects retain the admin widget after organization and access cha
       await expect(page.locator(`#${id}_chosen`)).toHaveCount(1);
       await expect(page.locator(`#${id}_chosen`)).toBeVisible();
     }
-    await choose("id_role", "Writer");
+    await page.locator("#id_role_chosen .chosen-single").click();
+    const writer = page.locator("#id_role_chosen .active-result").filter({ hasText: "Writer" });
+    const option = await writer.elementHandle();
+    await page.evaluate(async () => {
+      const alert = document.querySelector("#alert_count")!;
+      const htmx = (window as unknown as {
+        htmx: { ajax: (method: string, url: string, options: { target: Element; swap: string }) => void };
+      }).htmx;
+      await new Promise<void>((resolve) => {
+        alert.addEventListener("htmx:afterSettle", () => resolve(), { once: true });
+        htmx.ajax("GET", alert.getAttribute("hx-get")!, { target: alert, swap: "innerHTML" });
+      });
+    });
+    expect(await option!.evaluate((element) => element.isConnected)).toBe(true);
+    await writer.click();
     await choose("id_organization", width === 390 ? "Acme Platform" : "Nova Payments");
     await expect(page.locator("body")).toHaveAttribute("data-approval-settles", String(++settles));
     await expect(page.locator("#id_role_chosen .chosen-single")).toContainText("Writer");

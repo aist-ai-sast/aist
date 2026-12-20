@@ -4,8 +4,9 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_http_methods
 from dojo.authorization.roles_permissions import Permissions
 
-from aist.api.pipelines import ExportAIResultsRequestSerializer, export_ai_results_response
+from aist.api.pipelines import ExportAIResultsRequestSerializer
 from aist.queries import get_authorized_aist_pipelines
+from aist.utils.export import export_ai_results_response
 
 
 @login_required

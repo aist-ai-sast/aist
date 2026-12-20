@@ -407,16 +407,26 @@ class DastTargetBindingAPITests(AISTApiBase):
         self.assertEqual(launch_request.trigger_project_version_id, self.pv.pk)
         self.assertNotIn("project_version", launch_request.params_snapshot)
 
-    def test_reader_can_list_but_writer_cannot_mutate_binding(self):
+    def test_reader_can_select_a_target_without_reading_or_mutating_bindings(self):
+        created = self.client.post(self.bindings_url, self._binding_payload(), format="json")
+        self.assertEqual(created.status_code, 200)
         self.user.is_superuser = False
         self.user.save(update_fields=["is_superuser"])
         self.client.force_login(self.user)
-        public_url = reverse("aist_api:project_dast_binding_list_create", kwargs={"project_id": self.project.pk})
+        public_url = reverse("aist_api:project_dast_launch_options", kwargs={"project_id": self.project.pk})
         reader, _created = Role.objects.get_or_create(id=Roles.Reader, defaults={"name": "Reader"})
         membership = Product_Type_Member.objects.get(product_type=self.prod_type, user=self.user)
         membership.role = reader
         membership.save(update_fields=["role"])
-        self.assertEqual(self.client.get(public_url).status_code, 200)
+        response = self.client.get(public_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [{
+            "id": created.data["id"],
+            "display_name": "app API",
+            "source_repo_key": "source",
+            "requires_source_repository": True,
+        }])
+        self.assertEqual(self.client.get(self.bindings_url).status_code, 403)
 
         writer, _created = Role.objects.get_or_create(id=Roles.Writer, defaults={"name": "Writer"})
         membership.role = writer
@@ -436,6 +446,26 @@ class DastTargetBindingAPITests(AISTApiBase):
             ).status_code,
             404,
         )
+
+    def test_launch_options_hide_disabled_or_unavailable_bindings(self):
+        self.client.post(self.bindings_url, self._binding_payload(), format="json")
+        url = reverse("aist_api:project_dast_launch_options", args=[self.project.pk])
+        self.assertEqual(len(self.client.get(url).json()), 1)
+        binding = DastProjectBinding.objects.get(project=self.project, target=self.target)
+        for obj, field in ((binding, "enabled"), (self.target, "is_available"), (self.integration, "is_active")):
+            with self.subTest(field=field):
+                setattr(obj, field, False)
+                obj.save(update_fields=[field])
+                self.assertEqual(self.client.get(url).json(), [])
+                setattr(obj, field, True)
+                obj.save(update_fields=[field])
+
+    def test_launch_options_cannot_read_another_organizations_project(self):
+        self.user.is_superuser = False
+        self.user.save(update_fields=["is_superuser"])
+        self.client.force_login(self.user)
+        url = reverse("aist_api:project_dast_launch_options", args=[self.other_project.pk])
+        self.assertEqual(self.client.get(url).status_code, 404)
 
     @patch("aist.integrations.dast_capability_sync.current_app.send_task")
     def test_manual_capability_sync_is_queued_only_for_ready_integration(self, mock_send_task):

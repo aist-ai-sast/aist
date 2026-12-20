@@ -169,6 +169,39 @@ class DastIntegrationCapabilitySyncAPI(AISTAPIView):
         return Response({"task_id": ticket.task_id}, status=status.HTTP_202_ACCEPTED)
 
 
+class DastLaunchOptionSerializer(serializers.ModelSerializer):
+
+    """Only the selection reference and labels needed to launch or import a prepared target."""
+
+    display_name = serializers.CharField(source="target.display_name", read_only=True)
+    requires_source_repository = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = DastProjectBinding
+        fields = ["id", "display_name", "source_repo_key", "requires_source_repository"]
+        read_only_fields = fields
+
+
+class ProjectDastLaunchOptionsAPI(AISTAPIView):
+
+    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+
+    @extend_schema(
+        tags=[AISTApiTag.INTEGRATIONS],
+        summary="List prepared DAST targets available for launch and import",
+        responses={200: DastLaunchOptionSerializer(many=True)},
+    )
+    def get(self, request, project_id: int):
+        project = self.resolve(pk=project_id)
+        bindings = self.authorized_queryset(resource=DastProjectBinding, action=Action.PRODUCT_READ).filter(
+            project=project,
+            enabled=True,
+            target__is_available=True,
+            target__integration__is_active=True,
+        ).select_related("target").order_by("target__provider_id")
+        return Response(DastLaunchOptionSerializer(bindings, many=True).data)
+
+
 class ProjectDastBindingListCreateAPI(AISTAPIView):
 
     authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)

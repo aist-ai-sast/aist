@@ -6,7 +6,6 @@ import type {
   CalendarView,
   DastRunDetail,
   DastRunSummary,
-  DastTokenBucket,
   Finding,
   FindingFilters,
   FindingTimelineEvent,
@@ -25,6 +24,7 @@ import { fetchJson, normalizeList } from "./api";
 import { type FindingsFilterUrlState, toFindingsApiFilters } from "./findingsFilterUrl";
 import { getRoute } from "./routes";
 import type { IntegrationType } from "./integrationTypes";
+import { normalizeDastRunSummary, type DastRunSummaryApi } from "./dastRun";
 
 type WorkItemLinkApi = {
   id: number;
@@ -151,19 +151,6 @@ type AIFindingResponseApi = {
   created?: string;
 };
 
-type DastRunSummaryApi = {
-  run_id: string;
-  run_type: string | null;
-  coverage_unit: string | null;
-  discovered: number | null;
-  reachable: number | null;
-  analysed: number | null;
-  planned: number | null;
-  beyond_plan: number | null;
-  total_tokens: number | null;
-  model_calls: number | null;
-};
-
 type DastRunDetailApi = DastRunSummaryApi & {
   target_id: string;
   stand_id: string;
@@ -175,11 +162,6 @@ type DastRunDetailApi = DastRunSummaryApi & {
   duration_seconds: number | null;
   analysed_names: string[] | null;
   beyond_plan_names: string[] | null;
-  tokens: DastRunDetail["tokens"];
-  token_by_phase: DastTokenBucket[] | null;
-  token_by_agent_type: DastTokenBucket[] | null;
-  agents: number | null;
-  token_accounting_consistent: boolean | null;
 };
 
 type PipelineSummaryApi = {
@@ -695,26 +677,9 @@ export function usePipelineSummaries(filters: PipelineSummaryFilters) {
   });
 }
 
-function normalizeDastRunSummary(api?: DastRunSummaryApi | null): DastRunSummary | null {
-  if (!api) return null;
-  return {
-    runId: api.run_id,
-    runType: api.run_type,
-    coverageUnit: api.coverage_unit,
-    discovered: api.discovered,
-    reachable: api.reachable,
-    analysed: api.analysed,
-    planned: api.planned,
-    beyondPlan: api.beyond_plan,
-    totalTokens: api.total_tokens,
-    modelCalls: api.model_calls,
-  };
-}
-
 /**
- * Coverage and token usage of the DAST report accepted onto a pipeline, including the analysed
- * inventory. Fetched only when a card is expanded and never refetched: a finished run's report
- * cannot change, and the inventory is too large to carry on the list query.
+ * Coverage and inventory loaded when a pipeline card expands. Successful results remain
+ * fresh; failed requests can be retried.
  */
 export function usePipelineDastRun(pipelineId: string | null) {
   return useQuery({
@@ -737,11 +702,6 @@ export function usePipelineDastRun(pipelineId: string | null) {
         durationSeconds: api.duration_seconds,
         analysedNames: api.analysed_names,
         beyondPlanNames: api.beyond_plan_names,
-        tokens: api.tokens,
-        tokenByPhase: api.token_by_phase,
-        tokenByAgentType: api.token_by_agent_type,
-        agents: api.agents,
-        tokenAccountingConsistent: api.token_accounting_consistent,
       } satisfies DastRunDetail;
     },
     enabled: Boolean(pipelineId),
@@ -810,7 +770,7 @@ export function useWorkItems(findingId?: number) {
       const payload = await fetchJson<{ results?: WorkItemLinkApi[] } | WorkItemLinkApi[]>(
         getRoute("finding_work_items_url", { finding_id: findingId }),
       );
-      const items = Array.isArray(payload) ? payload : (payload.results ?? []);
+      const items = normalizeList(payload);
       return items.map((wi): WorkItemLink => ({
         id: wi.id,
         externalKey: wi.external_key,
@@ -1227,7 +1187,7 @@ export function useProjectIntegrationOverrides(projectId?: number) {
       const payload = await fetchJson<ProjectIntegrationOverride[] | { results?: ProjectIntegrationOverride[] }>(
         getRoute("project_integration_overrides_url", { project_id: projectId }),
       );
-      return Array.isArray(payload) ? payload : (payload.results ?? []);
+      return normalizeList(payload);
     },
     enabled: Boolean(projectId),
   });
@@ -1265,15 +1225,22 @@ export type DastProjectBinding = {
   updated: string;
 };
 
+export type DastLaunchOption = {
+  id: number;
+  display_name: string;
+  source_repo_key: string;
+  requires_source_repository: boolean;
+};
+
 export function useProjectDastBindings(projectId?: number) {
   return useQuery({
     queryKey: ["dast-bindings", projectId],
     queryFn: async () => {
-      if (!projectId) return [] as DastProjectBinding[];
-      const payload = await fetchJson<DastProjectBinding[] | { results?: DastProjectBinding[] }>(
+      if (!projectId) return [] as DastLaunchOption[];
+      const payload = await fetchJson<DastLaunchOption[] | { results?: DastLaunchOption[] }>(
         getRoute("project_dast_bindings_url", { project_id: projectId }),
       );
-      return Array.isArray(payload) ? payload : (payload.results ?? []);
+      return normalizeList(payload);
     },
     enabled: Boolean(projectId),
   });
@@ -1330,17 +1297,17 @@ export function useTaskStatus<T extends TaskStatus>(statusUrl: string | null): {
 
 const PIPELINE_TERMINAL_STATUSES = new Set(["FINISHED", "FINISHED_WITH_WARNINGS"]);
 
+export function isPipelineComplete(pipeline?: Pick<PipelineApi, "status" | "run_task_id">): boolean {
+  return Boolean(pipeline?.status && PIPELINE_TERMINAL_STATUSES.has(pipeline.status) && !pipeline.run_task_id);
+}
+
 /** Polls a pipeline's status (e.g. while a DAST report import runs asynchronously). */
 export function usePipelineStatus(pipelineId: string | null) {
   return useQuery({
     queryKey: ["pipeline-status", pipelineId],
     queryFn: () => fetchJson<PipelineApi>(getRoute("pipeline_detail_url", { pipeline_id: pipelineId! })),
     enabled: Boolean(pipelineId),
-    refetchInterval: (query) => {
-      const s = query.state.data?.status;
-      if (s && PIPELINE_TERMINAL_STATUSES.has(s) && !query.state.data?.run_task_id) return false;
-      return 2000;
-    },
+    refetchInterval: (query) => isPipelineComplete(query.state.data) ? false : 2000,
   });
 }
 
@@ -1352,7 +1319,7 @@ export function useOrgIntegrations(orgId?: number) {
       const payload = await fetchJson<OrgIntegration[] | { results?: OrgIntegration[] }>(
         getRoute("org_integrations_url", { org_id: orgId }),
       );
-      return Array.isArray(payload) ? payload : (payload.results ?? []);
+      return normalizeList(payload);
     },
     enabled: Boolean(orgId),
     // A DAST catalog sync runs in a worker; keep the list fresh until it finishes.

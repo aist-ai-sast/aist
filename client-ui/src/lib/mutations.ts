@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { fetchBlob, fetchJson, postFormData } from "./api";
 import { getRoute } from "./routes";
 import type { IntegrationType } from "./integrationTypes";
+import type { DastRunSummaryApi } from "./dastRun";
 import type { Severity, TicketCreation, WorkItemProviderType } from "../types";
 export type FindingCloseReason = "mitigated" | "false_positive" | "out_of_scope" | "duplicate";
 
@@ -590,17 +591,8 @@ export type ImportPipelinePreview = {
   name: string | null;
   version: string | null;
   actual_source_commit: string | null;
-  /** Coverage and token usage the report carries; null for a report that reported neither. */
-  dast_run?: {
-    coverage_unit: string | null;
-    discovered: number | null;
-    reachable: number | null;
-    analysed: number | null;
-    planned: number | null;
-    beyond_plan: number | null;
-    total_tokens: number | null;
-    model_calls: number | null;
-  } | null;
+  /** Coverage the report carries; null when run metadata is absent. */
+  dast_run?: DastRunSummaryApi | null;
 };
 
 /**

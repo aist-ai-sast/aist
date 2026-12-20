@@ -194,7 +194,7 @@ export type ProductSummary = {
 };
 
 /**
- * Provider-reported coverage and token usage from an accepted DAST report. Every field is
+ * Provider-reported coverage from an accepted DAST report. Every field is
  * optional at the source, so null means "the report did not carry it" — never zero.
  */
 export type DastRunSummary = {
@@ -206,21 +206,6 @@ export type DastRunSummary = {
   analysed: number | null;
   planned: number | null;
   beyondPlan: number | null;
-  totalTokens: number | null;
-  modelCalls: number | null;
-};
-
-export type DastTokenBucket = {
-  key: string;
-  name?: string | null;
-  agents?: number | null;
-  input_tokens?: number | null;
-  output_tokens?: number | null;
-  thinking_tokens?: number | null;
-  cache_creation_tokens?: number | null;
-  cache_read_tokens?: number | null;
-  calls?: number | null;
-  total_tokens: number | null;
 };
 
 export type DastRunDetail = DastRunSummary & {
@@ -234,17 +219,6 @@ export type DastRunDetail = DastRunSummary & {
   durationSeconds: number | null;
   analysedNames: string[] | null;
   beyondPlanNames: string[] | null;
-  tokens: {
-    input_tokens: number | null;
-    output_tokens: number | null;
-    thinking_tokens: number | null;
-    cache_creation_tokens: number | null;
-    cache_read_tokens: number | null;
-  };
-  tokenByPhase: DastTokenBucket[] | null;
-  tokenByAgentType: DastTokenBucket[] | null;
-  agents: number | null;
-  tokenAccountingConsistent: boolean | null;
 };
 
 export type PipelineSummary = {

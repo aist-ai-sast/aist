@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 from django.core.paginator import Page, Paginator
+from django.http import StreamingHttpResponse
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -25,3 +26,11 @@ def page_of(request, items, *, sizes: Sequence[int], default: int, prefix: str =
     if size not in sizes:
         size = default
     return Paginator(items, size).get_page(request.GET.get(f"{prefix}page") or 1)
+
+
+def sse_response(events) -> StreamingHttpResponse:
+    """Stream server-sent ``events`` unbuffered and uncached."""
+    resp = StreamingHttpResponse(events, content_type="text/event-stream; charset=utf-8")
+    resp["Cache-Control"] = "no-cache, no-transform"
+    resp["X-Accel-Buffering"] = "no"
+    return resp

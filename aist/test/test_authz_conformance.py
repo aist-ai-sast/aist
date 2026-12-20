@@ -1,14 +1,4 @@
-"""
-Structural guard — no AIST endpoint may skip the central authorization layer.
-
-Walks the public and administrative AIST URLconfs and asserts every routed view is an
-``AISTAPIView`` subclass carrying a valid ``authz`` declaration. Together with the
-import-time ``__init_subclass__`` check, this makes "add a new endpoint without an
-explicit access decision" impossible to merge.
-
-The migration is complete, so this is a permanent gate rather than a temporary
-expected failure.
-"""
+"""Require every public and administrative API view to use AISTAuthzMixin and a valid authz policy."""
 from __future__ import annotations
 
 from django.test import SimpleTestCase
@@ -26,6 +16,12 @@ _DAST_TENANT_ROUTE_NAMES = frozenset({
     "dast_integration_sync_capabilities",
     "project_dast_binding_list_create",
     "project_dast_binding_detail",
+    "project_dast_launch_options",
+    "pipeline_dast_coverage",
+    "pipeline_dast_run",
+    "pipeline_dast_queue",
+    "pipeline_dast_queue_command",
+    "pipeline_dast_queue_command_outcome",
     "project_dast_target_onboarding",
     "dast_target_onboarding",
     "dast_target_onboarding_command",

@@ -24,12 +24,14 @@ declare global {
 }
 let renderer: string;
 test.beforeAll(async () => {
+  test.setTimeout(120_000);
   const result = await build({
     configFile: false,
     logLevel: "silent",
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
     build: {
       write: false,
+      minify: false,
       lib: {
         entry: fileURLToPath(
           new URL("./fixtures/admin-dast-rendering.ts", import.meta.url),

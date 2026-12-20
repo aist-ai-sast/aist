@@ -181,6 +181,7 @@ class DastQueueAPITests(AISTApiBase):
 
     def setUp(self):
         super().setUp()
+        self.login_as_superuser()
         # The throttle's cache and the queue's own store are different aliases; both carry state
         # from one test into the next.
         cache.clear()
@@ -224,8 +225,8 @@ class DastQueueAPITests(AISTApiBase):
             dast_binding=self.binding,
         )
         DastExecutionState.objects.create(pipeline=self.pipeline, run_id=RUN)
-        self.read_url = reverse("aist_api:pipeline_dast_queue", args=[self.pipeline.id])
-        self.command_url = reverse("aist_api:pipeline_dast_queue_command", args=[self.pipeline.id])
+        self.read_url = reverse("aist_admin_api:pipeline_dast_queue", args=[self.pipeline.id])
+        self.command_url = reverse("aist_admin_api:pipeline_dast_queue_command", args=[self.pipeline.id])
 
     def _patch(self, fake):
         def scoped(*_args, **_kwargs):
@@ -316,8 +317,10 @@ class DastQueueAPITests(AISTApiBase):
         self.assertEqual(self.client.get(self.read_url).json()["unavailable"]["code"], "NO_RUN")
 
     def test_another_tenants_pipeline_is_not_found(self):
+        self.user.is_superuser = False
+        self.user.save(update_fields=["is_superuser"])
         Product_Type_Member.objects.filter(product_type=self.prod_type, user=self.user).delete()
-        self.assertEqual(self.client.get(self.read_url).status_code, 404)
+        self.assertEqual(self.client.get(self.read_url).status_code, 403)
 
     def test_the_worker_stores_what_the_gateway_answered(self):
         fake = FakeGateway()
@@ -513,7 +516,7 @@ class DastQueueAPITests(AISTApiBase):
         with patch("aist.tasks.dast_queue.apply_dast_queue_command.delay"):
             self.client.post(self.command_url, self._command(), format="json")
         outcome_url = reverse(
-            "aist_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
+            "aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
         )
         # Until the worker answers, the page is told to keep waiting rather than that it failed.
         self.assertEqual(self.client.get(outcome_url).json()["state"], "queued")
@@ -644,7 +647,7 @@ class DastQueueAPITests(AISTApiBase):
         # A page collects one answer about twenty times. On a shared budget an operator's own
         # polling would lock them out of the queue they are working.
         outcome_url = reverse(
-            "aist_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
+            "aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
         )
         rates = dict(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"],
                      aist_dast_queue="2/hour", aist_dast_queue_poll="100/hour")
@@ -657,15 +660,13 @@ class DastQueueAPITests(AISTApiBase):
         self.assertEqual(accepted.status_code, 202)
 
     def test_a_command_the_broker_never_took_leaves_no_one_waiting(self):
-        # If the command was never published, nothing will ever answer it. The page is told the
-        # send failed; saying "queued" anyway would leave it collecting an outcome for ten minutes
-        # for a command that does not exist.
+        # A publication failure must not leave the page polling for a receipt that cannot arrive.
         with patch("aist.tasks.dast_queue.apply_dast_queue_command.delay",
                    side_effect=OSError("broker unreachable")):
             response = self.client.post(self.command_url, self._command(), format="json")
         self.assertEqual(response.status_code, 500)
         outcome_url = reverse(
-            "aist_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
+            "aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
         )
         self.assertEqual(self.client.get(outcome_url).json()["state"], "unknown")
 
@@ -682,7 +683,7 @@ class DastQueueAPITests(AISTApiBase):
         with patch("aist.tasks.dast_queue.apply_dast_queue_command.delay"):
             self.client.post(self.command_url, self._command(), format="json")
         outcome_url = reverse(
-            "aist_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
+            "aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
         )
         body = self.client.get(outcome_url).json()
         self.assertEqual(body["state"], "done")
@@ -700,7 +701,7 @@ class DastQueueAPITests(AISTApiBase):
                 expected_revision=7, actor=self.user.username,
             )
         outcome_url = reverse(
-            "aist_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, awkward],
+            "aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, awkward],
         )
         body = self.client.get(outcome_url).json()
         self.assertEqual(body["state"], "done")
@@ -721,7 +722,7 @@ class DastQueueAPITests(AISTApiBase):
             read = self.client.get(self.read_url)
             command = self.client.post(self.command_url, self._command(), format="json")
             outcome = self.client.get(reverse(
-                "aist_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
+                "aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
             ))
         self.assertEqual(read.status_code, 200)
         self.assertTrue(read.json()["available"])
@@ -740,7 +741,7 @@ class DastQueueAPITests(AISTApiBase):
                 expected_revision=7, actor=self.user.username,
             )
         outcome_url = reverse(
-            "aist_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-9"],
+            "aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-9"],
         )
         body = self.client.get(outcome_url).json()
         self.assertFalse(body["accepted"])
@@ -758,7 +759,7 @@ class DastQueueAPITests(AISTApiBase):
                 expected_revision=7, actor="another.operator",
             )
         outcome_url = reverse(
-            "aist_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-shared"],
+            "aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-shared"],
         )
         body = self.client.get(outcome_url).json()
         self.assertEqual(body["state"], "unknown")

@@ -70,8 +70,8 @@ jobs:
         env:
           DJANGO_VERSION: ${{ matrix.os }}
 
-      # Same budget, same reason: this run finished ten seconds inside the old cap on the
-      # slowest runner of the same commit.
+      # The entrypoint runs AIST classes in four isolated database workers. Retain the
+      # cap for slow runners and print the slowest tests to expose future regressions.
       - name: AIST tests
         if: matrix.suite == 'aist'
         timeout-minutes: 40

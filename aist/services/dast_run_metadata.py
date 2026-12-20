@@ -1,8 +1,10 @@
-"""Public read view over the persisted DAST run metadata."""
+"""Client coverage and administrative diagnostics over persisted DAST run metadata."""
 
 from __future__ import annotations
 
 from typing import Any
+
+from rest_framework import serializers
 
 from aist.integrations.dast_report import TOKEN_JOB_BUCKETS
 from aist.models import AISTPipeline, DastRunMetadata
@@ -93,29 +95,83 @@ def _economy_view(economy: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
-def _summary(row: DastRunMetadata) -> dict[str, Any]:
-    return {
-        "run_id": row.run_id,
-        "run_type": row.run_type,
-        "coverage_unit": row.coverage_unit,
-        "discovered": row.discovered,
-        "reachable": row.reachable,
-        "analysed": row.analysed,
-        "planned": row.planned,
-        "beyond_plan": _beyond_plan(row),
-        "total_tokens": _sum_reported([getattr(row, column) for column in _TOKEN_TOTAL_COLUMNS]),
-        "model_calls": row.model_calls,
-        "delivery_quality": row.delivery_quality,
-        "audit_state": row.audit_state,
-        "findings_complete": row.findings_complete,
-        "source_verified": row.source_verified,
-    }
+class _RunSummarySerializer(serializers.ModelSerializer):
+    beyond_plan = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DastRunMetadata
+        fields = (
+            "run_id", "run_type", "coverage_unit", "discovered", "reachable", "analysed", "planned",
+            "beyond_plan", "delivery_quality", "audit_state", "findings_complete", "source_verified",
+        )
+        read_only_fields = fields
+
+    def get_beyond_plan(self, row):
+        return _beyond_plan(row)
+
+
+class _RunCoverageSerializer(_RunSummarySerializer):
+    duration_seconds = serializers.SerializerMethodField()
+    scan_started = serializers.DateTimeField(format=None, read_only=True)
+    scan_finished = serializers.DateTimeField(format=None, read_only=True)
+
+    class Meta(_RunSummarySerializer.Meta):
+        fields = (*_RunSummarySerializer.Meta.fields,
+                  "target_id", "stand_id", "product_family", "tier", "target_host", "scan_started",
+                  "scan_finished", "duration_seconds", "analysed_names", "beyond_plan_names")
+        read_only_fields = fields
+
+    def get_duration_seconds(self, row):
+        return _duration_seconds(row)
+
+
+class _TokenCountersSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DastRunMetadata
+        fields = _TOKEN_COUNTER_COLUMNS
+        read_only_fields = fields
+
+
+class _RunDetailSerializer(_RunCoverageSerializer):
+    total_tokens = serializers.SerializerMethodField()
+    tokens = _TokenCountersSerializer(source="*", read_only=True)
+    token_by_phase = serializers.SerializerMethodField()
+    token_by_agent_type = serializers.SerializerMethodField()
+    token_by_job = serializers.SerializerMethodField()
+    economy = serializers.SerializerMethodField()
+    agents = serializers.SerializerMethodField()
+
+    class Meta(_RunCoverageSerializer.Meta):
+        fields = (*_RunCoverageSerializer.Meta.fields,
+                  "total_tokens", "model_calls", "tokens", "token_by_phase", "token_by_agent_type",
+                  "token_by_job", "economy", "agents", "token_accounting_consistent", "operator_actions_persisted",
+                  "operator_actions", "operator_actions_total", "operator_actions_truncated", "excluded_findings",
+                  "excluded_findings_total", "excluded_findings_truncated")
+        read_only_fields = fields
+
+    def get_total_tokens(self, row):
+        return _sum_reported([getattr(row, column) for column in _TOKEN_TOTAL_COLUMNS])
+
+    def get_token_by_phase(self, row):
+        return _buckets_view(row.token_by_phase)
+
+    def get_token_by_agent_type(self, row):
+        return _buckets_view(row.token_by_agent_type)
+
+    def get_token_by_job(self, row):
+        return _jobs_view(row.token_by_job)
+
+    def get_economy(self, row):
+        return _economy_view(row.token_economy)
+
+    def get_agents(self, row):
+        return _agents_total(row.token_by_agent_type)
 
 
 def dast_run_summary(pipeline: AISTPipeline) -> dict[str, Any] | None:
-    """Counters only — cheap enough to carry on every row of the pipeline list."""
+    """Compact run identity, coverage and quality for pipeline lists."""
     row = _row(pipeline)
-    return None if row is None else _summary(row)
+    return None if row is None else _RunSummarySerializer(row).data
 
 
 def reported_dast_run_preview(metadata) -> dict[str, Any] | None:
@@ -127,38 +183,16 @@ def reported_dast_run_preview(metadata) -> dict[str, Any] | None:
     """
     if metadata is None:
         return None
-    return _summary(DastRunMetadata.objects.build_from_report(metadata))
+    return _RunSummarySerializer(DastRunMetadata.objects.build_from_report(metadata)).data
+
+
+def dast_run_coverage(pipeline: AISTPipeline) -> dict[str, Any] | None:
+    """Client-visible run context and coverage, without accounting or operator diagnostics."""
+    row = _row(pipeline)
+    return None if row is None else _RunCoverageSerializer(row).data
 
 
 def dast_run_detail(pipeline: AISTPipeline) -> dict[str, Any] | None:
-    """Everything the expanded pipeline card renders, including the analysed inventory."""
+    """Administrative run details, including token accounting and operator diagnostics."""
     row = _row(pipeline)
-    if row is None:
-        return None
-    return {
-        **_summary(row),
-        "target_id": row.target_id,
-        "stand_id": row.stand_id,
-        "product_family": row.product_family,
-        "tier": row.tier,
-        "target_host": row.target_host,
-        "scan_started": row.scan_started,
-        "scan_finished": row.scan_finished,
-        "duration_seconds": _duration_seconds(row),
-        "analysed_names": row.analysed_names,
-        "beyond_plan_names": row.beyond_plan_names,
-        "tokens": {column: getattr(row, column) for column in _TOKEN_COUNTER_COLUMNS},
-        "token_by_phase": _buckets_view(row.token_by_phase),
-        "token_by_agent_type": _buckets_view(row.token_by_agent_type),
-        "token_by_job": _jobs_view(row.token_by_job),
-        "economy": _economy_view(row.token_economy),
-        "agents": _agents_total(row.token_by_agent_type),
-        "token_accounting_consistent": row.token_accounting_consistent,
-        "operator_actions_persisted": row.operator_actions_persisted,
-        "operator_actions": row.operator_actions,
-        "operator_actions_total": row.operator_actions_total,
-        "operator_actions_truncated": row.operator_actions_truncated,
-        "excluded_findings": row.excluded_findings,
-        "excluded_findings_total": row.excluded_findings_total,
-        "excluded_findings_truncated": row.excluded_findings_truncated,
-    }
+    return None if row is None else _RunDetailSerializer(row).data

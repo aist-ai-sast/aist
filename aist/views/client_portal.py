@@ -89,7 +89,7 @@ def _build_routes() -> dict[str, Any]:
             "pipeline_id",
         ),
         "pipeline_dast_run_url": _replace_str_placeholder(
-            reverse("aist_api:pipeline_dast_run", kwargs={"pipeline_id": "PIPELINE_ID"}),
+            reverse("aist_api:pipeline_dast_coverage", kwargs={"pipeline_id": "PIPELINE_ID"}),
             "PIPELINE_ID",
             "pipeline_id",
         ),
@@ -172,7 +172,7 @@ def _build_routes() -> dict[str, Any]:
             "integration_id",
         ),
         "project_dast_bindings_url": _replace_int_placeholder(
-            reverse("aist_api:project_dast_binding_list_create", kwargs={"project_id": 0}),
+            reverse("aist_api:project_dast_launch_options", kwargs={"project_id": 0}),
             "project_id",
         ),
         "project_launch_configs_url": _replace_int_placeholder(

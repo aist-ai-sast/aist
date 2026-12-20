@@ -36,6 +36,7 @@ from aist.queries import (
 )
 from aist.services.ai_triage import resolve_triage_type
 from aist.services.dast_queue import queue_is_addressable
+from aist.services.dast_run_metadata import dast_run_detail
 from aist.services.pipeline_actions import ActionRunRefusedError, request_action_run
 from aist.services.pipeline_lifecycle import (
     PipelineTransitionError,
@@ -449,7 +450,7 @@ def pipeline_list(request):
 @login_required
 @vary_on_headers("HX-Request")
 def pipeline_detail(request, pipeline_id: str):
-    """Display the status and logs for a pipeline. Adds actions (Stop/Delete) and connects SSE client to stream logs."""
+    """Display pipeline status, actions, administrative DAST details and polled logs."""
     pipeline = get_object_or_404(
         get_authorized_aist_pipelines(Permissions.Product_View, user=request.user),
         id=pipeline_id,
@@ -472,6 +473,7 @@ def pipeline_detail(request, pipeline_id: str):
             # Whether this pipeline names a DAST run at all. What the queue then shows -- including
             # whether the run is over and may no longer be commanded -- is the gateway's answer.
             "dast_queue_addressable": queue_is_addressable(pipeline),
+            "dast_run": dast_run_detail(pipeline),
             "ordering_param": ORDERING_PARAM,
         },
     )

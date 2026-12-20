@@ -500,7 +500,7 @@ class DastImportPreviewRunMetadataTests(PipelineImportAPITests):
         self.assertEqual(response.status_code, 200, response.content)
         return response.data
 
-    def test_preview_reports_the_coverage_and_spend_the_report_carries(self):
+    def test_preview_reports_coverage_without_administrative_token_usage(self):
         data = self._preview(
             _report_payload(run_metadata={"coverage": self.COVERAGE, "token_usage": self.TOKEN_USAGE}),
         )
@@ -510,15 +510,15 @@ class DastImportPreviewRunMetadataTests(PipelineImportAPITests):
         self.assertEqual(run["analysed"], 38)
         self.assertEqual(run["reachable"], 176)
         self.assertEqual(run["beyond_plan"], 1)
-        self.assertEqual(run["model_calls"], 1117)
-        self.assertEqual(run["total_tokens"], 2234 + 951808 + 2578204 + 90024238)
+        self.assertNotIn("model_calls", run)
+        self.assertNotIn("total_tokens", run)
 
     def test_preview_of_a_report_without_the_blocks_reports_no_counters(self):
         run = self._preview(_report_payload())["dast_run"]
 
         self.assertEqual(run["run_id"], "run-123")
         self.assertIsNone(run["analysed"])
-        self.assertIsNone(run["total_tokens"])
+        self.assertNotIn("total_tokens", run)
 
 
 class DastPerimeterImportTests(TestCase):

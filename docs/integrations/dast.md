@@ -158,10 +158,12 @@ are handled.
 
 Target onboarding is available only in the project editor at
 `/aist-admin/aist/projects/`, on the **DAST** tab. Conversations, attachments,
-proposal approval, catalog access and binding mutations use `/aist-admin/api/v2/aist/`
-behind the existing administrative guard. The client portal has no onboarding
-controls or mutation routes; its existing binding list remains read-only for scan
-selection.
+proposal approval, catalog access and full binding reads and mutations use
+`/aist-admin/api/v2/aist/` behind the administrative guard. The client portal selects
+prepared targets through `/api/v2/aist/projects/<id>/dast-launch-options/`. Each
+option carries only its selection id, display name, source repository and whether
+a source repository is required. Provider schemas, defaults and binding parameters
+remain administrative data.
 
 Target onboarding uses the existing Django → PostgreSQL → Celery → DAST gateway
 path. It does not create a pipeline or run an AI session inside AIST. All outbound
@@ -323,7 +325,9 @@ request and admission checks.
 
 While a DAST run exists, the work it still owes can be read — and, with the
 right gateway permission, steered — from the administrative AIST pipeline page
-(superusers only). It lists the job currently holding a claim, the jobs waiting
+(superusers only). Queue reads, commands and command outcomes also live under
+`/aist-admin/api/v2/aist/`; scoped personal access tokens cannot access them.
+It lists the job currently holding a claim, the jobs waiting
 behind it, the results the run has yet to record, any operator hold, and the
 leads the run declined to admit.
 
@@ -614,18 +618,22 @@ cannot replace a report already finalized on a pipeline.
 
 Besides its findings, a report may describe the run that produced them. AIST
 stores accepted metadata against the pipeline for autonomous runs and operator
-uploads alike. The import preview and pipeline list show headline counters; the
-pipeline detail API carries the full accepted inventory and diagnostics.
+uploads alike. The import preview and pipeline list show coverage counters. The
+client `dast-coverage` API carries run context and the accepted inventory. Token
+accounting and operator diagnostics are available only through the administrative
+`/aist-admin/api/v2/aist/pipelines/<id>/dast-run/` API. The administrative pipeline
+page displays accepted-report token counters and phase/agent breakdowns, including
+for manually imported reports.
 
 | Report data | Stored and exposed by AIST |
 |---|---|
 | Run identity and context: target, run, stand, descriptors, and timestamps | Stored with the pipeline; identity is also used for binding and delivery checks, while context is returned by the detail API |
 | Coverage counts and analysed/beyond-plan names | Headline counts appear in the preview and pipeline list; names and derived duration/overshoot appear in the detail API |
-| Agent token totals and per-phase/per-agent breakdowns | Headline total appears in the preview and list; breakdowns appear in the detail API. Thinking tokens remain separate because the provider already includes them in output |
+| Agent token totals and per-phase/per-agent breakdowns | Stored and displayed in the administrative pipeline page and returned only by the administrative detail API. Client summaries and import previews omit accounting. Thinking tokens remain separate because the provider already includes them in output |
 | Per-job token breakdown (`by_job`): each job's purpose, contract, phase, status, checks, attempt counts, and the tokens of its sessions, charged to three attempt buckets by how the job's ledger answered each attempt: `accepted`, `running` for an attempt the job still held when the report was written, and `discarded` for every other answer | Stored as one entry per job, identified by its job id, and returned by the detail API with a total for each attempt bucket. It is a separate cut of the spend and is not compared against the run total. An absent field, an empty label, and an empty attempt bucket are omitted; an empty check list is kept, because it means the job ran no checks. A job entry that AIST cannot read withholds the whole per-job breakdown: a value of the wrong type, including an empty value of another type, a negative count, an empty check name, an attempt bucket that carries a phase `name` or an `agents` count, or an attempt bucket with no token counter AIST reads. The totals, the other breakdowns, and the findings are unaffected |
 | Provider `economy`: tokens per check, total tokens, checks, commands, waits, artifact reads, and contract reads | Recognized non-negative counters are stored as provider measurements without AIST recomputation. The detail API returns the stored `tokens` counter under the unambiguous name `total_tokens` |
 | Delivery quality, audit state, and finding completeness | Stored with the pipeline and returned by the summary and detail APIs |
-| Operator actions and excluded-finding diagnostics | Stored with the pipeline and returned by the detail API. An exclusion normally carries equal `finding_ref` and `check_id`; `CHECK_PROVENANCE_INVALID` may be identity-free when the producer could not establish that identity safely |
+| Operator actions and excluded-finding diagnostics | Stored with the pipeline and returned by the administrative detail API. An exclusion normally carries equal `finding_ref` and `check_id`; `CHECK_PROVENANCE_INVALID` may be identity-free when the producer could not establish that identity safely |
 
 Coverage may use a provider-defined unit such as an endpoint. A run can analyse
 more than it planned, so a planned figure below the analysed figure is a normal
@@ -636,8 +644,9 @@ descriptions themselves. Absence, an empty string, and a value AIST cannot
 interpret all become an absent value in the corresponding metadata column; none
 of them prevents finding import. A derived number — a total, a duration, or a
 beyond-plan count — is withheld unless everything it needs was understood.
-Empty strings, lists, and objects therefore have the same stored meaning as an
-omitted value: `NULL`.
+Empty strings, lists, and objects in optional descriptive blocks have the same
+stored meaning as an omitted value: `NULL`. Within a per-job breakdown, an empty
+`checks` list is preserved because it records that the job ran no checks.
 
 These figures are the provider's account of its own run. AIST stores them and
 shows where they disagree with themselves; it does not re-measure them. The

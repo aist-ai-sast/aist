@@ -11,11 +11,12 @@ and the path resolution in ``get_pipeline_bridge_log_path``.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.urls import reverse
 
@@ -100,6 +101,70 @@ class PipelineLogsFullMergeTests(AISTApiBase):
         )
         self.assertEqual(resp.status_code, 200)
         return resp.content.decode("utf-8")
+
+    def test_redis_stream_filters_backlog_and_keeps_live_message_fallbacks(self):
+        redis = MagicMock()
+        redis.xrevrange.return_value = [
+            ("3-0", {"pipeline_id": "other-pipeline", "message": "foreign message"}),
+            ("2-0", {"pipeline_id": self.pipeline.id, "message": "second", "level": "INFO"}),
+            ("1-0", {"pipeline_id": self.pipeline.id, "message": "first"}),
+        ]
+        pubsub = redis.pubsub.return_value
+        pubsub.listen.return_value = iter([
+            {"type": "subscribe", "data": 1},
+            {"type": "message", "data": '{"level":"INFO","message":"live"}'},
+            {"type": "message", "data": "raw log line"},
+        ])
+        with patch("aist.services.pipeline_logs.get_redis", return_value=redis):
+            response = self.client.get(reverse("aist_api:pipeline_logs_stream_redis", args=[self.pipeline.id]))
+            self.assertEqual(response.status_code, 200)
+            body = b"".join(response.streaming_content).decode()
+        self.assertNotIn("foreign message", body)
+        self.assertLess(body.index("first"), body.index("second"))
+        self.assertIn("data: INFO live\n\n", body)
+        self.assertIn("data: raw log line\n\n", body)
+        pubsub.close.assert_called_once()
+
+    def test_file_stream_preserves_multiline_log_events(self):
+        for newline in ("\n", "\r\n", "\r"):
+            with self.subTest(newline=repr(newline)):
+                self._write_both(newline.join(["Traceback", "  File fixture.py", "", "ValueError", ""]), "")
+                response = self.client.get(reverse("aist_api:pipeline_logs_stream", args=[self.pipeline.id]))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(b"".join(response.streaming_content), (
+                    b"data: Traceback\ndata:   File fixture.py\ndata: \ndata: ValueError\ndata: \n\n"
+                    b"event: done\ndata: FINISHED\n\n"
+                ))
+
+    def test_redis_stream_preserves_multiline_backlog_and_live_events(self):
+        for newline in ("\n", "\r\n", "\r"):
+            with self.subTest(newline=repr(newline)):
+                message = newline.join(["Traceback", "  File fixture.py", "", "ValueError", ""])
+                redis = MagicMock()
+                redis.xrevrange.return_value = [("1-0", {"pipeline_id": self.pipeline.id, "message": message})]
+                redis.pubsub.return_value.listen.return_value = iter([
+                    {"type": "message", "data": json.dumps({"message": message})},
+                ])
+                with patch("aist.services.pipeline_logs.get_redis", return_value=redis):
+                    response = self.client.get(reverse("aist_api:pipeline_logs_stream_redis", args=[self.pipeline.id]))
+                    self.assertEqual(response.status_code, 200)
+                    body = b"".join(response.streaming_content)
+                event = b"data: Traceback\ndata:   File fixture.py\ndata: \ndata: ValueError\ndata: \n\n"
+                self.assertEqual(body, event + b": connected\n\n" + event)
+
+    def test_file_stream_polls_both_sources_without_repeating_old_lines(self):
+        self.pipeline.status = AISTStatus.EXECUTING
+        self.pipeline.save(update_fields=["status"])
+        self._write_both("first\n", "")
+        response = self.client.get(reverse("aist_api:pipeline_logs_stream", args=[self.pipeline.id]))
+        events = iter(response.streaming_content)
+        self.assertEqual(next(events), b"data: first\ndata: \n\n")
+        self._write_both("first\nsecond\n", "bridge result\n")
+        self.pipeline.status = AISTStatus.FINISHED
+        self.pipeline.save(update_fields=["status"])
+        with patch("aist.services.pipeline_logs.time.sleep"):
+            remaining = list(events)
+        self.assertEqual(remaining, [b"data: second\ndata: [bridge] bridge result\n\n", b"event: done\ndata: FINISHED\n\n"])
 
     def test_merges_in_timestamp_order(self):
         self._write_both(

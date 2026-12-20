@@ -47,29 +47,30 @@ class AdmissibleStoredLaunchSettingsMigrationTests(HistoricalMigrationTestCase):
             params={"analyzers": ["semgrep"], "time_class_level": "fast"},
         ).id
 
-    def test_every_stored_profile_can_be_saved_again_and_reads_as_before(self):
-        AISTProject = self.apps.get_model("aist", "AISTProject")
+    def test_upgrade_preserves_profile_and_launch_behavior(self):
+        with self.subTest(case="every_stored_profile_can_be_saved_again_and_reads_as_before"):
+            AISTProject = self.apps.get_model("aist", "AISTProject")
 
-        for label, stored in STORED_PROFILES.items():
-            with self.subTest(label):
-                migrated = AISTProject.objects.get(pk=self.project_ids[label]).profile
+            for label, stored in STORED_PROFILES.items():
+                with self.subTest(label):
+                    migrated = AISTProject.objects.get(pk=self.project_ids[label]).profile
 
-                ProjectProfile.validate_dict(migrated)
-                self.assertEqual(ProjectProfile.from_dict(migrated), ProjectProfile.from_dict(stored))
+                    ProjectProfile.validate_dict(migrated)
+                    self.assertEqual(ProjectProfile.from_dict(migrated), ProjectProfile.from_dict(stored))
 
-    def test_a_valid_profile_is_untouched(self):
-        AISTProject = self.apps.get_model("aist", "AISTProject")
+        with self.subTest(case="a_valid_profile_is_untouched"):
+            AISTProject = self.apps.get_model("aist", "AISTProject")
 
-        self.assertEqual(
-            AISTProject.objects.get(pk=self.project_ids["already valid"]).profile,
-            STORED_PROFILES["already valid"],
-        )
+            self.assertEqual(
+                AISTProject.objects.get(pk=self.project_ids["already valid"]).profile,
+                STORED_PROFILES["already valid"],
+            )
 
-    def test_a_launch_config_with_an_unknown_time_class_runs_slow_as_before(self):
-        AISTProjectLaunchConfig = self.apps.get_model("aist", "AISTProjectLaunchConfig")
+        with self.subTest(case="a_launch_config_with_an_unknown_time_class_runs_slow_as_before"):
+            AISTProjectLaunchConfig = self.apps.get_model("aist", "AISTProjectLaunchConfig")
 
-        legacy = AISTProjectLaunchConfig.objects.get(pk=self.legacy_config_id).params
-        fast = AISTProjectLaunchConfig.objects.get(pk=self.fast_config_id).params
+            legacy = AISTProjectLaunchConfig.objects.get(pk=self.legacy_config_id).params
+            fast = AISTProjectLaunchConfig.objects.get(pk=self.fast_config_id).params
 
-        self.assertEqual(legacy, {"analyzers": ["semgrep"], "time_class_level": "slow"})
-        self.assertEqual(fast["time_class_level"], "fast")
+            self.assertEqual(legacy, {"analyzers": ["semgrep"], "time_class_level": "slow"})
+            self.assertEqual(fast["time_class_level"], "fast")

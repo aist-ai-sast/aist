@@ -160,7 +160,7 @@ for (const width of [1440, 390]) {
     const header = await queue.locator(".wb-header").boundingBox();
     const notice = await metricsNotice.boundingBox();
     expect(notice!.y - header!.y - header!.height).toBeGreaterThanOrEqual(12);
-    await queue.screenshot({ path: `/workspace/.sdlc/work/ui-dast-review/queue-notices-after-${width}.png` });
+    await queue.screenshot({ path: test.info().outputPath(`queue-notices-after-${width}.png`) });
 
     payload.page.dropped_rows = 2;
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
@@ -201,7 +201,7 @@ for (const width of [1440, 390]) {
         document.documentElement.clientWidth,
     );
     await page.locator("#dast-queue").screenshot({
-      path: `/workspace/.sdlc/work/ui-dast-review/production-queue-${width}.png`,
+      path: test.info().outputPath(`production-queue-${width}.png`),
     });
     expect(overflow).toBeLessThanOrEqual(1);
   });
@@ -431,7 +431,7 @@ for (const status of providerStatuses) {
       .locator("td")
       .nth(1)
       .screenshot({
-        path: `/workspace/.sdlc/work/ui-dast-review/production-state-${status.id}.png`,
+        path: test.info().outputPath(`production-state-${status.id}.png`),
       });
     await row
       .getByRole("button", { name: "Details for first", exact: true })

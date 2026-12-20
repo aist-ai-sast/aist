@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { installPopoverTestEnv } from "../lib/testPopoverEnv";
@@ -15,24 +15,32 @@ const importMutateAsync = vi.fn();
 let validatePending = false;
 let importPending = false;
 let pipelineStatus: { status: string; run_task_id: string | null } | undefined;
+let canOperate = true;
+let bindingsError: Error | null = null;
+const refetchBindings = vi.fn();
 let projectBindings = [
   {
     id: 11,
     project: 1,
-    target: { display_name: "Cloud app", launch_requirements: ["repository-trigger"] },
+    display_name: "Cloud app",
+    requires_source_repository: true,
     source_repo_key: "backend",
     enabled: true,
   },
 ];
 
-vi.mock("../lib/queries", () => ({
+vi.mock("../lib/queries", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../lib/queries")>(),
   useProjects: () => ({
     data: [
-      { id: 1, productId: 1, name: "cloud_portal", organizationId: 1, organizationName: "Acme" },
-      { id: 2, productId: 2, name: "other-project", organizationId: 1, organizationName: "Acme" },
+      { id: 1, productId: 1, name: "cloud_portal", organizationId: 1, organizationName: "Acme", canOperate },
+      { id: 2, productId: 2, name: "other-project", organizationId: 1, organizationName: "Acme", canOperate: false },
     ],
   }),
-  useProjectDastBindings: () => ({ data: projectBindings, isLoading: false }),
+  useProjectDastBindings: () => ({
+    data: projectBindings, isLoading: false, isError: Boolean(bindingsError), error: bindingsError,
+    refetch: refetchBindings,
+  }),
   usePipelineStatus: () => ({ data: pipelineStatus }),
 }));
 
@@ -76,11 +84,14 @@ describe("ImportPipelineDialog", () => {
     validatePending = false;
     importPending = false;
     pipelineStatus = undefined;
+    canOperate = true;
+    bindingsError = null;
     projectBindings = [
       {
         id: 11,
         project: 1,
-        target: { display_name: "Cloud app", launch_requirements: ["repository-trigger"] },
+        display_name: "Cloud app",
+        requires_source_repository: true,
         source_repo_key: "backend",
         enabled: true,
       },
@@ -91,6 +102,94 @@ describe("ImportPipelineDialog", () => {
     cleanup();
   });
 
+  it("offers only projects the user may operate", () => {
+    render(<ImportPipelineDialog open onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: PROJECT_FIELD }));
+    expect(screen.getByRole("option", { name: "cloud_portal" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "other-project" })).not.toBeInTheDocument();
+  });
+
+  it("removes the import action if project-operation access is revoked after validation", async () => {
+    validateMutateAsync.mockResolvedValue({
+      findings_count: 1, severity_breakdown: { High: 1 }, name: "DAST", version: null,
+      actual_source_commit: "aaa",
+    });
+    const view = render(<ImportPipelineDialog open onClose={vi.fn()} />);
+    await selectProjectAndUploadFile();
+    expect(screen.getByRole("button", { name: "Create pipeline" })).toBeEnabled();
+    canOperate = false;
+    view.rerender(<ImportPipelineDialog open onClose={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Create pipeline" })).not.toBeInTheDocument();
+    expect(importMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("offers retry when target loading fails instead of claiming no targets are configured", () => {
+    projectBindings = [];
+    bindingsError = new Error("network unavailable");
+    render(<ImportPipelineDialog open onClose={vi.fn()} />);
+    pickOption(PROJECT_FIELD, "cloud_portal");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load DAST targets");
+    expect(screen.queryByText(/no available DAST target/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry loading targets" }));
+    expect(refetchBindings).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: /drop a report file here/i })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("blocks a validated import while targets cannot be loaded and recovers after retry", async () => {
+    validateMutateAsync.mockResolvedValue({
+      findings_count: 1, severity_breakdown: { High: 1 }, name: "DAST", version: null,
+      actual_source_commit: "aaa",
+    });
+    importMutateAsync.mockResolvedValue({ pipeline_id: "import-recovered", run_task_id: "task-1" });
+    const view = render(<ImportPipelineDialog open onClose={vi.fn()} />);
+    await selectProjectAndUploadFile();
+
+    bindingsError = new Error("network unavailable");
+    view.rerender(<ImportPipelineDialog open onClose={vi.fn()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load DAST targets");
+    const create = screen.getByRole("button", { name: "Create pipeline" });
+    expect(create).toBeDisabled();
+    fireEvent.click(create);
+    expect(importMutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry loading targets" }));
+    expect(refetchBindings).toHaveBeenCalledOnce();
+
+    bindingsError = null;
+    view.rerender(<ImportPipelineDialog open onClose={vi.fn()} />);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create pipeline" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Create pipeline" }));
+    await waitFor(() => expect(importMutateAsync).toHaveBeenCalledOnce());
+    expect(importMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ projectId: 1, bindingId: 11 }));
+    expect(validateMutateAsync).toHaveBeenCalledOnce();
+  });
+
+  it("requires a new selection and validation when the validated target disappears", async () => {
+    validateMutateAsync.mockResolvedValue({
+      findings_count: 1, severity_breakdown: { High: 1 }, name: "DAST", version: null,
+      actual_source_commit: "aaa",
+    });
+    const view = render(<ImportPipelineDialog open onClose={vi.fn()} />);
+    await selectProjectAndUploadFile();
+
+    projectBindings = [{ ...projectBindings[0], id: 12, display_name: "Replacement app" }];
+    view.rerender(<ImportPipelineDialog open onClose={vi.fn()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/selected DAST target is no longer available/i);
+    expect(screen.getByRole("button", { name: "Create pipeline" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Create pipeline" }));
+    expect(importMutateAsync).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose another target" }));
+    expect(screen.queryByRole("button", { name: "Create pipeline" })).not.toBeInTheDocument();
+    pickOption(DAST_FIELD, "Replacement app · backend");
+    expect(validateMutateAsync).toHaveBeenCalledOnce();
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [reportFile()] } });
+    await waitFor(() => expect(validateMutateAsync).toHaveBeenCalledTimes(2));
+    expect(validateMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ bindingId: 12 }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create pipeline" })).toBeEnabled());
+  });
+
   it("previews both destinations and explains a fallback before import", async () => {
     validateMutateAsync.mockResolvedValue({
       findings_count: 72,
@@ -98,6 +197,10 @@ describe("ImportPipelineDialog", () => {
       name: "DAST",
       version: null,
       actual_source_commit: "aaa",
+      dast_run: {
+        coverage_unit: "endpoint", analysed: 38, reachable: 176, beyond_plan: 1,
+        total_tokens: 93_556_484, model_calls: 1_117,
+      },
       sections: [
         { repository: "nx", findings_count: 54, project_id: 1, project_name: "NX project",
           actual_source_commit: "aaa", fallback_reason: null },
@@ -114,6 +217,40 @@ describe("ImportPipelineDialog", () => {
     expect(screen.getByText("54 findings · aaa")).toBeInTheDocument();
     expect(screen.getByText("16 findings · bbb")).toBeInTheDocument();
     expect(screen.getByText(/no enabled binding matches this repository/)).toBeInTheDocument();
+    expect(screen.getByText("38 / 176 endpoints analysed")).toBeInTheDocument();
+    expect(screen.queryByText(/tokens|1,117 calls/i)).not.toBeInTheDocument();
+    expect(importMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { analysed: null, expected: "2 beyond plan", absent: "units analysed" },
+    { analysed: 4, expected: "4 / 10 units analysed", absent: "targets analysed" },
+  ])("uses the same coverage rules as the pipeline list: $expected", async ({ analysed, expected, absent }) => {
+    validateMutateAsync.mockResolvedValue({
+      findings_count: 1, severity_breakdown: { High: 1 }, name: "DAST", version: null, actual_source_commit: "aaa",
+      dast_run: { run_id: "preview-fixture", run_type: null, coverage_unit: null, discovered: 20,
+        reachable: 10, analysed, planned: 2, beyond_plan: 2 },
+    });
+    render(<ImportPipelineDialog open onClose={vi.fn()} />);
+    await selectProjectAndUploadFile();
+    expect(screen.getByText(expected)).toBeInTheDocument();
+    expect(screen.queryByText(absent, { exact: false })).not.toBeInTheDocument();
+    expect(screen.getByText("2 beyond plan")).toBeInTheDocument();
+  });
+
+  it("ignores validation that completes after the selected target changes", async () => {
+    let complete!: (value: unknown) => void;
+    validateMutateAsync.mockReturnValue(new Promise((resolve) => { complete = resolve; }));
+    projectBindings.push({ ...projectBindings[0], id: 12, display_name: "Replacement app" });
+    render(<ImportPipelineDialog open onClose={vi.fn()} />);
+    pickOption(PROJECT_FIELD, "cloud_portal");
+    pickOption(DAST_FIELD, "Cloud app · backend");
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [reportFile()] } });
+    await waitFor(() => expect(validateMutateAsync).toHaveBeenCalledOnce());
+    pickOption(DAST_FIELD, "Replacement app · backend");
+    await act(async () => complete({ findings_count: 1, severity_breakdown: { High: 1 }, name: "Stale report", actual_source_commit: "aaa" }));
+    expect(screen.queryByText("Stale report")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create pipeline" })).not.toBeInTheDocument();
     expect(importMutateAsync).not.toHaveBeenCalled();
   });
 
@@ -217,7 +354,8 @@ describe("ImportPipelineDialog", () => {
       {
         id: 12,
         project: 1,
-        target: { display_name: "External perimeter", launch_requirements: [] },
+        display_name: "External perimeter",
+        requires_source_repository: false,
         source_repo_key: "",
         enabled: true,
       },
@@ -346,7 +484,8 @@ describe("ImportPipelineDialog", () => {
 
     pickOption(PROJECT_FIELD, "cloud_portal");
 
-    expect(screen.getByText(/no enabled DAST target binding/i)).toBeInTheDocument();
+    expect(screen.getByText(/no available DAST target/i)).toBeInTheDocument();
+    expect(screen.getByText(/Ask a platform administrator/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: DAST_FIELD })).toBeDisabled();
     expect(screen.getByRole("button", { name: /drop a report file here/i })).toHaveAttribute("aria-disabled", "true");
   });

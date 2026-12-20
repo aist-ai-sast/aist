@@ -76,17 +76,10 @@ def _measured_run_pipelines():
     )
 
 
-class BootstrapDemoAccessCommandTests(TestCase):
-    def test_command_help_in_fresh_process(self):
-        result = subprocess.run(
-            [sys.executable, str(PROJECT_ROOT / "manage.py"), "bootstrap_demo_access", "--help"],
-            check=False, capture_output=True, text=True, timeout=60,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("--demo", result.stdout)
-
-    def setUp(self):
-        self.password = "DemoPassword123!"  # noqa: S105
+class BootstrapDemoAccessBase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.password = "DemoPassword123!"  # noqa: S105
         get_user_model().objects.create_superuser(
             username="admin-bootstrap",
             email="admin-bootstrap@example.local",
@@ -94,6 +87,16 @@ class BootstrapDemoAccessCommandTests(TestCase):
         )
         for idx, spec in enumerate(DEMO_USERS, start=100):
             Role.objects.get_or_create(name=spec.role_name, defaults={"id": idx})
+
+
+class BootstrapDemoAccessCommandTests(BootstrapDemoAccessBase):
+    def test_command_help_in_fresh_process(self):
+        result = subprocess.run(
+            [sys.executable, str(PROJECT_ROOT / "manage.py"), "bootstrap_demo_access", "--help"],
+            check=False, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--demo", result.stdout)
 
     def test_command_creates_demo_projects_findings_schedules_and_queue_history(self):
         call_command("bootstrap_demo_access", "--demo", "--skip-admin", "--password", self.password)
@@ -424,7 +427,7 @@ class BootstrapDemoAccessCommandTests(TestCase):
         self.assertEqual(params["ai_mode"], AIMode.AUTO_DEFAULT)
 
 
-class BootstrapDemoAccessDastRunMetadataTests(BootstrapDemoAccessCommandTests):
+class BootstrapDemoAccessDastRunMetadataTests(BootstrapDemoAccessBase):
 
     """
     Demo DAST runs must carry reported run metadata.
@@ -482,7 +485,7 @@ class BootstrapDemoAccessDastRunMetadataTests(BootstrapDemoAccessCommandTests):
         self.assertEqual(DastRunMetadata.objects.count(), before)
 
 
-class BootstrapDemoAccessPlatformSettingsTests(BootstrapDemoAccessCommandTests):
+class BootstrapDemoAccessPlatformSettingsTests(BootstrapDemoAccessBase):
 
     """What a bootstrapped install is set up to do with the findings it holds."""
 
@@ -521,7 +524,7 @@ class BootstrapDemoAccessPlatformSettingsTests(BootstrapDemoAccessCommandTests):
         self.assertTrue(settings_row.enable_product_tag_inheritance)
 
 
-class BootstrapDemoAccessQueueSnapshotTests(BootstrapDemoAccessCommandTests):
+class BootstrapDemoAccessQueueSnapshotTests(BootstrapDemoAccessBase):
 
     """
     The run-queue block on a machine with no gateway.
@@ -594,7 +597,7 @@ class BootstrapDemoAccessQueueSnapshotTests(BootstrapDemoAccessCommandTests):
             self.assertEqual(DastQueueSnapshot.objects.filter(pipeline=pipeline).count(), 1)
 
 
-class BootstrapDemoAccessMeasuredRunTests(BootstrapDemoAccessCommandTests):
+class BootstrapDemoAccessMeasuredRunTests(BootstrapDemoAccessBase):
 
     """
     The newest demo DAST run shows a whole measured run: every phase, every job, every attempt.
@@ -604,10 +607,13 @@ class BootstrapDemoAccessMeasuredRunTests(BootstrapDemoAccessCommandTests):
     names must be a queue row with one session per attempt.
     """
 
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        call_command("bootstrap_demo_access", "--demo", "--skip-admin", "--password", cls.password)
+        cls.pipelines = list(_measured_run_pipelines())
+
     def setUp(self):
-        super().setUp()
-        call_command("bootstrap_demo_access", "--demo", "--skip-admin", "--password", self.password)
-        self.pipelines = list(_measured_run_pipelines())
         self.assertTrue(self.pipelines)
 
     def test_every_phase_the_metadata_reports_shows_the_same_tokens_on_the_strip(self):

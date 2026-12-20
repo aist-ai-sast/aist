@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block breadcrumbs %}
     <li>
         <a href="{% url 'aist:start_pipeline' %}">AIST Pipelines</a>
@@ -27,6 +28,11 @@
     {# --- DAST run queue: present only for a DAST pipeline that names a run --- #}
     {% if dast_queue_addressable %}
         {% include "aist/_dast_queue.html" %}
+        <hr/>
+    {% endif %}
+
+    {% if dast_run %}
+        {% include "aist/_dast_run_tokens.html" %}
         <hr/>
     {% endif %}
 
@@ -71,7 +77,9 @@
     </div>
     </div>
 
-    <script>
+    <script type="module">
+        import { renderDeduplicationRows, renderFindingsPreview } from "{% static 'aist/js/pipeline-progress.js' %}";
+
         (function () {
             // ---------- DOM ----------
             const st = document.getElementById("pl-status");
@@ -246,27 +254,6 @@
                 rem.textContent = "(remaining: " + (overall.pending || 0) + ")";
             }
 
-            function renderRows(tests, root = document) {
-                const tbody = root.querySelector?.('#tests-progress-body');
-                if (!tbody) return;
-                const rows = (tests || []).map(t => {
-                    const pct = Math.max(0, Math.min(100, parseInt(t.percent || 0)));
-                    const badge = `${t.processed || 0} / ${t.total_findings || 0}`;
-                    return `
-        <tr>
-          <td><span class="whitespace-nowrap">${t.test_name || ("Test #" + t.test_id)}</span></td>
-          <td>
-            <div class="progress" style="height:16px;">
-              <div class="progress-bar ${t.completed ? 'bg-success' : ''}" role="progressbar"
-                   style="width:${pct}%;" aria-valuemin="0" aria-valuemax="100">${pct}%</div>
-            </div>
-          </td>
-          <td class="text-end"><span class="badge bg-gray-500">${badge}</span></td>
-        </tr>`;
-                }).join("");
-                tbody.innerHTML = rows || `<tr><td colspan="3" class="text-muted">No tests attached.</td></tr>`;
-            }
-
             function hydrateWaitingDedup(root = document) {
                 stopDedupPolling();
                 if (!root.querySelector?.('#overall-bar')) return;
@@ -280,7 +267,7 @@
                         })
                         .then(data => {
                             renderOverall(data.overall || {}, root);
-                            renderRows(data.tests || [], root);
+                            renderDeduplicationRows(data.tests || [], root);
 
                             const s = (data.status || '').trim();
                             if (s && s !== statusContainer()?.dataset.status) {
@@ -467,38 +454,6 @@
                     };
                 }
 
-                function renderRows(findings) {
-                    if (!tblBody) return;
-                    tblBody.innerHTML = '';
-                    for (const f of findings) {
-                        const tr = document.createElement('tr');
-                        tr.dataset.findingId = String(f.id);
-
-                        const tdSel = document.createElement('td');
-                        const chk = document.createElement('input');
-                        chk.type = 'checkbox';
-                        chk.className = 'aist-row-select';
-                        chk.checked = true;
-                        tdSel.appendChild(chk);
-
-                        const tdSev = document.createElement('td');
-                        tdSev.textContent = f.severity || '';
-                        const tdTitle = document.createElement('td');
-                        tdTitle.textContent = f.title || f.summary || '';
-                        const tdCwe = document.createElement('td');
-                        tdCwe.textContent = Array.isArray(f.cwe) ? f.cwe.join(', ') : (f.cwe || '');
-                        const tdAnalyzer = document.createElement('td');
-                        tdAnalyzer.textContent = f.analyzer_display || f.analyzer || '';
-                        const tdLoc = document.createElement('td');
-                        tdLoc.textContent = [f.file_path, f.line].filter(Boolean).join(':');
-                        const tdId = document.createElement('td');
-                        tdId.textContent = f.id;
-
-                        tr.append(tdSel, tdSev, tdTitle, tdCwe, tdAnalyzer, tdLoc, tdId);
-                        tblBody.appendChild(tr);
-                    }
-                }
-
                 function toggleAllSelection(checked) {
                     section.querySelectorAll('input.aist-row-select').forEach(ch => ch.checked = !!checked);
                 }
@@ -516,10 +471,7 @@
                         const raw = await getJSON(endpointFindings, params);
                         const list = (raw && (raw.results || raw.findings || raw)) || [];
                         const desired = Math.max(1, parseInt(elLimit?.value || '10', 10));
-                        const toShow = list.slice(0, desired);
-                        renderRows(toShow);
-                        {# TODO: fix, not showed #}
-                        if (statusEl) statusEl.textContent = `Showing ${chosen.length} of ${list.length} matching findings.`;
+                        renderFindingsPreview(list, desired, section);
                     } catch (err) {
                     } finally {
                         if (spinner) spinner.style.display = 'none';

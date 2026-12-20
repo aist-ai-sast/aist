@@ -3,10 +3,10 @@
 <script src="{% static 'aist/js/dast-queue.js' %}"></script>
 <div id="dast-queue"
      data-can-operate="{% if pipeline.project.product|has_object_permission:'Product_Edit' %}true{% else %}false{% endif %}"
-     data-queue-url="{% url 'aist_api:pipeline_dast_queue' pipeline.id %}"
+     data-queue-url="{% url 'aist_admin_api:pipeline_dast_queue' pipeline.id %}"
      data-ordering-param="{{ ordering_param }}"
-     data-command-url="{% url 'aist_api:pipeline_dast_queue_command' pipeline.id %}"
-     data-outcome-url="{% url 'aist_api:pipeline_dast_queue_command_outcome' pipeline.id 'REQUEST_ID' %}">
+     data-command-url="{% url 'aist_admin_api:pipeline_dast_queue_command' pipeline.id %}"
+     data-outcome-url="{% url 'aist_admin_api:pipeline_dast_queue_command_outcome' pipeline.id 'REQUEST_ID' %}">
     <header class="wb-header">
         <div>
             <h2>DAST queue</h2>

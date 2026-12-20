@@ -1,0 +1,55 @@
+{% load humanize %}
+<section class="aist-section mb-3" aria-labelledby="dast-token-heading">
+    <h3 id="dast-token-heading">Agent token usage</h3>
+    <p class="text-muted">Accepted report: {{ dast_run.run_id }}</p>
+    <div class="table-responsive">
+        <table class="table text-sm">
+            <caption>Reported token counters</caption>
+            <thead>
+                <tr><th>Total tokens</th><th>Input</th><th>Output</th><th>Thinking</th><th>Cache write</th><th>Cache read</th><th>Model calls</th><th>Agents</th></tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>{{ dast_run.total_tokens|default_if_none:"—"|intcomma }}</td>
+                    <td>{{ dast_run.tokens.input_tokens|default_if_none:"—"|intcomma }}</td>
+                    <td>{{ dast_run.tokens.output_tokens|default_if_none:"—"|intcomma }}</td>
+                    <td>{{ dast_run.tokens.thinking_tokens|default_if_none:"—"|intcomma }}</td>
+                    <td>{{ dast_run.tokens.cache_creation_tokens|default_if_none:"—"|intcomma }}</td>
+                    <td>{{ dast_run.tokens.cache_read_tokens|default_if_none:"—"|intcomma }}</td>
+                    <td>{{ dast_run.model_calls|default_if_none:"—"|intcomma }}</td>
+                    <td>{{ dast_run.agents|default_if_none:"—"|intcomma }}</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    {% if dast_run.token_accounting_consistent == False %}
+        <p class="alert alert-warning">The reported breakdown does not add up to the reported total.</p>
+    {% endif %}
+    {% if dast_run.token_by_phase %}
+        <div class="table-responsive">
+            <table class="table text-sm">
+                <caption>Tokens by phase</caption>
+                <thead><tr><th>Phase</th><th>Tokens</th><th>Model calls</th></tr></thead>
+                <tbody>
+                    {% for bucket in dast_run.token_by_phase %}
+                        <tr><td>{{ bucket.key }}{% if bucket.name %} · {{ bucket.name }}{% endif %}</td><td>{{ bucket.total_tokens|default_if_none:"—"|intcomma }}</td><td>{{ bucket.calls|default_if_none:"—"|intcomma }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+    {% if dast_run.token_by_agent_type %}
+        <div class="table-responsive">
+            <table class="table text-sm">
+                <caption>Tokens by agent type</caption>
+                <thead><tr><th>Agent type</th><th>Tokens</th><th>Model calls</th><th>Agents</th></tr></thead>
+                <tbody>
+                    {% for bucket in dast_run.token_by_agent_type %}
+                        <tr><td>{{ bucket.key }}</td><td>{{ bucket.total_tokens|default_if_none:"—"|intcomma }}</td><td>{{ bucket.calls|default_if_none:"—"|intcomma }}</td><td>{{ bucket.agents|default_if_none:"—"|intcomma }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+    <a href="{% url 'aist_admin_api:pipeline_dast_run' pipeline.id %}" class="btn btn-secondary btn-sm">Full run statistics</a>
+</section>

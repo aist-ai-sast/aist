@@ -73,32 +73,33 @@ class FileUriPathsMigrationTests(HistoricalMigrationTestCase):
     def _stored_path(self, pk):
         return self.apps.get_model("dojo", "Finding").objects.get(pk=pk).file_path
 
-    def test_a_file_uri_inside_the_scanned_checkout_becomes_relative_and_keeps_its_hash(self):
-        stored = self.apps.get_model("dojo", "Finding").objects.values("file_path", "hash_code").get(
-            pk=self.uri_in_checkout,
-        )
-        self.assertEqual(stored, {"file_path": "src/app/[slug]/page.tsx", "hash_code": "import-time-hash"})
+    def test_upgrade_normalizes_file_uris_and_preserves_source_identity(self):
+        with self.subTest(case="a_file_uri_inside_the_scanned_checkout_becomes_relative_and_keeps_its_hash"):
+            stored = self.apps.get_model("dojo", "Finding").objects.values("file_path", "hash_code").get(
+                pk=self.uri_in_checkout,
+            )
+            self.assertEqual(stored, {"file_path": "src/app/[slug]/page.tsx", "hash_code": "import-time-hash"})
 
-    def test_the_source_link_of_a_rewritten_finding_opens_its_new_path(self):
-        link = self.apps.get_model("dojo", "DojoMeta").objects.get(
-            finding_id=self.uri_in_checkout, name=SOURCEFILE_LINK_META_NAME,
-        ).value
-        self.assertEqual(LinkBuilder.parse(link), (self.version_id, "src/app/[slug]/page.tsx"))
-        self.assertEqual(urlsplit(link).netloc, LINK_HOST)
+        with self.subTest(case="the_source_link_of_a_rewritten_finding_opens_its_new_path"):
+            link = self.apps.get_model("dojo", "DojoMeta").objects.get(
+                finding_id=self.uri_in_checkout, name=SOURCEFILE_LINK_META_NAME,
+            ).value
+            self.assertEqual(LinkBuilder.parse(link), (self.version_id, "src/app/[slug]/page.tsx"))
+            self.assertEqual(urlsplit(link).netloc, LINK_HOST)
 
-    def test_a_single_slash_file_uri_becomes_relative(self):
-        self.assertEqual(self._stored_path(self.single_slash_uri), "src/app/layout.tsx")
+        with self.subTest(case="a_single_slash_file_uri_becomes_relative"):
+            self.assertEqual(self._stored_path(self.single_slash_uri), "src/app/layout.tsx")
 
-    def test_a_file_uri_outside_the_checkout_becomes_its_local_path(self):
-        self.assertEqual(self._stored_path(self.uri_outside_checkout), "/opt/eslint/node_modules/shim.js")
+        with self.subTest(case="a_file_uri_outside_the_checkout_becomes_its_local_path"):
+            self.assertEqual(self._stored_path(self.uri_outside_checkout), "/opt/eslint/node_modules/shim.js")
 
-    def test_a_path_that_is_not_a_file_uri_is_left_as_it_was(self):
-        self.assertEqual(self._stored_path(self.plain_absolute), f"{CHECKOUT_ROOT}/src/app/layout.tsx")
+        with self.subTest(case="a_path_that_is_not_a_file_uri_is_left_as_it_was"):
+            self.assertEqual(self._stored_path(self.plain_absolute), f"{CHECKOUT_ROOT}/src/app/layout.tsx")
 
-    def test_a_finding_whose_pipeline_recorded_no_checkout_root_is_left_as_it_was(self):
-        self.assertEqual(self._stored_path(self.uri_without_known_root), f"file://{CHECKOUT_ROOT}/src/app/page.tsx")
+        with self.subTest(case="a_finding_whose_pipeline_recorded_no_checkout_root_is_left_as_it_was"):
+            self.assertEqual(self._stored_path(self.uri_without_known_root), f"file://{CHECKOUT_ROOT}/src/app/page.tsx")
 
-    def test_a_finding_whose_pipelines_disagree_on_the_checkout_root_is_left_as_it_was(self):
-        self.assertEqual(
-            self._stored_path(self.uri_with_conflicting_roots), f"file://{CHECKOUT_ROOT}/src/app/page.tsx",
-        )
+        with self.subTest(case="a_finding_whose_pipelines_disagree_on_the_checkout_root_is_left_as_it_was"):
+            self.assertEqual(
+                self._stored_path(self.uri_with_conflicting_roots), f"file://{CHECKOUT_ROOT}/src/app/page.tsx",
+            )

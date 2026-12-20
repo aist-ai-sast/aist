@@ -7,15 +7,15 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from dojo.authorization.roles_permissions import Permissions
 
-from aist.api.pipelines import (
-    PipelineLogsProgressiveQuerySerializer,
+from aist.api.pipelines import PipelineLogsProgressiveQuerySerializer
+from aist.queries import get_authorized_aist_pipelines
+from aist.services.pipeline_logs import (
     pipeline_logs_download_response,
     pipeline_logs_full_response,
     pipeline_logs_progressive_response,
     stream_logs_sse_redis_response,
     stream_logs_sse_response,
 )
-from aist.queries import get_authorized_aist_pipelines
 from aist.views._common import ERR_PIPELINE_NOT_FOUND
 
 
@@ -89,7 +89,7 @@ def pipeline_logs_download(request, pipeline_id: str) -> HttpResponse:
 @login_required
 @require_http_methods(["GET"])
 def stream_logs_sse(request, pipeline_id: str):
-    """Server-Sent Events endpoint that streams new log lines for a pipeline. Reads from DB; emits only new tail bytes every poll tick."""
+    """Stream new main and bridge log content, then signal completion when the pipeline finishes."""
     pipeline = get_object_or_404(
         get_authorized_aist_pipelines(Permissions.Product_View, user=request.user),
         id=pipeline_id,

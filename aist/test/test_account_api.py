@@ -489,4 +489,7 @@ class EmailDbUniqueConstraintTests(AISTApiBase):
         User = get_user_model()
         User.objects.create_user("noemail1", "", "pass")
         User.objects.create_user("noemail2", "", "pass")
-        self.assertEqual(User.objects.filter(email="").count(), 2)
+        self.assertCountEqual(
+            User.objects.filter(username__in=("noemail1", "noemail2"), email="").values_list("username", flat=True),
+            ("noemail1", "noemail2"),
+        )

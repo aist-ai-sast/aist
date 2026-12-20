@@ -1,11 +1,36 @@
 /**
- * Display formatting for the DAST run metadata a report carries.
+ * Shared response normalization and display formatting for DAST run metadata.
  *
- * Every value is optional at the source, so each helper returns null for "the report did not
- * report it" and the caller drops the row rather than showing a zero or a dash.
+ * Formatting helpers return null for absent counters, so callers omit them instead of
+ * inventing a zero or a dash. List responses and import previews use the same normalization.
  */
 
-import type { DastTokenBucket } from "../types";
+import type { DastRunSummary } from "../types";
+
+export type DastRunSummaryApi = {
+  run_id: string;
+  run_type: string | null;
+  coverage_unit: string | null;
+  discovered: number | null;
+  reachable: number | null;
+  analysed: number | null;
+  planned: number | null;
+  beyond_plan: number | null;
+};
+
+export function normalizeDastRunSummary(api?: DastRunSummaryApi | null): DastRunSummary | null {
+  if (!api) return null;
+  return {
+    runId: api.run_id,
+    runType: api.run_type,
+    coverageUnit: api.coverage_unit,
+    discovered: api.discovered,
+    reachable: api.reachable,
+    analysed: api.analysed,
+    planned: api.planned,
+    beyondPlan: api.beyond_plan,
+  };
+}
 
 const NUMBER = new Intl.NumberFormat("en-US");
 
@@ -31,32 +56,4 @@ export function formatDuration(seconds: number | null | undefined): string | nul
   if (hours || minutes) parts.push(`${minutes}m`);
   parts.push(`${rest}s`);
   return parts.join(" ");
-}
-
-/**
- * Phase buckets are keyed by number and only some carry a name — an unnamed phase reads
- * "Phase 4" rather than showing a blank label. Agent buckets are keyed by their own name.
- */
-export function bucketLabel(bucket: DastTokenBucket, kind: "phase" | "agent"): string {
-  if (kind === "agent") return bucket.key;
-  if (!bucket.name) return `Phase ${bucket.key}`;
-  if (bucket.name === bucket.key) return bucket.key;
-  return /^\d+$/.test(bucket.key) ? `Phase ${bucket.key} · ${bucket.name}` : bucket.name;
-}
-
-/** Share of the run total, as a percentage, or null when either side went unreported. */
-export function bucketShare(bucket: DastTokenBucket, total: number | null): number | null {
-  if (bucket.total_tokens === null || bucket.total_tokens === undefined) return null;
-  if (total === null || total === 0) return null;
-  return (bucket.total_tokens / total) * 100;
-}
-
-export function formatShare(share: number | null): string | null {
-  return share === null ? null : `${share.toFixed(1)}%`;
-}
-
-/** Buckets ordered by spend, so the panel opens on where the run actually went. */
-export function bucketsBySpend(buckets: DastTokenBucket[] | null): DastTokenBucket[] {
-  if (!buckets) return [];
-  return [...buckets].sort((a, b) => (b.total_tokens ?? 0) - (a.total_tokens ?? 0));
 }

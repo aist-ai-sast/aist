@@ -20,7 +20,7 @@ BACKLOG_COUNT = 200
 # Rotating-file-handler backup count for per-pipeline log files. Keep this
 # value in sync with the mirror constant in ``tools/aist-triage-bridge/main.py``
 # (separate container, no shared import path) — the log-merge reader in
-# ``aist/api/pipelines.py`` iterates exactly this many numbered backups.
+# ``aist/services/pipeline_logs.py`` iterates exactly this many numbered backups.
 LOG_ROTATION_BACKUP_COUNT = 5
 LOG_ROTATION_MAX_BYTES = 10 * 1024 * 1024
 

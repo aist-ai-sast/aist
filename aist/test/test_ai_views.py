@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import csv
 import json
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,6 +11,7 @@ from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
 from dojo.models import Engagement, Finding, Test, Test_Type
+from openpyxl import load_workbook
 
 from aist.models import AISTAIResponse, AISTPipeline, AISTStatus, PipelineLaunchRequestState
 from aist.test.test_api import AISTApiBase
@@ -294,6 +297,56 @@ class AISTAIViewsTests(AISTApiBase):
         self.assertEqual(content[0], "Title,File")
         self.assertEqual(content[1], "Real Finding,a.py")
         self.assertEqual(len(content), 2)
+
+        workbook_response = self.client.post(url, data={"format": "xlsx", "columns": ["title", "file"]})
+        self.assertEqual(workbook_response.status_code, 200)
+        workbook = load_workbook(BytesIO(workbook_response.content), read_only=True)
+        self.assertEqual(list(workbook.active.values), [("Title", "File"), ("Real Finding", "a.py")])
+
+    def test_export_preserves_formula_like_titles_as_text(self):
+        pipeline = AISTPipeline.objects.create(
+            id="export-text-cells", project=self.project, project_version=self.pv, status=AISTStatus.FINISHED,
+        )
+        AISTAIResponse.objects.create(pipeline=pipeline, payload={
+            "results": [{"title": "=1+1", "falsePositive": False, "originalFinding": {"file": "fixture.py"}}],
+        })
+        url = reverse("aist:export_ai_results", args=[pipeline.id])
+        response = self.client.post(url, data={"format": "csv", "columns": ["title"]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(csv.reader(StringIO(response.content.decode()))), [["Title"], ["'=1+1"]])
+        response = self.client.post(url, data={"format": "xlsx", "columns": ["title"]})
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(BytesIO(response.content), read_only=True)
+        self.assertEqual(workbook.active["A2"].value, "=1+1")
+        self.assertEqual(workbook.active["A2"].data_type, "s")
+
+    def test_export_projects_all_finding_columns_to_csv_and_xlsx(self):
+        pipeline = AISTPipeline.objects.create(
+            id="export-columns", project=self.project, project_version=self.pv, status=AISTStatus.FINISHED,
+        )
+        AISTAIResponse.objects.create(pipeline=pipeline, payload={"results": [
+            {"title": "Minimal", "impactScore": 1},
+            {"title": "Complete", "reasoning": "Review evidence", "falsePositive": True, "impactScore": 5,
+             "originalFinding": {"cwe": 79, "file": "fixture.py", "line": 12, "snippet": "example()"}},
+        ]})
+        columns = ["title", "project_version", "cwe", "file", "line", "description", "code_snippet", "false_positive"]
+        expected = [
+            ["Title", "Project version", "CWE", "File", "Line", "Description", "Code snippet", "False positive"],
+            ["Complete", self.pv.source_ref(), "79", "fixture.py", "12", "Review evidence", "example()", "True"],
+            ["Minimal", self.pv.source_ref(), "", "", "", "", "", "False"],
+        ]
+        for fmt in ("csv", "xlsx"):
+            with self.subTest(format=fmt):
+                response = self.client.post(reverse("aist:export_ai_results", args=[pipeline.id]), data={
+                    "format": fmt, "columns": columns, "ignore_false_positives": "0",
+                })
+                self.assertEqual(response.status_code, 200)
+                if fmt == "csv":
+                    rows = list(csv.reader(StringIO(response.content.decode())))
+                else:
+                    workbook = load_workbook(BytesIO(response.content), read_only=True)
+                    rows = [["" if cell is None else str(cell) for cell in row] for row in workbook.active.values]
+                self.assertEqual(rows, expected)
 
     def test_export_ai_results_csv_includes_false_positive_column(self):
         pipeline = AISTPipeline.objects.create(

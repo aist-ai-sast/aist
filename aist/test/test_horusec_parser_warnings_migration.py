@@ -55,18 +55,20 @@ class HorusecParserWarningsMigrationTests(HistoricalMigrationTestCase):
     def _pipeline(self, run_id):
         return self.apps.get_model("aist", "AISTPipeline").objects.get(id=run_id)
 
-    def test_a_run_that_found_nothing_and_only_tripped_the_horusec_parser_finishes_cleanly(self):
-        pipeline = self._pipeline(self.clean_scan)
+    def test_upgrade_clears_only_parser_warning_runs(self):
+        with self.subTest(case="a_run_that_found_nothing_and_only_tripped_the_horusec_parser_finishes_cleanly"):
+            pipeline = self._pipeline(self.clean_scan)
 
-        self.assertEqual(pipeline.status, "FINISHED")
-        self.assertEqual(pipeline.launch_data["analyzer_degraded_reasons"], [])
-        self.assertEqual(pipeline.launch_data["output_dir"], "/srv/aist/output/clean-scan")
-        self.assertIsNotNone(pipeline.finished_at)
+            self.assertEqual(pipeline.status, "FINISHED")
+            self.assertEqual(pipeline.launch_data["analyzer_degraded_reasons"], [])
+            self.assertEqual(pipeline.launch_data["output_dir"], "/srv/aist/output/clean-scan")
+            self.assertIsNotNone(pipeline.finished_at)
 
-    def test_every_other_run_keeps_its_status_and_recorded_reasons(self):
-        """Findings, another reason, a reconciliation failure, an unfinished run or a non-SAST run is out of scope."""
-        for run_id, (status, reasons) in self.kept.items():
-            with self.subTest(run_id=run_id):
-                pipeline = self._pipeline(run_id)
-                self.assertEqual(pipeline.status, status)
-                self.assertEqual(pipeline.launch_data["analyzer_degraded_reasons"], reasons)
+        with self.subTest(case="every_other_run_keeps_its_status_and_recorded_reasons"):
+            # Findings, another reason, a reconciliation failure, an unfinished run or a non-SAST run is out of
+            # scope.
+            for run_id, (status, reasons) in self.kept.items():
+                with self.subTest(run_id=run_id):
+                    pipeline = self._pipeline(run_id)
+                    self.assertEqual(pipeline.status, status)
+                    self.assertEqual(pipeline.launch_data["analyzer_degraded_reasons"], reasons)

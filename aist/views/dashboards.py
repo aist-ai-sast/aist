@@ -58,7 +58,7 @@ def launching_dashboard(request: HttpRequest) -> HttpResponse:
             kwargs={"project_id": 0},
         ).replace("/0/", "/{project_id}/"),
         "api_project_dast_bindings_template": reverse(
-            "aist_api:project_dast_binding_list_create",
+            "aist_admin_api:project_dast_binding_list_create",
             kwargs={"project_id": 0},
         ).replace("/0/", "/{project_id}/"),
         "api_project_meta_template": reverse(

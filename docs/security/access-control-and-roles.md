@@ -69,7 +69,7 @@ organization visible.
 | Close/reopen findings and approve risk acceptance | — | ✓ | ✓ | ✓ |
 | Create, update, or remove finding work-item links | — | ✓ | ✓ | ✓ |
 | Create project versions and import a report | — | — | ✓ | ✓ |
-| Start, stop, or delete pipelines; request or remove AI triage results; steer a DAST run's work queue | — | — | ✓ | ✓ |
+| Start, stop, or delete pipelines; request or remove AI triage results | — | — | ✓ | ✓ |
 | Manage project scripts, SCM links, integration overrides, launch configurations, schedules, actions, and queue entries | — | — | ✓ | ✓ |
 | Create/import a project in an existing organization | — | — | ✓ | ✓ |
 | View membership/integration management data; manage members, integrations, and work-item providers | — | — | ✓ | ✓ |
@@ -95,6 +95,13 @@ Role management has two additional guards:
 The upstream `API_Importer` enum still exists for DefectDojo compatibility, but
 it is intentionally excluded from AIST's assignable roles and management UI. It
 must not be treated as an AIST role between Reader and Writer.
+
+DAST token accounting, work-queue reads and commands, and complete target bindings
+are administrative surfaces under `/aist-admin/`, restricted to superusers.
+Organization roles can select a prepared DAST target through the scoped launch-options
+API, which returns selection labels and the source-repository requirement, without
+provider schemas, binding parameters, or operator diagnostics. Integration settings,
+secrets and project integration overrides remain manageable by Maintainer and Owner.
 
 ## Named actions and underlying permissions
 

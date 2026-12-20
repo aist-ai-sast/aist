@@ -71,39 +71,40 @@ class StripPersistedScmCredentialsMigrationTests(HistoricalMigrationTestCase):
             for _ in range(3)
         ]
 
-    def test_every_launch_config_keeps_only_the_operator_env(self):
-        AISTProjectLaunchConfig = self.apps.get_model("aist", "AISTProjectLaunchConfig")
+    def test_upgrade_removes_credentials_and_preserves_immutable_snapshots(self):
+        with self.subTest(case="every_launch_config_keeps_only_the_operator_env"):
+            AISTProjectLaunchConfig = self.apps.get_model("aist", "AISTProjectLaunchConfig")
 
-        for config_id in self.config_ids:
-            config = AISTProjectLaunchConfig.objects.get(pk=config_id)
+            for config_id in self.config_ids:
+                config = AISTProjectLaunchConfig.objects.get(pk=config_id)
+
+                self.assertEqual(config.params["env"], {"FOO": "1"})
+                self.assertEqual(config.params["analyzers"], ["semgrep"])
+                self.assertNotIn(CLONE_URL, str(config.params))
+
+        with self.subTest(case="already_clean_launch_config_is_untouched"):
+            AISTProjectLaunchConfig = self.apps.get_model("aist", "AISTProjectLaunchConfig")
+
+            config = AISTProjectLaunchConfig.objects.get(pk=self.clean_config_id)
 
             self.assertEqual(config.params["env"], {"FOO": "1"})
-            self.assertEqual(config.params["analyzers"], ["semgrep"])
-            self.assertNotIn(CLONE_URL, str(config.params))
 
-    def test_already_clean_launch_config_is_untouched(self):
-        AISTProjectLaunchConfig = self.apps.get_model("aist", "AISTProjectLaunchConfig")
+        with self.subTest(case="every_launch_request_snapshot_keeps_only_the_operator_env"):
+            PipelineLaunchRequest = self.apps.get_model("aist", "PipelineLaunchRequest")
 
-        config = AISTProjectLaunchConfig.objects.get(pk=self.clean_config_id)
+            for request_id in self.request_ids:
+                request = PipelineLaunchRequest.objects.get(pk=request_id)
 
-        self.assertEqual(config.params["env"], {"FOO": "1"})
+                self.assertEqual(request.params_snapshot["env"], {"FOO": "1"})
+                self.assertIn("project_version", request.params_snapshot)
+                self.assertNotIn(CLONE_URL, str(request.params_snapshot))
 
-    def test_every_launch_request_snapshot_keeps_only_the_operator_env(self):
-        PipelineLaunchRequest = self.apps.get_model("aist", "PipelineLaunchRequest")
+        with self.subTest(case="snapshot_immutability_trigger_is_restored"):
+            PipelineLaunchRequest = self.apps.get_model("aist", "PipelineLaunchRequest")
+            request = PipelineLaunchRequest.objects.get(pk=self.request_ids[0])
+            request.params_snapshot = {"env": {"FOO": "tampered"}}
 
-        for request_id in self.request_ids:
-            request = PipelineLaunchRequest.objects.get(pk=request_id)
+            with self.assertRaises(DatabaseError) as caught, transaction.atomic():
+                request.save(update_fields=["params_snapshot"])
 
-            self.assertEqual(request.params_snapshot["env"], {"FOO": "1"})
-            self.assertIn("project_version", request.params_snapshot)
-            self.assertNotIn(CLONE_URL, str(request.params_snapshot))
-
-    def test_snapshot_immutability_trigger_is_restored(self):
-        PipelineLaunchRequest = self.apps.get_model("aist", "PipelineLaunchRequest")
-        request = PipelineLaunchRequest.objects.get(pk=self.request_ids[0])
-        request.params_snapshot = {"env": {"FOO": "tampered"}}
-
-        with self.assertRaises(DatabaseError) as caught, transaction.atomic():
-            request.save(update_fields=["params_snapshot"])
-
-        self.assertIn("immutable", str(caught.exception).lower())
+            self.assertIn("immutable", str(caught.exception).lower())
