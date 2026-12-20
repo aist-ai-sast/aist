@@ -18,15 +18,15 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
 
 from aist.api.schema import AISTApiTag
 from aist.authentication import ScopedTokenAuthentication
 from aist.authz import INTERNAL_SERVICE, PUBLIC, AISTAPIView
+from aist.authz.policy import write_token_organizations
 from aist.models import AISTApiToken, ApiTokenScope, Organization
-from aist.queries import get_visible_aist_organizations, user_has_write_capability
+from aist.queries import get_visible_aist_organizations
 
 User = get_user_model()
 
@@ -72,10 +72,7 @@ class AISTApiTokenCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         user = self.context["request"].user
         organization = attrs["organization"]
-        if attrs["scope"] == ApiTokenScope.READ_WRITE and not user_has_write_capability(
-            user,
-            organization=organization,
-        ):
+        if attrs["scope"] == ApiTokenScope.READ_WRITE and not write_token_organizations(user).filter(pk=organization.pk).exists():
             msg = "You have no write access in this organization; create a read-only token instead."
             raise serializers.ValidationError({"scope": msg})
         if AISTApiToken.objects.filter(
@@ -171,10 +168,6 @@ class AISTAdminApiTokenListAPI(AISTAPIView):
         responses={200: OpenApiResponse(description="Users and their token metadata")},
     )
     def get(self, request):
-        if not request.user.is_superuser:
-            msg = "Superuser access required."
-            raise PermissionDenied(msg)
-
         by_user: dict[int, dict] = {}
         tokens = (
             AISTApiToken.objects

@@ -9,6 +9,7 @@ export default function PasswordField({
   className,
   autoComplete,
   disabled,
+  required,
 }: {
   value: string;
   onChange: (e: ChangeEvent<HTMLInputElement>) => void;
@@ -16,6 +17,7 @@ export default function PasswordField({
   className?: string;
   autoComplete?: string;
   disabled?: boolean;
+  required?: boolean;
 }) {
   const [show, setShow] = useState(false);
   return (
@@ -29,6 +31,7 @@ export default function PasswordField({
         onChange={onChange}
         autoComplete={autoComplete}
         disabled={disabled}
+        required={required}
       />
       <button
         type="button"

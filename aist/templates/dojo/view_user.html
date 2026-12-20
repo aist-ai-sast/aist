@@ -1,5 +1,65 @@
-{% extends "dojo/view_user.html" %}
-{% load aist_google %}
-{% block content %}{% google_access_tabs %}{{ block.super }}{% endblock %}
-{% block user_product_types_panel %}{% google_user_access user %}{% endblock %}
-{% block user_products_panel %}{% endblock %}
+{% extends "aist/sso/admin_base.html" %}
+{% load aist_google display_tags authorization_tags %}
+{% block title %}<i class="fa-solid fa-user" aria-hidden="true"></i> {{ target_user.username }} · {{ old_email }}{% endblock %}
+{% block access_content %}
+<div>
+  <nav class="access-actions" aria-label="Account sections">
+    <a class="btn btn-default" href="#profile"><i class="fa-solid fa-id-card" aria-hidden="true"></i> Profile</a>
+    <a class="btn btn-default" href="#access"><i class="fa-solid fa-user-shield" aria-hidden="true"></i> Access</a>
+    <a class="btn btn-default" href="#security"><i class="fa-solid fa-lock" aria-hidden="true"></i> Security</a>
+    <a class="btn btn-default" href="#history"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> History</a>
+  </nav>
+  <form method="post" class="access-form" id="profile" x-data="{ address: '{{ profile.email.value|escapejs }}' }" @input="if ($event.target.name === 'email') address = $event.target.value">
+    {% csrf_token %}
+    {{ profile.non_field_errors }}{{ contact.non_field_errors }}
+    <fieldset class="access-section"><legend>Profile</legend>
+      <div class="access-summary">{% for field in profile %}{% include "aist/sso/field.html" %}{% endfor %}</div>
+      <p class="help-block">Superusers manage all organizations and platform settings. Account changes take effect when saved.</p>
+      <div class="alert alert-warning" x-show="address !== '{{ old_email|escapejs }}'" x-cloak>
+        <label><input type="checkbox" name="confirm_email"> Change {{ old_email }} to <strong x-text="address"></strong></label>
+        <p>Both addresses will be notified. Pending links will be invalidated. A connected Google identity will stay linked.</p>
+      </div>
+    </fieldset>
+    <details class="access-section" {% if contact.errors %}open{% endif %}><summary>Contact and preferences</summary>
+      <div class="access-summary">{% for field in contact %}{% if field.name != "force_password_reset" and field.name != "reset_api_token" %}{% include "aist/sso/field.html" %}{% endif %}{% endfor %}</div>
+    </details>
+    <fieldset id="security" class="access-section"><legend>Security</legend>
+      {% google_user_access target_user %}
+      {% if target_user.has_usable_password %}{% include "aist/sso/field.html" with field=contact.force_password_reset %}{% endif %}
+      {% include "aist/sso/field.html" with field=contact.reset_api_token %}
+    </fieldset>
+    <div class="access-actions">
+      <button class="btn btn-primary" type="submit"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save changes</button>
+      <a class="btn btn-default" href="{% url 'view_user' target_user.pk %}">Cancel</a>
+      {% if request.user.pk != target_user.pk %}<a class="btn btn-danger" href="{% url 'delete_user' target_user.pk %}"><i class="fa-solid fa-trash" aria-hidden="true"></i> Delete account</a>{% endif %}
+    </div>
+  </form>
+  <section id="access">{% aist_user_access_editor target_user %}</section>
+  {% if configuration %}
+  <details class="access-section">
+    <summary>Configuration permissions</summary>
+    <form method="post" action="{% url 'edit_user_permissions' target_user.pk %}">
+      {% csrf_token %}
+      <div class="access-table"><table class="table table-striped">
+        <thead><tr><th>Configuration</th><th>View</th><th>Add</th><th>Edit</th><th>Delete</th></tr></thead>
+        <tbody>{% for field in configuration.permission_fields %}
+          <tr><th scope="row">{{ field.display_name }}</th>
+            {% for key in field|permission_columns %}
+              <td>{% if key %}<input type="checkbox" name="{{ key }}" aria-label="{{ key }}"
+                  {% if target_user|user_has_configuration_permission_without_group:key %}checked{% endif %}>{% endif %}</td>
+            {% endfor %}
+          </tr>
+        {% endfor %}</tbody>
+      </table></div>
+      <button type="submit" class="btn btn-primary"><i class="fa-solid fa-check" aria-hidden="true"></i> Save permissions</button>
+    </form>
+  </details>
+  {% endif %}
+  <section id="history" class="access-section">
+    <p>Date joined · {{ target_user.date_joined }}</p>
+    <a href="{% url 'action_history' target_user|content_type target_user.pk %}"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> View account history</a>
+    <h4>Membership history</h4>
+    <ul>{% for entry in membership_history %}<li>{{ entry.created }} · {{ entry.organization.name }} · {{ entry.get_action_display }} · {{ entry.actor }}</li>{% empty %}<li>No membership changes recorded.</li>{% endfor %}</ul>
+  </section>
+</div>
+{% endblock %}

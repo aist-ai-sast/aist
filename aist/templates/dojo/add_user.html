@@ -1,13 +1,7 @@
-{% extends "dojo/add_user.html" %}
-{% load aist_google static %}
-{% block content %}
-  {% google_access_tabs %}
-  {{ block.super }}
-  {% if to_edit and request.user.is_superuser %}{% aist_user_access_editor to_edit %}{% endif %}
-{% endblock %}
-{% block extra_javascript %}
-  {{ block.super }}
-  {% if to_edit and request.user.is_superuser %}
-    <script src="{% static 'aist/js/user-access.js' %}" defer></script>
-  {% endif %}
+{% extends "aist/sso/admin_base.html" %}
+{% load aist_google %}
+{% block title %}{% if mode == "add" %}Add user{% else %}Invitations{% endif %}{% endblock %}
+{% block access_content %}
+{% csrf_token %}
+{% aist_user_access_editor mode=mode %}
 {% endblock %}

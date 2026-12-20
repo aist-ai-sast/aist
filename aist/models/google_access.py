@@ -28,7 +28,7 @@ class GoogleAccessRequest(models.Model):
 
 class GoogleAccountPolicy(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="google_policy")
-    organization = models.ForeignKey("aist.Organization", on_delete=models.PROTECT)
+    organization = models.ForeignKey("aist.Organization", null=True, on_delete=models.PROTECT)
     link_email = models.EmailField()
     link_expires_at = models.DateTimeField(null=True, blank=True)
     prepared_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="prepared_google_accounts")

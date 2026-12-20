@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 
+import { membershipOptions, projectOption } from "../../lib/testMembershipOptions";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -14,27 +15,36 @@ vi.mock("../../lib/api", async (original) => ({
   ...await original<typeof import("../../lib/api")>(), fetchJson,
 }));
 vi.mock("../../lib/routes", () => ({
-  getRoute: (name: string, values?: Record<string, number>) => `${name}/${Object.values(values ?? {}).join("/")}`,
+  getRoute: (name: string, values?: Record<string, number>) => name === "manageable_orgs_url"
+    ? "/organizations/?manage=true" : `${name}/${Object.values(values ?? {}).join("/")}`,
 }));
 
 const target = { id: 8, email: "approved@gmail.com", username: "approved", isActive: true, isSuperuser: false, organizationId: 1 };
 let member: OrgMember;
+let payments: ReturnType<typeof projectOption>;
 let clients: QueryClient[] = [];
 
 beforeEach(() => {
   installMatchMediaStub();
+  payments = projectOption(10, "Payments", { role_id: 2, role_ids: [5, 2] });
   member = {
     user_id: 8, email: target.email, username: target.username, first_name: "", last_name: "",
-    is_active: true, membership_type: "full", role_id: 2, role_name: "Writer",
-    has_token: false, token_count: 0, project_grants: [], denied_project_ids: [],
+    is_active: true, allowed_actions: ["change_role", "remove", "reset_access"], membership_type: "full", role_id: 2, role_name: "Writer",
+    has_token: false, token_count: 0,
   };
   fetchJson.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === "org_member_project_grants_url/1/8" && init?.method === "POST") {
+      payments = projectOption(10, "Payments", { role_id: JSON.parse(String(init.body)).role_id });
+    }
     if (init?.method) return {};
-    if (url.startsWith("manageable_orgs_url")) return { results: [{ id: 1, name: "Acme" }, { id: 2, name: "Other org" }] };
-    if (url.startsWith("projects_list_url")) return { results: [
-      { id: 10, product_id: 100, product_name: "Payments", organization_id: 1 },
-      { id: 20, product_id: 200, product_name: "Other project", organization_id: 2 },
-    ] };
+    if (url === "/organizations/?manage=true") {
+      return { count: 2, next: "/organizations/?manage=true&offset=1", results: [{ id: 1, name: "Acme" }] };
+    }
+    if (url === "/organizations/?manage=true&offset=1") {
+      return { count: 2, next: null, results: [{ id: 2, name: "Other org" }] };
+    }
+    if (url === "org_member_options_url/1?user_id=8") return membershipOptions([payments]);
+    if (url === "org_member_options_url/2") return membershipOptions([projectOption(20, "Other project")]);
     return url === "org_members_url/1" ? [member] : [];
   });
 });
@@ -78,11 +88,13 @@ it("revokes one project and prevents a full member exceeding their organization 
 it("allows a restricted member an explicit Maintainer project grant", async () => {
   member.membership_type = "restricted";
   member.role_id = null;
+  payments = projectOption(10, "Payments");
   mount();
   await choose("Access for Payments", "Maintainer");
   await waitFor(() => expect(fetchJson).toHaveBeenCalledWith("org_member_project_grants_url/1/8", {
     method: "POST", body: JSON.stringify({ project_id: 10, role_id: 3 }),
   }));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Access for Payments" }).parentElement?.parentElement).toHaveTextContent("Maintainer"));
 });
 
 it("shows a rejected role change without claiming it succeeded", async () => {
@@ -94,7 +106,7 @@ it("shows a rejected role change without claiming it succeeded", async () => {
   expect(screen.queryByText("Organization role updated.")).not.toBeInTheDocument();
 });
 
-it("clears the old organization's projects when selecting another organization", async () => {
+it("keeps the management filter and clears old projects when selecting an organization from the next page", async () => {
   mount();
   await screen.findByText("Payments");
   await choose("Organization", "Other org");
@@ -102,8 +114,9 @@ it("clears the old organization's projects when selecting another organization",
   expect(screen.queryByText("Payments")).not.toBeInTheDocument();
   await choose("Access scope", "Selected projects only");
   await choose("Access for Other project", "Writer");
+  expect(screen.getByText("Selected projects (1)")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Add membership" }));
-  await waitFor(() => expect(fetchJson).toHaveBeenCalledWith("org_members_url/2", {
-    method: "POST", body: JSON.stringify({ email: target.email, project_grants: [{ project_id: 20, role_id: 2 }] }),
+  await waitFor(() => expect(fetchJson).toHaveBeenCalledWith("org_member_detail_url/2/8", {
+    method: "POST", body: JSON.stringify({ project_grants: [{ project_id: 20, role_id: 2 }] }),
   }));
 });

@@ -1,3 +1,4 @@
+import type { ProjectAction } from "../types";
 import { useEffect, useState } from "react";
 
 import type { Finding, Severity } from "../types";
@@ -16,15 +17,14 @@ const severityOptions: Array<{ value: Severity; label: string }> = [
 
 type Props = {
   finding: Finding;
-  permissionProductId?: number;
-  permissionOrganizationId?: number;
+  projectActions?: ProjectAction[];
   onChanged?: (severity: Severity) => void;
   isLocked?: boolean;
 };
 
 export default function FindingSeverityControl({
   finding,
-  permissionOrganizationId,
+  projectActions,
   onChanged,
   isLocked = false,
 }: Props) {
@@ -36,7 +36,7 @@ export default function FindingSeverityControl({
   }, [finding.severity]);
 
   return (
-    <PermissionGate action="write" organizationId={permissionOrganizationId}>
+    <PermissionGate action="finding_edit" projectActions={projectActions}>
       <div className="w-56">
         <div className="mb-1 flex items-center gap-1 text-xs text-slate-400">
           <svg

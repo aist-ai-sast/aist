@@ -58,7 +58,9 @@ type RouteMap = {
   ui_settings_path: string;
   ui_org_integrations_path: string;
   ui_users_path: string;
+  org_invitations_url: string;
   org_members_url: string;
+  org_member_options_url: string;
   org_member_detail_url: string;
   org_member_reset_password_url: string;
   org_member_reset_access_url: string;

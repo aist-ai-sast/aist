@@ -1,15 +1,11 @@
 {% extends "aist/sso/admin_base.html" %}
 {% block title %}{{ organization.name }} — Google sign-in{% endblock %}
 {% block access_content %}
-<p class="access-muted">Choose who can sign in or request access. Memberships and administrator privileges always require explicit approval.</p>
+<p class="access-muted">Choose who can sign in or request access. Invitations already include approved access. Only unsolicited requests need review.</p>
 <fieldset class="access-section"><legend><i class="fa-solid fa-key" aria-hidden="true"></i> Google Auth integration</legend>
-  <p class="access-muted">This is the same encrypted integration managed in the client portal. Each organization has one Google OAuth client.</p>
-  <form method="post" class="access-form">{% csrf_token %}<input type="hidden" name="section" value="integration">
-    {% if integration_form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ integration_form.non_field_errors }}</div>{% endif %}
-    {% for field in integration_form %}{% include "aist/sso/field.html" %}{% endfor %}
-    <p class="help-block">Register this redirect URI in Google Cloud: <code class="access-link">{{ callback_url }}</code></p>
-    <button class="btn btn-primary" type="submit"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save Google integration</button>
-  </form>
+  <p>{% if integration.is_active %}Organization client enabled{% elif integration %}Organization client disabled{% else %}No organization client configured{% endif %}</p>
+  <p>Redirect URI <code class="access-link">{{ callback_url }}</code></p>
+  <a class="btn btn-default" href="{% url 'client_integrations' %}?organization={{ organization.pk }}&amp;integration=GOOGLE_AUTH"><i class="fa-solid fa-key" aria-hidden="true"></i> Manage Google Auth in Integrations</a>
 </fieldset>
 <fieldset class="access-section"><legend><i class="fa-solid fa-building-shield" aria-hidden="true"></i> Account eligibility</legend>
 <form method="post" class="access-form">{% csrf_token %}
@@ -22,7 +18,7 @@
 </form>
 </fieldset>
 <fieldset class="access-section"><legend><i class="fa-solid fa-link" aria-hidden="true"></i> Sign-in link</legend>
-  <p class="access-muted">Applicants enter their email. AIST selects the Google client; an administrator approves their organization and access.</p>
+  <p class="access-muted">AIST selects the Google client using the email address. Only applicants without an invitation need approval.</p>
   <a class="access-link" href="{{ request_url }}">{{ request_url }}</a>
 </fieldset>
 {% endblock %}

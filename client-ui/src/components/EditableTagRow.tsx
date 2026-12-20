@@ -1,10 +1,10 @@
+import type { ProjectAction } from "../types";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Command } from "cmdk";
 
 import PermissionGate from "./PermissionGate";
 import TagChip from "./TagChip";
 import TagComboboxPopover, { Kbd } from "./TagComboboxPopover";
-import type { PermissionAction } from "../lib/permissions";
 import { isSystemTag, validateTag } from "../lib/tagRules";
 
 export type EditableTagRowProps = {
@@ -14,13 +14,8 @@ export type EditableTagRowProps = {
   /** The subset of `tags` inherited from the project: shown, never editable here. */
   inheritedTags?: string[];
   /** The capability that editing this object's tags requires. */
-  action: PermissionAction;
-  /**
-   * Organization that owns the object. Until it is known the row stays
-   * read-only: without it the role falls back to the best one the user holds
-   * anywhere, which would offer the control on an object the server refuses.
-   */
-  permissionOrganizationId?: number;
+  action: ProjectAction;
+  projectActions?: ProjectAction[];
   /** Replaces the whole editable tag list. System tags are never included. */
   onChange: (tags: string[]) => void;
   /**
@@ -83,7 +78,7 @@ export default function EditableTagRow({
   tags,
   suggestions,
   action,
-  permissionOrganizationId,
+  projectActions,
   onChange,
   pending = false,
   visibleCount = 0,
@@ -395,16 +390,10 @@ export default function EditableTagRow({
     </div>
   );
 
-  // The organization has to be known before the gate can resolve the role; while
-  // it is not, the read-only row is what the viewer gets.
-  if (permissionOrganizationId === undefined) {
-    return row(false);
-  }
-
   return (
     <PermissionGate
       action={action}
-      organizationId={permissionOrganizationId}
+      projectActions={projectActions}
       fallback={row(false)}
       loadingFallback={row(false)}
     >

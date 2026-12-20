@@ -1,3 +1,39 @@
-{% extends "dojo/users.html" %}
-{% load aist_google %}
-{% block content %}{% google_access_tabs %}{{ block.super }}{% endblock %}
+{% extends "aist/sso/admin_base.html" %}
+{% load aist_google filter_tags navigation_tags display_tags %}
+{% block title %}<i class="fa-solid fa-users" aria-hidden="true"></i> Users{% endblock %}
+{% block access_content %}
+<div class="access-actions">
+  {% csrf_token %}
+  {% aist_user_access_editor mode="directory" %}
+  <button id="show-filters" data-toggle="collapse" data-target="#the-filters" class="btn btn-default toggle-filters"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filters</button>
+</div>
+<div id="the-filters" class="is-filters collapse {% if filtered.form|has_active_filters %}in{% endif %}">
+  {% include "dojo/filter_snippet.html" with form=filtered.form %}
+</div>
+<div class="access-table">
+  <table class="table table-striped" id="users">
+    <thead><tr>
+      <th>{% dojo_sort request "Username" "username" "asc" %}</th>
+      <th>{% dojo_sort request "Email" "email" %}</th>
+      <th>{% dojo_sort request "First name" "first_name" %}</th>
+      <th>{% dojo_sort request "Last name" "last_name" %}</th>
+      <th>{% dojo_sort request "Status" "is_active" %}</th>
+      <th>{% dojo_sort request "Superuser" "is_superuser" %}</th>
+      <th>{% dojo_sort request "Staff" "is_staff" %}</th>
+      <th class="text-nowrap">Last sign-in</th><th>Actions</th>
+    </tr></thead>
+    <tbody>{% for account in users %}
+      <tr>
+        <td><a href="{% url 'view_user' account.pk %}">{{ account.username }}</a></td>
+        <td>{{ account.email }}</td><td>{{ account.first_name }}</td><td>{{ account.last_name }}</td>
+        <td>{% if account.is_active %}<i class="fa-solid fa-circle-check" aria-hidden="true"></i> Active{% else %}Disabled{% endif %}</td>
+        <td>{{ account.is_superuser|yesno:"Yes,No" }}</td><td>{{ account.is_staff|yesno:"Yes,No" }}</td>
+        <td class="text-nowrap">{{ account.last_login|date:"M j, Y H:i"|default:"Never" }}</td>
+        <td class="text-nowrap"><a class="btn btn-default btn-sm" href="{% url 'action_history' account|content_type account.pk %}" title="View history" aria-label="View history for {{ account.username }}"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i></a>
+          <a class="btn btn-default btn-sm" href="{% url 'view_user' account.pk %}"><i class="fa-solid fa-user-gear" aria-hidden="true"></i> Manage</a></td>
+      </tr>
+    {% empty %}<tr><td colspan="9">No matching users</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+<div class="access-pagination">{% include "dojo/paging_snippet.html" with page=users page_size=True %}</div>
+{% endblock %}

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { credentialsFor, loginByApi } from "./support";
+import { checkColumnAlignment, credentialsFor, loginByApi } from "./support";
 
 test("approval selects retain the admin widget after organization and access changes", async ({ page }) => {
   await loginByApi(page);
@@ -8,48 +8,18 @@ test("approval selects retain the admin widget after organization and access cha
   const applicant = page.getByRole("row").filter({ hasText: "google-applicant@example.test" });
   await applicant.getByRole("link", { name: "Review" }).click();
 
-  // Wait for HTMX's full settle phase: an early Chosen initialization can be undone
-  // when HTMX restores the server-rendered class/style attributes on matching IDs.
-  await page.evaluate(() => {
-    document.addEventListener("htmx:afterSettle", (event) => {
-      if (!(event.target instanceof Element) || event.target.id !== "approval-fields") return;
-      document.body.dataset.approvalSettles = String(Number(document.body.dataset.approvalSettles ?? 0) + 1);
-    });
-  });
-  let settles = 0;
-  const choose = async (id: string, name: string) => {
-    await page.locator(`#${id}_chosen .chosen-single`).click();
-    await page.locator(`#${id}_chosen .active-result`).filter({ hasText: name }).click();
+  const choose = async (label: string, name: string) => {
+    await page.locator(".aist-admin-select").filter({ has: page.getByRole("combobox", { name: label, exact: true }) })
+      .locator(".ant-select-selector").click();
+    await page.getByRole("option", { name, exact: true }).click();
   };
+  await choose("Organization", "Acme Platform");
   for (const [width, access] of [[1440, "Selected projects only"], [390, "Organization member"], [1440, "Selected projects only"]] as const) {
     await page.setViewportSize({ width, height: 1000 });
-    await choose("id_access", access);
-    await expect(page.locator("body")).toHaveAttribute("data-approval-settles", String(++settles));
-    for (const id of ["id_organization", "id_access", "id_role"]) {
-      await expect(page.locator(`#${id}`)).toBeHidden();
-      await expect(page.locator(`#${id}_chosen`)).toHaveCount(1);
-      await expect(page.locator(`#${id}_chosen`)).toBeVisible();
-    }
-    await page.locator("#id_role_chosen .chosen-single").click();
-    const writer = page.locator("#id_role_chosen .active-result").filter({ hasText: "Writer" });
-    const option = await writer.elementHandle();
-    await page.evaluate(async () => {
-      const alert = document.querySelector("#alert_count")!;
-      const htmx = (window as unknown as {
-        htmx: { ajax: (method: string, url: string, options: { target: Element; swap: string }) => void };
-      }).htmx;
-      await new Promise<void>((resolve) => {
-        alert.addEventListener("htmx:afterSettle", () => resolve(), { once: true });
-        htmx.ajax("GET", alert.getAttribute("hx-get")!, { target: alert, swap: "innerHTML" });
-      });
-    });
-    expect(await option!.evaluate((element) => element.isConnected)).toBe(true);
-    await writer.click();
-    await choose("id_organization", width === 390 ? "Acme Platform" : "Nova Payments");
-    await expect(page.locator("body")).toHaveAttribute("data-approval-settles", String(++settles));
-    await expect(page.locator("#id_role_chosen .chosen-single")).toContainText("Writer");
-    await expect(page.locator(".google-access select:visible")).toHaveCount(0);
-    await expect(page.locator("#approval-fields")).toHaveCSS("opacity", "1");
+    await choose("Access scope", access);
+    if (access === "Organization member") await choose("Organization role", "Writer");
+    else await expect(page.locator(".project-access-row").first()).toBeVisible();
+    await expect(page.getByText("Superuser", { exact: true })).toHaveCount(0);
     expect(await page.locator(".google-access").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: `test-results/access-request-review-${width}.png`, fullPage: true, animations: "disabled" });
@@ -97,7 +67,7 @@ for (const width of [390, 1440]) {
     if (await googleButton.count()) {
       await expect(page.getByLabel("Google account email")).toBeVisible();
       await expect(page.getByLabel("Google account email")).toHaveAttribute("required", "");
-      await expect(page.getByRole("heading", { name: "New to AIST?" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Already invited?" })).toBeVisible();
       const logo = googleButton.locator("img");
       await expect(logo).toBeVisible();
       expect(await logo.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0)).toBe(true);
@@ -125,12 +95,79 @@ test("administrator manages roles and projects on the existing user edit form", 
   expect(org).toBeTruthy();
   const membersUrl = `/api/v2/aist/organizations/${org.id}/members/`;
   const csrf = (await page.context().cookies()).find((cookie) => cookie.name === "csrftoken")!.value;
+  const email = `admin-editor-${Date.now()}@example.test`;
   const response = await page.request.post(membersUrl, {
-    headers: { "X-CSRFToken": csrf },
-    data: { email: `admin-editor-${Date.now()}@example.test`, role_id: 2 },
+    headers: { "X-CSRFToken": csrf }, data: { email, role_id: 2 },
   });
   expect(response.status(), await response.text()).toBe(201);
-  const userId = (await response.json()).user_id as number;
+  expect(await response.json()).toHaveProperty("outcome", "invited");
+  await page.goto("/aist-admin/user/invitations/");
+  const table = page.locator(".aist-invitations");
+  await expect(table.getByText(email)).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  expect(await table.locator(".ant-table-content").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await checkColumnAlignment(table);
+  await table.getByRole("columnheader", { name: "Email" }).click();
+  await expect(table.getByRole("columnheader", { name: "Email" })).toHaveAttribute("aria-sort", "ascending");
+  const inbox = await page.request.get(`http://mailhog:8025/api/v2/search?kind=to&query=${encodeURIComponent(email)}`);
+  const message = (await inbox.json()).items[0];
+  const html = await page.request.get(`http://mailhog:8025/api/v1/messages/${message.ID}/mime/part/1/download`);
+  expect(html.ok()).toBe(true);
+  const path = await page.evaluate((body) => {
+    const document = new DOMParser().parseFromString(body, "text/html");
+    const link = Array.from(document.links).find((element) => element.textContent?.trim() === "Accept invitation");
+    const url = new URL(link!.href);
+    return url.pathname + url.search + url.hash;
+  }, await html.text());
+  const owner = await page.context().browser()!.newPage({ baseURL: test.info().project.use.baseURL as string });
+  await loginByApi(owner, credentialsFor("org_owner"));
+  await owner.goto("/users");
+  const add = owner.getByRole("dialog");
+  async function addByEmail() {
+    await owner.getByRole("button", { name: "Add user" }).click();
+    await expect(add.getByText("Account type")).toHaveCount(0);
+    await add.getByPlaceholder("name@company.com").fill(email);
+    await add.getByRole("button", { name: "Add user" }).click();
+  }
+  await addByEmail();
+  await expect(owner.getByText(/Invitation created for/)).toBeVisible();
+  await page.goto("/users");
+  await page.getByRole("button", { name: "Organization", exact: true }).click();
+  await page.getByRole("option", { name: "Acme Platform", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Manage access" }).first()).toBeVisible();
+  await page.getByRole("tab", { name: "Invitations" }).click();
+  await expect(page.getByRole("row").filter({ hasText: email })).toContainText("Pending");
+  const guest = await page.context().browser()!.newPage({ baseURL: test.info().project.use.baseURL as string });
+  await guest.goto(path);
+  await expect(guest.getByText(email)).toBeVisible();
+  await guest.locator("details:not([open]) summary").count().then(async (closed) => {
+    if (closed) await guest.locator("summary").click();
+  });
+  await guest.locator("[name=new_password1]").fill("Fixture!Pass2026-aist");
+  await guest.locator("[name=new_password2]").fill("Fixture!Pass2026-aist");
+  await guest.locator("[name=new_password2]").press("Enter");
+  await expect(guest.getByText("Your account is ready")).toBeVisible();
+  await guest.getByRole("link", { name: "Sign in to AIST" }).click();
+  await expect(guest.getByPlaceholder("username")).toHaveValue(email);
+  await guest.getByPlaceholder("password").fill("Fixture!Pass2026-aist");
+  await guest.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(guest.getByRole("heading", { name: "Security Dashboard" })).toBeVisible();
+  await page.getByRole("tab", { name: "Members" }).click();
+  await expect(page.getByRole("row").filter({ hasText: email })).toContainText("Writer");
+  await owner.getByRole("tab", { name: "Invitations" }).click();
+  await owner.getByRole("button", { name: "Details for " + email }).click();
+  const details = owner.getByRole("dialog");
+  await expect(details.getByText("Revoked", { exact: true }).first()).toBeVisible();
+  await expect(details.locator(".ant-descriptions-item").filter({ hasText: "Revoked" }).last()).not.toContainText("·");
+  await details.getByRole("button", { name: "Close" }).click();
+  await owner.getByRole("tab", { name: "Members" }).click();
+  await addByEmail();
+  await expect(owner.getByText(/Access granted immediately. No email was sent/)).toBeVisible();
+  await expect(owner.getByRole("row").filter({ hasText: email })).toContainText("Reader");
+  await owner.close();
+  const members = await (await page.request.get(membersUrl)).json();
+  const userId = members.find((item: { email: string }) => item.email === email).user_id;
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/aist-admin/user/${userId}/edit`);
   const panel = page.getByRole("region", { name: "AIST access" });
   await expect(panel).toBeVisible();
@@ -140,7 +177,19 @@ test("administrator manages roles and projects on the existing user edit form", 
     .locator(".ant-select-selector").click();
   await page.getByRole("option", { name: "Maintainer", exact: true }).click();
   await expect(panel.getByRole("status")).toContainText("Organization role updated.");
-  const project = panel.locator(".project-access-row").first();
+  const projects = panel.locator(".project-access-row");
+  const project = projects.first();
+  const limited = await project.locator(".project-access-name").innerText();
+  const sibling = await projects.nth(1).locator(".project-access-name").innerText();
+  await project.locator(".ant-select-selector").click();
+  const projectList = await project.getByRole("combobox").getAttribute("aria-controls");
+  await page.locator(`[id="${projectList}"]`).getByRole("option", { name: "Reader", exact: true }).click();
+  await expect(project.locator(".ant-select-selection-item")).toHaveText("Reader");
+  await guest.goto("/products");
+  await expect(guest.getByText(limited, { exact: true }).first()).toBeVisible();
+  await expect(guest.getByRole("button", { name: "Add tag to project " + sibling, exact: true })).toBeVisible();
+  await expect(guest.getByRole("button", { name: "Add tag to project " + limited, exact: true })).toHaveCount(0);
+  await guest.close();
   await project.locator(".ant-select-selector").click();
   await page.getByRole("option", { name: "No access", exact: true }).click();
   await expect(panel.getByRole("status")).toContainText("Project access updated.");
@@ -156,6 +205,20 @@ test("administrator manages roles and projects on the existing user edit form", 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await panel.scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-results/admin-user-access-desktop.png", fullPage: true });
+
+  async function removeMembership() {
+    await panel.getByRole("button", { name: "Remove membership" }).click();
+    await page.locator(".ant-popconfirm").getByRole("button", { name: "Remove membership" }).click();
+    await expect(panel.getByRole("status")).toHaveText("Organization membership removed.");
+    await expect(panel.getByRole("button", { name: "Add membership" })).toBeVisible();
+  }
+
+  await removeMembership();
+  await panel.getByRole("button", { name: "Add membership" }).click();
+  await expect(panel.getByRole("status")).toHaveText("Organization membership added.");
+  await expect(panel.locator(".aist-access-toolbar .ant-select-selection-item").first()).toHaveText("Reader");
+  await removeMembership();
+  await expect(panel.getByText("Organization membership added.")).toHaveCount(0);
 });
 
 test("organization Google Auth is configured in Integrations and routes a new email to its client", async ({ page, browser }) => {
@@ -207,8 +270,8 @@ test("organization Google Auth is configured in Integrations and routes a new em
     await expect(section.getByText(integrationName, { exact: true })).toBeVisible();
 
     await page.goto(policyUrl);
-    await expect(page.getByRole("textbox", { name: "Client ID", exact: true })).toHaveValue(clientId);
-    await expect(page.getByLabel("Client Secret", { exact: true })).toHaveValue("");
+    await expect(page.getByRole("link", { name: "Manage Google Auth in Integrations" })).toBeVisible();
+    await expect(page.getByLabel("Client Secret", { exact: true })).toHaveCount(0);
     const signup = await applicant.newPage();
     let authorizationUrl = "";
     await signup.route("**/auth/google/", async (route) => {
@@ -253,4 +316,22 @@ test("access request filters use the admin select and keep paging inside its pan
     await expect(paging).toHaveCSS("font-size", "14px");
     await page.screenshot({ path: `test-results/access-request-filters-${width}.png`, fullPage: true });
   }
+});
+
+test("only the admin directory offers a platform invitation", async ({ page }) => {
+  await loginByApi(page);
+  await page.goto("/aist-admin/user");
+  await checkColumnAlignment(page.locator("#users"));
+  await page.getByRole("button", { name: "Add user", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator(".ant-select-selector").first().click();
+  await page.getByRole("option", { name: "Superuser" }).click();
+  await expect(dialog.getByText("Full platform access")).toBeVisible();
+  await expect(dialog.getByRole("combobox", { name: "Organization" })).toHaveCount(0);
+  const email = `platform-invite-${Date.now()}@example.test`;
+  await dialog.getByPlaceholder("name@company.com").fill(email);
+  await dialog.getByRole("button", { name: "Add user" }).click();
+  await expect(page.getByText(`Invitation created for ${email}`, { exact: false })).toBeVisible();
+  await page.getByRole("link", { name: /Invitations/ }).click();
+  await expect(page.getByRole("row").filter({ hasText: email })).toContainText("Platform");
 });

@@ -128,10 +128,9 @@ class ResolveScopingTests(TestCase):
         self.assertEqual(view.resolve(pk=self.prod_a.id).id, self.prod_a.id)
 
     def test_reader_cannot_resolve_write(self):
-        # POST → write permission (Product_Edit); a Reader is not in that queryset.
-        view = self._view("POST", self.reader_a)
-        with self.assertRaises(Http404):
-            view.resolve(pk=self.prod_a.id)
+        for method in ("POST", "PATCH", "DELETE"):
+            with self.subTest(method=method), self.assertRaises(Http404):
+                self._view(method, self.reader_a).resolve(pk=self.prod_a.id)
 
     def test_maintainer_can_resolve_write(self):
         view = self._view("POST", self.maintainer_a)

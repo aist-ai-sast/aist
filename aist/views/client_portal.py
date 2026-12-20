@@ -24,7 +24,7 @@ def _replace_str_placeholder(url: str, token: str, name: str) -> str:
     return url.replace(token, f"{{{name}}}")
 
 
-def _build_routes() -> dict[str, Any]:
+def build_routes() -> dict[str, Any]:
     return {
         "login_url": reverse("client_login"),
         "google_login_url": reverse("google_access_start") if google_enabled() else "",
@@ -195,6 +195,14 @@ def _build_routes() -> dict[str, Any]:
             "integration_type",
         ),
         "ui_org_integrations_path": reverse("client_integrations"),
+        "org_invitations_url": _replace_int_placeholder(
+            reverse("aist_api:org_invitations", kwargs={"org_id": 0}),
+            "org_id",
+        ),
+        "org_member_options_url": _replace_int_placeholder(
+            reverse("aist_api:org_member_options", kwargs={"org_id": 0}),
+            "org_id",
+        ),
         "org_members_url": _replace_int_placeholder(
             reverse("aist_api:org_member_list_create", kwargs={"org_id": 0}),
             "org_id",
@@ -316,7 +324,7 @@ def _build_routes() -> dict[str, Any]:
 
 def client_portal_index(request, **_route_params):
     """The client portal page; every route serves it, and the client reads its own route's parameters."""
-    routes = _build_routes()
+    routes = build_routes()
     csrf_token = get_token(request)
     return render(
         request,

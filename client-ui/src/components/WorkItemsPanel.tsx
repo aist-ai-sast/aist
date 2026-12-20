@@ -1,3 +1,4 @@
+import type { ProjectAction } from "../types";
 import { useState } from "react";
 import * as Select from "@radix-ui/react-select";
 
@@ -6,11 +7,12 @@ import { useWorkItems } from "../lib/queries";
 import { useToast } from "./ToastProvider";
 import TextInput from "./TextInput";
 import type { WorkItemStatusCategory } from "../types";
+import ExternalReference from "./ExternalReference";
 import PermissionGate from "./PermissionGate";
 
 type WorkItemsPanelProps = {
   findingId: number;
-  organizationId?: number;
+  projectActions?: ProjectAction[];
 };
 
 const STATUS_LABEL: Record<WorkItemStatusCategory, string> = {
@@ -88,7 +90,7 @@ function StatusSelect({
   );
 }
 
-export default function WorkItemsPanel({ findingId, organizationId }: WorkItemsPanelProps) {
+export default function WorkItemsPanel({ findingId, projectActions }: WorkItemsPanelProps) {
   const toast = useToast();
   const { data: workItems = [], isLoading } = useWorkItems(findingId);
   const createMutation = useCreateWorkItem(findingId);
@@ -164,8 +166,8 @@ export default function WorkItemsPanel({ findingId, organizationId }: WorkItemsP
                   ) : null}
                   {wi.provider === null ? (
                     <PermissionGate
-                      action="write"
-                      organizationId={organizationId}
+                      action="finding_edit"
+                      projectActions={projectActions}
                       fallback={<span className={statusBadgeClass(wi.statusCategory)}>{STATUS_LABEL[wi.statusCategory]}</span>}
                     >
                       <StatusSelect
@@ -191,16 +193,9 @@ export default function WorkItemsPanel({ findingId, organizationId }: WorkItemsP
                 {wi.title ? (
                   <div className="text-slate-300 line-clamp-1">{wi.title}</div>
                 ) : null}
-                <a
-                  href={wi.externalUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block truncate text-brand-400 hover:underline"
-                >
-                  {wi.externalUrl}
-                </a>
+                <ExternalReference value={wi.externalUrl} className="block truncate text-brand-400 hover:underline" />
               </div>
-              <PermissionGate action="write" organizationId={organizationId}>
+              <PermissionGate action="finding_edit" projectActions={projectActions}>
                 <button
                   type="button"
                   className="aist-icon-button shrink-0 text-slate-400 hover:text-danger-400"
@@ -218,7 +213,7 @@ export default function WorkItemsPanel({ findingId, organizationId }: WorkItemsP
         </ul>
       )}
 
-      <PermissionGate action="write" organizationId={organizationId}>
+      <PermissionGate action="finding_edit" projectActions={projectActions}>
         {addOpen ? (
           <div className="rounded-lg border border-night-500 bg-night-800/60 p-3 space-y-2">
             <div className="text-xs uppercase tracking-[0.15em] text-slate-400">Link external issue</div>

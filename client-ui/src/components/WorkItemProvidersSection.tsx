@@ -322,7 +322,7 @@ export default function WorkItemProvidersSection({ orgId }: { orgId: number }) {
       {showForm && !editingId ? (
         <WorkItemProviderForm orgId={orgId} editing={null} onDone={handleDone} />
       ) : !editingId ? (
-        <PermissionGate action="manage_access" organizationId={orgId}>
+        <PermissionGate action="org_manage" organizationId={orgId}>
           <AddButton onClick={() => setShowForm(true)} />
         </PermissionGate>
       ) : null}

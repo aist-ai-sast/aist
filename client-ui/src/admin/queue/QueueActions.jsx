@@ -10,7 +10,7 @@ export function QueueAction({ run, action, onClick, Icon, iconOnly = false }) {
   const title = meta.title || meta.verb || action.name;
   const allowed = useContext(QueuePermission);
   return (
-    <PermissionGate action="operate_project" decision={allowed}>
+    <PermissionGate action="project_operate" decision={allowed}>
       <Tooltip title={meta.verb || title}>
         <Button
           className={

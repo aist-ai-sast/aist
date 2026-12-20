@@ -120,7 +120,7 @@ export default function App() {
     void queryClient.invalidateQueries({ queryKey: ["auth-status"] });
   };
 
-  // Anonymous set-password page (emailed invite/reset link) — outside RequireAuth.
+  // Anonymous set-password page (emailed password reset link) — outside RequireAuth.
   if (location.pathname.startsWith("/auth/set-password/")) {
     return (
       <div className="min-h-screen bg-night-800 text-slate-100">

@@ -1,27 +1,20 @@
 import type { ReactNode } from "react";
 
-import { usePermissions, type PermissionAction } from "../lib/permissions";
+import type { ProjectAction } from "../types";
+import { usePermissions } from "../lib/permissions";
 
 type PermissionGateProps = {
-  action: PermissionAction;
+  action: "org_manage" | ProjectAction;
+  projectActions?: ProjectAction[];
   fallback?: ReactNode;
   loadingFallback?: ReactNode;
   children: ReactNode;
   organizationId?: number;
-  /** Resource-scoped decision supplied by the server-rendered admin page. */
+  /** Decision for a server-rendered action or a selection of resources. */
   decision?: boolean;
 };
 
-const actionMap: Record<PermissionAction, (perms: ReturnType<typeof usePermissions>) => boolean> = {
-  write: (perms) => perms.canWrite,
-  operate_project: (perms) => perms.canOperateProject,
-  comment: (perms) => perms.canComment,
-  enable: (perms) => perms.canEnable,
-  manage_access: (perms) => perms.canManageAccess,
-};
-
 function ProfilePermissionGate({
-  action,
   fallback = null,
   loadingFallback = null,
   children,
@@ -29,10 +22,11 @@ function ProfilePermissionGate({
 }: PermissionGateProps) {
   const perms = usePermissions(organizationId);
   if (perms.isLoading) return <>{loadingFallback}</>;
-  return actionMap[action](perms) ? <>{children}</> : <>{fallback}</>;
+  return perms.actions.includes("org_manage") ? <>{children}</> : <>{fallback}</>;
 }
 
 export default function PermissionGate(props: PermissionGateProps) {
   if (props.decision !== undefined) return <>{props.decision ? props.children : props.fallback ?? null}</>;
-  return <ProfilePermissionGate {...props} />;
+  if (props.action === "org_manage") return <ProfilePermissionGate {...props} />;
+  return <>{props.projectActions?.includes(props.action) ? props.children : props.fallback ?? null}</>;
 }

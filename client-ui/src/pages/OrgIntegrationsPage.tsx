@@ -6,7 +6,8 @@ import ProjectOverridesSection from "../components/ProjectOverridesSection";
 export default function OrgIntegrationsPage() {
   const manageableOrgsQuery = useManageableOrgs();
 
-  const orgs = manageableOrgsQuery.data ?? [];
+  const requested = Number(new URLSearchParams(window.location.search).get("organization"));
+  const orgs = (manageableOrgsQuery.data ?? []).filter((org) => !requested || org.id === requested);
 
   if (manageableOrgsQuery.isLoading) {
     return (
@@ -35,7 +36,8 @@ export default function OrgIntegrationsPage() {
 
       {orgs.map((org) => (
         <div key={org.id} className="space-y-4">
-          {orgs.length > 1 && (
+          {requested > 0 && <a className="text-brand-500" href={`/aist-admin/user/organization-sign-in/${org.id}/`}>Back to sign-in policy</a>}
+          {(orgs.length > 1 || requested > 0) && (
             <div className="text-xs uppercase tracking-[0.2em] text-slate-400 pt-2">
               {org.name}
             </div>

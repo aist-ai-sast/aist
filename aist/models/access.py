@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.db import models
@@ -15,6 +17,25 @@ from aist.models.projects import AISTProject
 class ApiTokenScope(models.TextChoices):
     READ_ONLY = "read_only", "Read only"
     READ_WRITE = "read_write", "Read and write"
+
+
+@dataclass(frozen=True, slots=True)
+class TokenAuthority:
+    organization_id: int
+    scope: str
+
+    @property
+    def allows_writes(self):
+        return self.scope == ApiTokenScope.READ_WRITE
+
+    @staticmethod
+    def for_user(user):
+        return getattr(user, "_aist_token_authority", None)
+
+    @classmethod
+    def permits_mutations(cls, user):
+        authority = cls.for_user(user)
+        return authority is None or authority.allows_writes
 
 
 # Public, non-secret prefix identifying an AIST personal access token.
@@ -78,6 +99,14 @@ class AISTApiToken(models.Model):
             f"AISTApiToken(user={self.user_id}, organization={self.organization_id}, "
             f"name={self.name!r}, scope={self.scope})"
         )
+
+    @property
+    def authority(self):
+        return TokenAuthority(self.organization_id, self.scope)
+
+    def scoped_user(self):
+        self.user._aist_token_authority = self.authority
+        return self.user
 
     @classmethod
     def issue(
@@ -209,13 +238,9 @@ class OrgMemberAccessScope(models.Model):
     other project — see ``ProjectAccessDenial`` for how a full member's
     single-project "No access" is represented instead.
 
-    Written and read exclusively through
-    ``aist.members.service.OrganizationMembershipService`` and
-    ``aist.queries.get_restricted_organization_ids`` (used by
-    ``get_authorized_aist_products``) — never re-derive "is this member
-    restricted" from ``Product_Member`` row counts; a full member CAN
-    legitimately have ``Product_Member`` rows (per-project downgrades),
-    so their existence does not imply restricted.
+    The membership service writes the flag. ProductAccess and MembershipPolicy
+    read it directly. Grant counts cannot identify a restricted member because
+    full members can have project-specific downgrades.
     """
 
     organization = models.ForeignKey(

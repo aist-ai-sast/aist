@@ -1,5 +1,5 @@
 {% extends "aist/sso/public_base.html" %}
-{% load static %}
+{% load static aist_google %}
 {% block google_content %}
 <div class="inline-flex rounded-xl border border-night-500 bg-night-900 p-3 {% if error or application.status == 'rejected' %}text-danger-500{% else %}text-brand-500{% endif %}" aria-hidden="true">
   {% if error or application.status == 'rejected' %}{% include "aist/sso/icon.html" %}
@@ -10,6 +10,9 @@
 {% if error %}
   <h1 class="mt-3 text-2xl font-semibold text-white">Unable to sign in</h1>
   <p role="alert" class="mt-3 text-sm leading-relaxed text-danger-500">{{ error }}</p>
+  {% google_enabled as enabled %}
+  {% if enabled %}<a class="aist-google-button mt-6" href="{% url 'google_access_start' %}">Choose another Google account</a>{% endif %}
+  <p class="mt-3 text-sm text-slate-400">If you were invited, reopen the latest invitation email to choose a sign-in method.</p>
 {% elif application.status == 'pending' %}
   <h1 class="mt-3 text-2xl font-semibold text-white">Request submitted</h1>
   <p class="mt-3 text-sm leading-relaxed text-slate-400">Your request has been submitted. An administrator will review it and assign access.</p>

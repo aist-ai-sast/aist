@@ -100,3 +100,14 @@ class VpnLinkField(serializers.PrimaryKeyRelatedField):
         if violations:
             raise serializers.ValidationError(violations[0].label)
         return vpn
+
+
+class StrictInputMixin:
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and (unknown := set(data) - set(self.fields)):
+            raise serializers.ValidationError(dict.fromkeys(sorted(unknown), "Unknown field."))
+        return super().to_internal_value(data)
+
+
+class StrictInput(StrictInputMixin, serializers.Serializer):
+    pass

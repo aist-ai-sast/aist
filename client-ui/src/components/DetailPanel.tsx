@@ -1,3 +1,4 @@
+import type { ProjectAction } from "../types";
 import { Suspense, lazy } from "react";
 import type { AIResponse, Finding } from "../types";
 import type { TagFilterValue } from "../lib/tagFilter";
@@ -12,8 +13,7 @@ const FindingDetailTabs = lazy(() => import("./FindingDetailTabs"));
 
 type DetailPanelProps = {
   finding?: Finding;
-  permissionProductId?: number;
-  permissionOrganizationId?: number;
+  projectActions?: ProjectAction[];
   aiResponse?: AIResponse | null;
   embedded?: boolean;
   tagFilter?: TagFilterValue;
@@ -28,8 +28,7 @@ type DetailPanelProps = {
 
 export default function DetailPanel({
   finding,
-  permissionProductId,
-  permissionOrganizationId,
+  projectActions,
   aiResponse,
   embedded = false,
   tagFilter,
@@ -119,8 +118,7 @@ export default function DetailPanel({
         >
           <FindingDetailTabs
             finding={finding}
-            permissionProductId={permissionProductId}
-            permissionOrganizationId={permissionOrganizationId}
+            projectActions={projectActions}
             aiResponse={aiResponse}
             embedded={embedded}
             tagFilter={tagFilter}
@@ -133,15 +131,13 @@ export default function DetailPanel({
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <FindingSeverityControl
           finding={finding}
-          permissionProductId={permissionProductId}
-          permissionOrganizationId={permissionOrganizationId}
+          projectActions={projectActions}
           onChanged={(severity) => onSeverityChanged?.(finding.id, severity)}
           isLocked={isStatusEditLocked}
         />
         <FindingStatusActions
           finding={finding}
-          permissionProductId={permissionProductId}
-          permissionOrganizationId={permissionOrganizationId}
+          projectActions={projectActions}
           onApplied={(reason) => onCloseApplied?.(finding.id, reason)}
           onReopened={() => onReopened?.(finding.id)}
           isLocked={isStatusEditLocked}

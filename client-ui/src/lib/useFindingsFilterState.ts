@@ -160,5 +160,5 @@ export function useFindingsFilterState({ projects, extraParams }: UseFindingsFil
     [apply, availableTags, clearAll, projects, state, tagsQuery.data],
   );
 
-  return { state, debounced, apply, clearAll, chips, removeChip, panelProps };
+  return { state, debounced, apply, clearAll, chips, removeChip, panelProps, projectsById };
 }

@@ -32,9 +32,6 @@ const queryClient = new QueryClient({
       refetchOnWindowFocus: false,
       retry: shouldRetry,
     },
-    mutations: {
-      retry: shouldRetry,
-    },
   },
 });
 

@@ -1,4 +1,6 @@
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
+
+import type { FindingApi } from "../src/lib/queries";
 
 const cachedAuthCookies = new Map<string, Awaited<ReturnType<BrowserContext["cookies"]>>>();
 
@@ -98,6 +100,23 @@ export async function openPipelines(page: Page) {
   await expect.poll(async () => cards.count(), { timeout: 30_000 }).toBeGreaterThan(0);
 }
 
+export async function failNextPost(page: Page, url: string) {
+  async function intercept(route: Route) {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fulfill({ status: 503 });
+    await page.unroute(url, intercept);
+  }
+  await page.route(url, intercept);
+}
+
+export async function getFirstFindingId(page: Page): Promise<number> {
+  const response = await page.request.get("/api/v2/aist/findings/?limit=1");
+  expect(response.status(), await response.text()).toBe(200);
+  const { results }: { results: FindingApi[] } = await response.json();
+  expect(results[0]?.id).toBeTruthy();
+  return results[0].id;
+}
+
 export async function openFindings(
   page: Page,
   search = "",
@@ -109,5 +128,18 @@ export async function openFindings(
   if (requireCards) {
     const cards = page.locator("article[role='button']");
     await expect.poll(async () => cards.count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  }
+}
+
+export async function checkColumnAlignment(table: Locator) {
+  for (const width of [1440, 390]) {
+    await table.page().setViewportSize({ width, height: 1000 });
+    await expect.poll(() => table.evaluate((element) => {
+      const headers = [...element.querySelectorAll("thead th")];
+      const row = element.querySelector("tbody tr:not(.ant-table-measure-row)")?.querySelectorAll("td");
+      if (!row || headers.length !== row.length || !headers.length) return false;
+      const start = (cell: Element) => cell.getBoundingClientRect().left + parseFloat(getComputedStyle(cell).paddingLeft);
+      return headers.every((header, index) => Math.abs(start(header) - start(row[index])) < 1);
+    })).toBe(true);
   }
 }

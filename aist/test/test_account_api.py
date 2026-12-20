@@ -20,7 +20,8 @@ from dojo.models import (
 )
 from rest_framework.test import APIClient
 
-from aist.models import AISTProject, Organization
+from aist.models import Organization
+from aist.test.project_fixtures import create_project
 from aist.test.test_api import AISTApiBase
 
 
@@ -128,23 +129,25 @@ class AISTAccountAPITests(AISTApiBase):
         organization.product_type = self.prod_type
         organization.save(update_fields=["product_type"])
 
-        with patch("aist.api.account.get_system_setting", return_value=True):
+        with patch("aist.authz.accounts.get_system_setting", return_value=True):
             response = self.client.get(reverse("aist_api:me"))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["username"], self.user.username)
-        self.assertIn("can_edit_profile", response.data)
-        self.assertIn("can_edit_username", response.data)
+        self.assertEqual(response.data["account_label"], "Client")
+        self.assertIn("edit_profile", response.data["allowed_actions"])
         memberships = response.data.get("organization_memberships", [])
         self.assertEqual(len(memberships), 1)
         self.assertEqual(memberships[0]["organization_name"], "Access Org")
         self.assertEqual(memberships[0]["role_name"], "Maintainer")
         # self.user is a Maintainer (AISTApiBase) -> genuinely has write access somewhere.
-        self.assertTrue(response.data["can_create_write_token"])
+        self.assertIn("create_write_token", memberships[0]["allowed_actions"])
+        self.assertIn("org_manage", memberships[0]["allowed_actions"])
+        self.assertNotIn("owner_grant", memberships[0]["allowed_actions"])
 
-    def test_me_get_can_create_write_token_false_for_reader_only_user(self):
+    def test_reader_profile_excludes_write_token_action(self):
         # A user whose only role anywhere is Reader must not be told they can
-        # mint a read/write API token (aist.queries.user_has_write_capability
-        # backs both this field and AISTApiTokenCreateSerializer.validate_scope).
+        # mint a read/write API token (aist.authz.policy.write_token_organizations
+        # backs both this field and AISTApiTokenCreateSerializer.validate).
         user = self.user.__class__.objects.create_user(
             username="reader-only",
             email="reader-only@example.com",
@@ -154,14 +157,17 @@ class AISTAccountAPITests(AISTApiBase):
         client.force_authenticate(user=user)
 
         pt = Product_Type.objects.create(name="Reader Only PT")
+        Organization.objects.create(name="Reader Only", product_type=pt)
+        Product.objects.create(name="Read only", prod_type=pt, sla_configuration_id=self.sla.id)
         role_reader, _ = Role.objects.get_or_create(id=Roles.Reader, defaults={"name": "Reader"})
         Product_Type_Member.objects.create(product_type=pt, user=user, role=role_reader)
 
-        with patch("aist.api.account.get_system_setting", return_value=True):
+        with patch("aist.authz.accounts.get_system_setting", return_value=True):
             response = client.get(reverse("aist_api:me"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertFalse(response.data["can_create_write_token"])
+        self.assertNotIn("create_write_token", response.data["organization_memberships"][0]["allowed_actions"])
+        self.assertNotIn("org_manage", response.data["organization_memberships"][0]["allowed_actions"])
 
     def test_me_get_returns_distinct_roles_for_two_orgs(self):
         # self.user is already a Maintainer of self.prod_type (AISTApiBase).
@@ -174,21 +180,23 @@ class AISTAccountAPITests(AISTApiBase):
 
         pt_two = Product_Type.objects.create(name="PT Two")
         Organization.objects.create(name="Org Two", product_type=pt_two)
-        product_two = Product.objects.create(
-            name="Product Two", description="desc", prod_type=pt_two, sla_configuration_id=self.sla.id,
-        )
-        AISTProject.objects.create(
-            product=product_two, supported_languages=["python"], compilable=False, profile={},
-        )
+        create_project(name="Product Two", product_type=pt_two, sla=self.sla)
         role_reader, _ = Role.objects.get_or_create(id=Roles.Reader, defaults={"name": "Reader"})
         Product_Type_Member.objects.create(product_type=pt_two, user=self.user, role=role_reader)
 
-        with patch("aist.api.account.get_system_setting", return_value=True):
+        with patch("aist.authz.accounts.get_system_setting", return_value=True):
             response = self.client.get(reverse("aist_api:me"))
 
         self.assertEqual(response.status_code, 200)
         memberships = {m["organization_name"]: m["role_name"] for m in response.data["organization_memberships"]}
         self.assertEqual(memberships, {"Org One": "Maintainer", "Org Two": "Reader"})
+        actions = {m["organization_name"]: m["allowed_actions"] for m in response.data["organization_memberships"]}
+        self.assertIn("org_manage", response.data["allowed_actions"])
+        self.assertIn("org_manage", actions["Org One"])
+        self.assertNotIn("org_manage", actions["Org Two"])
+        self.assertNotIn("finding_edit", actions["Org One"])
+        self.assertNotIn("create_write_token", actions["Org Two"])
+        self.assertIn("create_write_token", actions["Org One"])
 
     def test_me_get_returns_group_based_membership(self):
         user = self.user.__class__.objects.create_user(
@@ -210,7 +218,7 @@ class AISTAccountAPITests(AISTApiBase):
         Dojo_Group_Member.objects.create(group=group, user=user, role=role_reader)
         Product_Type_Group.objects.create(product_type=self.prod_type, group=group, role=role_reader)
 
-        with patch("aist.api.account.get_system_setting", return_value=True):
+        with patch("aist.authz.accounts.get_system_setting", return_value=True):
             response = client.get(reverse("aist_api:me"))
 
         self.assertEqual(response.status_code, 200)
@@ -220,13 +228,13 @@ class AISTAccountAPITests(AISTApiBase):
         self.assertEqual(memberships[0]["role_name"], "Reader")
 
     def test_me_patch_updates_profile(self):
-        with patch("aist.api.account.get_system_setting", return_value=True):
+        original = self.user.email
+        with patch("aist.authz.accounts.get_system_setting", return_value=True):
             response = self.client.patch(
                 reverse("aist_api:me"),
                 data={
                     "first_name": "Test",
                     "last_name": "User",
-                    "email": "test-user@example.com",
                     "username": "tester-updated",
                 },
                 format="json",
@@ -235,8 +243,17 @@ class AISTAccountAPITests(AISTApiBase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.first_name, "Test")
         self.assertEqual(self.user.last_name, "User")
-        self.assertEqual(self.user.email, "test-user@example.com")
+        self.assertEqual(self.user.email, original)
         self.assertEqual(self.user.username, "tester-updated")
+
+    def test_cannot_change_to_an_unused_email_in_client(self):
+        original = self.user.email
+        with patch("aist.authz.accounts.get_system_setting", return_value=True):
+            response = self.client.patch(reverse("aist_api:me"), {"email": "fresh@example.test"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("email", response.json())
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, original)
 
     def test_me_patch_email_collision_rejected(self):
         # auth_user.email has no DB-level unique constraint, and this
@@ -248,7 +265,7 @@ class AISTAccountAPITests(AISTApiBase):
             email="Taken@example.com",
             password="pass",  # noqa: S106
         )
-        with patch("aist.api.account.get_system_setting", return_value=True):
+        with patch("aist.authz.accounts.get_system_setting", return_value=True):
             response = self.client.patch(
                 reverse("aist_api:me"),
                 data={"email": "taken@example.com"},
@@ -261,7 +278,7 @@ class AISTAccountAPITests(AISTApiBase):
         self.assertEqual(other.email, "Taken@example.com")
 
     def test_me_patch_rejected_when_profile_edit_disabled(self):
-        with patch("aist.api.account.get_system_setting", return_value=False):
+        with patch("aist.authz.accounts.get_system_setting", return_value=False):
             response = self.client.patch(
                 reverse("aist_api:me"),
                 data={"first_name": "Blocked"},

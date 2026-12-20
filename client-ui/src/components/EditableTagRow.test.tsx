@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import type { ProjectAction } from "../types";
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
@@ -9,22 +10,7 @@ import EditableTagRow from "./EditableTagRow";
 import { installPopoverTestEnv } from "../lib/testPopoverEnv";
 
 const SUGGESTIONS = ["backend", "pci", "team-payments", "aist:auto-triage"];
-const ORG_ID = 7;
-
-// The row gates itself with the shared PermissionGate, so the role is what the
-// tests vary — not a boolean prop of its own.
-const permissions = {
-  canWrite: true,
-  canOperateProject: true,
-  canComment: true,
-  canEnable: true,
-  canManageAccess: true,
-  isLoading: false,
-};
-
-vi.mock("../lib/permissions", () => ({
-  usePermissions: () => permissions,
-}));
+let projectActions: ProjectAction[];
 
 /** Mirrors the real callers: the row is controlled, the parent persists. */
 function Harness({
@@ -46,8 +32,8 @@ function Harness({
       tags={tags}
       inheritedTags={inherited}
       suggestions={SUGGESTIONS}
-      action="operate_project"
-      permissionOrganizationId={ORG_ID}
+      action="project_operate"
+      projectActions={projectActions}
       ownerLabel="project billing-gateway"
       footnote={footnote}
       removalFootnote={removalFootnote}
@@ -75,7 +61,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  permissions.canOperateProject = true;
+  projectActions = ["finding_edit", "project_operate"];
 });
 
 afterEach(() => {
@@ -155,7 +141,7 @@ describe("EditableTagRow", () => {
   });
 
   it("shows tags but no editing controls without permission", () => {
-    permissions.canOperateProject = false;
+    projectActions = [];
     render(<Harness />);
 
     expect(screen.getByText("pci")).toBeInTheDocument();
@@ -163,12 +149,12 @@ describe("EditableTagRow", () => {
     expect(screen.queryByRole("button", { name: /Remove tag/ })).not.toBeInTheDocument();
   });
 
-  it("stays read-only until the owning organization is known", () => {
+  it("stays read-only until the project actions are known", () => {
     render(
       <EditableTagRow
         tags={["pci"]}
         suggestions={SUGGESTIONS}
-        action="operate_project"
+        action="project_operate"
         onChange={vi.fn()}
       />,
     );
@@ -182,8 +168,8 @@ describe("EditableTagRow", () => {
       <EditableTagRow
         tags={["pci"]}
         suggestions={SUGGESTIONS}
-        action="operate_project"
-        permissionOrganizationId={ORG_ID}
+        action="project_operate"
+        projectActions={projectActions}
         pending
         onChange={vi.fn()}
       />,
@@ -261,7 +247,7 @@ describe("EditableTagRow", () => {
       <EditableTagRow
         tags={["pci", "backend", "team-payments", "tier-1", "go"]}
         suggestions={SUGGESTIONS}
-        action="operate_project"
+        action="project_operate"
         visibleCount={3}
         onChange={vi.fn()}
       />,

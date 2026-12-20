@@ -1,3 +1,4 @@
+import type { ProjectAction } from "../types";
 import { useState } from "react";
 
 import type { AIResponse, Finding, FindingTimelineEvent } from "../types";
@@ -9,6 +10,7 @@ import { inferMarkdownStructure } from "../lib/dastNarrative";
 import { isDastFinding } from "../lib/findingStatus";
 import { useAddFindingNote, useUpdateFindingTags } from "../lib/mutations";
 import { useFinding, useFindingNotes, useFindingTagsByProject, useFindingTimeline } from "../lib/queries";
+import ExternalReference from "./ExternalReference";
 import PermissionGate from "./PermissionGate";
 import { useToast } from "./ToastProvider";
 import { ACCENT_SELECTED_CLASS } from "../lib/uiClasses";
@@ -21,8 +23,7 @@ import AiFixPanel from "./AiFixPanel";
 
 type FindingDetailTabsProps = {
   finding: Finding;
-  permissionProductId?: number;
-  permissionOrganizationId?: number;
+  projectActions?: ProjectAction[];
   aiResponse?: AIResponse | null;
   embedded?: boolean;
   tagFilter?: TagFilterValue;
@@ -144,15 +145,6 @@ function confidenceMeta(uncertaintyLevel?: number): { text: string; className: s
   return           { text: `${pct}% confidence`, className: "border-amber-400/40 bg-amber-400/10 text-amber-200" };
 }
 
-function refLabel(url: string): string {
-  try {
-    const hostname = new URL(url).hostname;
-    return hostname.startsWith("www.") ? hostname.slice(4) : hostname;
-  } catch {
-    return url;
-  }
-}
-
 function FindingReferences({ value }: { value: string }) {
   const references = value
     .split("\n")
@@ -160,39 +152,18 @@ function FindingReferences({ value }: { value: string }) {
     .filter(Boolean);
   return (
     <ul className="space-y-1">
-      {references.map((reference, index) => {
-        try {
-          const url = new URL(reference);
-          if (url.protocol === "http:" || url.protocol === "https:") {
-            return (
-              <li key={`${index}-${reference}`}>
-                <a
-                  href={url.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="break-all text-brand-200 hover:text-brand-100"
-                >
-                  {reference}
-                </a>
-              </li>
-            );
-          }
-        } catch {
-          // Plain reference labels fall through to text rendering.
-        }
-        return (
-          <li key={`${index}-${reference}`} className="break-all">
-            {reference}
-          </li>
-        );
-      })}
+      {references.map((reference, index) => (
+        <li key={`${index}-${reference}`}>
+          <ExternalReference value={reference} className="break-all text-brand-200 hover:text-brand-100" />
+        </li>
+      ))}
     </ul>
   );
 }
 
 export default function FindingDetailTabs({
   finding,
-  permissionOrganizationId,
+  projectActions,
   aiResponse,
   embedded = false,
   tagFilter = EMPTY_TAG_FILTER,
@@ -205,6 +176,7 @@ export default function FindingDetailTabs({
   const toast = useToast();
   const notesQuery = useFindingNotes(finding.id);
   const addNote = useAddFindingNote();
+  const noteReady = !addNote.isPending && note.trim().length > 0;
   const noteItems = notesQuery.data ?? [];
   const displayNotes = embedded ? noteItems.slice(0, 5) : noteItems;
   const detailQuery = useFinding(finding.id);
@@ -249,7 +221,7 @@ export default function FindingDetailTabs({
 
       {tab === "overview" ? (
         <div className="mt-4 space-y-4">
-          {resolvedTags.length || permissionOrganizationId !== undefined ? (
+          {resolvedTags.length || projectActions !== undefined ? (
             <div>
               <div className="text-xs uppercase tracking-[0.2em] text-slate-400">Tags</div>
               <div className="mt-2">
@@ -257,8 +229,8 @@ export default function FindingDetailTabs({
                   tags={resolvedTags}
                   inheritedTags={resolvedProjectTags}
                   suggestions={availableTagsQuery.data?.names ?? []}
-                  action="write"
-                  permissionOrganizationId={permissionOrganizationId}
+                  action="finding_edit"
+                  projectActions={projectActions}
                   pending={updateFindingTags.isPending}
                   size="md"
                   ownerLabel={`finding ${finding.id}`}
@@ -471,16 +443,12 @@ export default function FindingDetailTabs({
                   <div className="text-xs uppercase tracking-[0.2em] text-slate-400">References</div>
                   <div className="mt-2 flex flex-wrap gap-2">
                     {aiResponse.references.map((ref) => (
-                      <a
+                      <ExternalReference
                         key={ref}
-                        href={ref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={ref}
+                        value={ref}
+                        compact
                         className="rounded-full border border-night-500 bg-night-800 px-2.5 py-1 text-xs text-brand-200 transition hover:border-brand-600/40 hover:text-brand-100"
-                      >
-                        {refLabel(ref)}
-                      </a>
+                      />
                     ))}
                   </div>
                 </div>
@@ -514,28 +482,31 @@ export default function FindingDetailTabs({
 
       {tab === "notes" ? (
         <div className="mt-4 space-y-3">
-          <PermissionGate action="comment" organizationId={permissionOrganizationId}>
+          <PermissionGate action="finding_edit" projectActions={projectActions}>
             <div className="space-y-2">
               <textarea
                 className="w-full rounded-xl border border-night-500 bg-night-900 px-3 py-2 text-xs text-slate-200 outline-none focus-visible:outline-none focus-visible:ring-0 focus-visible:border-brand-600"
                 rows={3}
                 placeholder="Add notes for this finding..."
-                value={note}
+                value={addNote.isPending ? addNote.variables.entry : note}
+                disabled={addNote.isPending}
                 onChange={(event) => setNote(event.target.value)}
               />
               <div className="flex justify-end">
                 <button
                   className="rounded-xl border border-night-500 bg-transparent px-3 py-2 text-xs text-white inline-flex items-center gap-2 disabled:opacity-50"
                   onClick={() => {
-                    if (note.trim()) {
+                    if (noteReady) {
+                      // Consume the draft on click, before React Query publishes the pending state.
+                      setNote("");
                       addNote.mutate(
                         { id: finding.id, entry: note },
                         {
                           onSuccess: () => {
-                            setNote("");
                             toast.push("Note added.", "success");
                           },
                           onError: (error) => {
+                            setNote(note);
                             const message = error instanceof Error ? error.message : String(error);
                             toast.push(`Failed to add note: ${message}`, "error");
                           },
@@ -543,7 +514,7 @@ export default function FindingDetailTabs({
                       );
                     }
                   }}
-                  disabled={!note.trim()}
+                  disabled={!noteReady}
                 >
                   Add Notes
                 </button>
@@ -633,7 +604,7 @@ export default function FindingDetailTabs({
 
       {tab === "work_items" ? (
         <div className="mt-4">
-          <WorkItemsPanel findingId={finding.id} organizationId={permissionOrganizationId} />
+          <WorkItemsPanel findingId={finding.id} projectActions={projectActions} />
         </div>
       ) : null}
     </div>

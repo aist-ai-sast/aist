@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics, serializers
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response  # noqa: TC002
 
 from aist.api.schema import AISTApiTag
 from aist.authz import PUBLIC, Action, AISTAuthzMixin, queryset_for_action
+from aist.authz.permissions import require_administrator
 from aist.models import Organization
 from aist.queries import get_visible_aist_organizations
 
@@ -22,15 +22,6 @@ class AISTOrganizationSerializer(serializers.ModelSerializer):
         fields = ("id", "name", "description", "metadata", "product_type_id", "created", "updated")
 
     def create(self, validated_data):
-        request = self.context.get("request")
-        # Product_Type_Add is required unconditionally, even when an existing
-        # Product_Type is being reused by name — skipping it in that branch let
-        # any authenticated user create an Organization (and permanently claim
-        # its unique name) with zero permission check, just by naming it after
-        # any pre-existing Product_Type.
-        if request and not request.user.is_superuser:
-            msg = "Only a superuser can create an organization."
-            raise PermissionDenied(msg)
         organization = super().create(validated_data)
         organization.ensure_product_type()
         organization.refresh_from_db()
@@ -65,7 +56,7 @@ class OrganizationCreateAPI(AISTAuthzMixin, generics.ListCreateAPIView):
         responses={201: OpenApiResponse(AISTOrganizationSerializer, description="Organization created")},
     )
     def post(self, request, *args, **kwargs) -> Response:
-        # Use generic CreateAPIView logic for validation + object creation
+        require_administrator(request.user)
         return super().post(request, *args, **kwargs)
 
     @extend_schema(

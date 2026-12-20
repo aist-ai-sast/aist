@@ -57,7 +57,6 @@ export default function FindingDetailPage() {
     finding?.projectVersionType ?? findingProjectVersionQuery.data?.versionType;
   const resolvedProjectVersion =
     finding?.projectVersion ?? findingProjectVersionQuery.data?.version ?? normalizedMetaVersion;
-  // Only block on the primary finding error; secondary query failures degrade gracefully.
   const pageError = findingQuery.error ?? projectsQuery.error;
   const createdLabel = formatDateForUI(finding?.createdAt) ?? formatDateForUI(finding?.date);
   const findingsFilterLink = ({
@@ -203,16 +202,14 @@ export default function FindingDetailPage() {
         <div className="mt-4 flex flex-wrap items-end gap-3">
           <FindingSeverityControl
             finding={finding}
-            permissionProductId={aistProject?.productId}
-            permissionOrganizationId={aistProject?.organizationId ?? undefined}
+            projectActions={aistProject?.allowedActions}
             onChanged={(severity) => {
               setLocalFindingOverride({ severity });
             }}
           />
           <FindingStatusActions
             finding={finding}
-            permissionProductId={aistProject?.productId}
-            permissionOrganizationId={aistProject?.organizationId ?? undefined}
+            projectActions={aistProject?.allowedActions}
             onApplied={(reason) => {
               setLocalFindingOverride({
                 active: false,
@@ -270,8 +267,7 @@ export default function FindingDetailPage() {
       <section className="rounded-2xl border border-night-500 bg-night-700 p-5 shadow-panel">
         <FindingDetailTabs
           finding={finding}
-          permissionProductId={aistProject?.productId}
-          permissionOrganizationId={aistProject?.organizationId ?? undefined}
+          projectActions={aistProject?.allowedActions}
           aiResponse={aiResponse}
         />
       </section>

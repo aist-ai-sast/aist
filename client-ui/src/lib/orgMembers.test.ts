@@ -4,19 +4,18 @@ import { describe, expect, it } from "vitest";
 import { inviteResultMessage, type InviteResult } from "./orgMembers";
 
 const BASE: InviteResult = {
-  user_id: 1,
-  username: "new.user",
+  invitation_id: 1,
   email: "new.user@example.com",
-  invite_status: "invited",
+  outcome: "invited",
 };
 
 describe("inviteResultMessage", () => {
-  it("reports a real invite as an email being sent", () => {
-    expect(inviteResultMessage(BASE)).toBe("Invitation sent.");
+  it("distinguishes creation from delivery", () => {
+    expect(inviteResultMessage(BASE)).toContain("Check delivery");
   });
 
   it("does not claim an email was sent when an existing user was silently added", () => {
-    const result: InviteResult = { ...BASE, invite_status: "existing_user_added_no_email" };
+    const result: InviteResult = { email: BASE.email, user_id: 1, outcome: "added" };
     const message = inviteResultMessage(result);
     expect(message).not.toBe("Invitation sent.");
     expect(message).toContain(result.email);

@@ -1,4 +1,5 @@
 {% extends "aist/sso/admin_base.html" %}
+{% load aist_google %}
 {% block title %}Review access request{% endblock %}
 {% block access_content %}
 <dl class="access-summary">
@@ -14,33 +15,8 @@
 </div>{% endif %}
 {% if pending %}
 <form method="post" class="access-form">{% csrf_token %}
-  <div id="approval-fields" aria-live="polite">
-    {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>{% endif %}
-    <fieldset class="access-section"><legend>1. Organization and sign-in policy</legend>
-      {% include "aist/sso/field.html" with field=form.organization %}
-      <p class="help-block">This organization's Google sign-in policy must allow the applicant.</p>
-    </fieldset>
-    <fieldset class="access-section"><legend>2. Access level</legend>
-      {% include "aist/sso/field.html" with field=form.access %}
-      {% if form.access.value == 'superuser' %}
-        <div class="alert alert-warning" role="note"><strong>Full platform access.</strong> This user will manage every organization and all of AIST administration.</div>
-      {% elif form.access.value == 'keep' %}
-        <p class="help-block">Existing organization memberships, project permissions and administrator privileges will stay unchanged.</p>
-      {% else %}
-        {% include "aist/sso/field.html" with field=form.role %}
-        {% if form.access.value == 'restricted' %}
-          {% include "aist/sso/field.html" with field=form.projects %}
-          <p class="help-block">The selected role applies to each chosen project. Other projects remain inaccessible.</p>
-        {% else %}<p class="help-block">The selected role applies across this organization, subject to existing project restrictions.</p>{% endif %}
-      {% endif %}
-    </fieldset>
-    {% if existing %}<fieldset class="access-section"><legend>3. Confirm account connection</legend>
-      {% include "aist/sso/field.html" with field=form.link_existing %}
-      <p class="help-block">Password sign-in will be disabled and existing browser sessions will end.</p>
-    </fieldset>{% endif %}
-    <button class="btn btn-default btn-sm" type="submit" name="decision" value="{{ decisions.PROJECTS }}" formnovalidate><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Update available fields</button>
-    <span class="htmx-indicator access-muted" id="access-loading" role="status">Updating choices…</span>
-  </div>
+  {% if form.errors %}<div class="alert alert-danger" role="alert">{{ form.errors }}</div>{% endif %}
+  {% aist_user_access_editor mode="review" %}
   <div class="access-actions">
     <button class="btn btn-primary" type="submit" name="decision" value="{{ decisions.APPROVE }}"><i class="fa-solid fa-check" aria-hidden="true"></i> Approve access</button>
     <a class="btn btn-default" href="{% url 'google_access_requests' %}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to requests</a>

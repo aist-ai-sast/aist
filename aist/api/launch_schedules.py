@@ -15,6 +15,7 @@ from rest_framework.exceptions import NotFound
 from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
+from aist.api.common import StrictInputMixin
 from aist.api.launch_requests import enqueue_requested_launch
 from aist.api.schema import AISTApiTag
 from aist.authz import PUBLIC, Action, AISTAPIView, AISTAuthzMixin, ResourcePolicy
@@ -221,7 +222,7 @@ class LaunchScheduleSerializer(serializers.ModelSerializer):
         return "DAST_INTEGRATION_SINGLE_SLOT" if obj.launch_config.execution_type == "DAST" else "SCHEDULE"
 
 
-class LaunchConfigScheduleWriteSerializer(serializers.ModelSerializer):
+class LaunchConfigScheduleWriteSerializer(StrictInputMixin, serializers.ModelSerializer):
     class Meta:
         model = LaunchSchedule
         fields = [
@@ -229,12 +230,6 @@ class LaunchConfigScheduleWriteSerializer(serializers.ModelSerializer):
             "enabled",
             "max_concurrent_runs",
         ]
-
-    def to_internal_value(self, data):
-        unknown = set(data) - set(self.fields)
-        if unknown:
-            raise serializers.ValidationError(dict.fromkeys(sorted(unknown), "Unknown field."))
-        return super().to_internal_value(data)
 
     def validate_cron_expression(self, v: str) -> str:
         v = (v or "").strip()

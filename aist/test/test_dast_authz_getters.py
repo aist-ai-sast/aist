@@ -20,6 +20,7 @@ from aist.models import (
     OrgIntegrationType,
     OrgMemberAccessScope,
 )
+from aist.models.access import ApiTokenScope, TokenAuthority
 from aist.queries import get_authorized_dast_project_bindings
 from aist.services.dast_targets import refresh_dast_targets
 from aist.test.test_dast_target_models import _integration_config, _target_wire
@@ -126,7 +127,7 @@ class DastBindingAuthorizationGetterTests(TestCase):
 
     def test_pat_organization_marker_narrows_multi_org_user(self):
         user = self._user("binding_multi_org", self.organization_a, self.organization_b)
-        user._aist_token_organization_id = self.organization_a.id
+        user._aist_token_authority = TokenAuthority(self.organization_a.id, ApiTokenScope.READ_WRITE)
 
         binding_ids = set(
             get_authorized_dast_project_bindings(Permissions.Product_View, user=user)

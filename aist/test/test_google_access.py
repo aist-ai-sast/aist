@@ -13,8 +13,9 @@ from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product_Type_Member, Role
 from rest_framework.exceptions import ValidationError
 
+from aist.members.invitations import add_user
 from aist.members.service import OrganizationMembershipService
-from aist.models import Organization
+from aist.models import Invitation, Organization
 from aist.models.google_access import GoogleAccessRequest, GoogleAccountPolicy, GoogleRequestStatus
 from aist.models.organizations import GoogleLoginMode
 from aist.sso.decisions import GoogleAccessMode, GoogleApproval
@@ -26,6 +27,7 @@ from aist.test.test_api import listed_in_order
 User = get_user_model()
 
 
+@override_settings(AIST_GOOGLE_CLIENT_ID="test-client", AIST_GOOGLE_CLIENT_SECRET="test-secret")  # noqa: S106
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 class GoogleAccessTests(TestCase):
     def setUp(self):
@@ -71,11 +73,14 @@ class GoogleAccessTests(TestCase):
         application.refresh_from_db()
         self.assertEqual(application.status, GoogleRequestStatus.PENDING)
 
-    def test_superuser_grant_is_explicit_and_global(self):
+    def test_request_cannot_grant_platform_access(self):
         application = submit_request(self.identity, self.org.pk)
-        user = approve_request(application.pk, actor=self.admin, approval=GoogleApproval(organization=self.org, access=GoogleAccessMode.SUPERUSER))
-        self.assertTrue(user.is_superuser)
-        self.assertTrue(user.is_staff)
+        self.client.force_login(self.admin)
+        response = self.client.post(reverse("google_access_review", args=[application.pk]), {
+            "decision": "approve", "organization": self.org.pk, "access": "superuser",
+        })
+        self.assertContains(response, "Select a valid choice")
+        self.assertFalse(User.objects.filter(email=self.identity.email).exists())
 
     def test_rejected_identity_cannot_reopen_request_by_logging_in(self):
         application = submit_request(self.identity, self.org.pk)
@@ -88,14 +93,14 @@ class GoogleAccessTests(TestCase):
         application = submit_request(self.identity, self.org.pk)
         user = approve_request(application.pk, actor=self.admin, approval=GoogleApproval(organization=self.org, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value))
         with self.assertRaisesMessage(ValueError, "already decided"):
-            approve_request(application.pk, actor=self.admin, approval=GoogleApproval(organization=self.org, access=GoogleAccessMode.SUPERUSER))
+            approve_request(application.pk, actor=self.admin, approval=GoogleApproval(organization=self.org, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value))
         user.refresh_from_db()
         self.assertFalse(user.is_superuser)
 
     def test_returning_identity_cannot_silently_link_a_recreated_local_account(self):
         application = submit_request(self.identity, self.org.pk)
         previous = approve_request(application.pk, actor=self.admin, approval=GoogleApproval(
-            organization=self.org, access=GoogleAccessMode.SUPERUSER,
+            organization=self.org, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value,
         ))
         previous.delete()
         existing = User.objects.create_user("replacement", self.identity.email, "pass")
@@ -130,7 +135,7 @@ class GoogleAccessTests(TestCase):
         self.assertGreater(policy.link_expires_at, timezone.now())
         self.assertLess(policy.link_expires_at, timezone.now() + timedelta(days=8))
         user.refresh_from_db()
-        self.assertFalse(user.has_usable_password())
+        self.assertTrue(user.check_password("pass"))
 
     def test_policy_change_is_rechecked_at_approval(self):
         application = submit_request(self.identity, self.org.pk)
@@ -147,7 +152,7 @@ class GoogleAccessTests(TestCase):
         self.assertContains(response, self.identity.email)
         response = self.client.post(reverse("google_access_review", args=[application.pk]), {
             "decision": "approve", "organization": self.org.pk,
-            "access": "full", "role": Roles.Reader.value,
+            "access": "full", "role_id": Roles.Reader.value,
         })
         self.assertEqual(response.status_code, 302)
         application.refresh_from_db()
@@ -298,16 +303,15 @@ class GoogleAccessTests(TestCase):
         self.assertNotIn("set-password", approval_email.body)
 
     def test_google_password_reset_and_invite_reactivation_are_rejected(self):
-        user = User.objects.create_user("prepared", self.identity.email, "pass")
+        application = submit_request(self.identity, self.org.pk)
+        user = approve_request(application.pk, actor=self.admin, approval=GoogleApproval(organization=self.org, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value))
         service = OrganizationMembershipService(self.org, self.admin)
-        service.assign_member(user, role_id=Roles.Reader.value)
-        prepare_account(user, actor=self.admin, organization=self.org)
         with self.assertRaisesMessage(ValidationError, "Google sign-in"):
             service.reset_password(user_id=user.pk)
         user.is_active = False
         user.save()
-        with self.assertRaisesMessage(ValidationError, "Google sign-in"):
-            service.invite_member(email=user.email, role_id=Roles.Reader.value)
+        with self.assertRaisesMessage(ValidationError, "disabled"):
+            add_user(actor=self.admin, organization=self.org, proposal=Invitation(email=user.email, role_id=Roles.Reader.value))
         user.refresh_from_db()
         self.assertFalse(user.is_active)
 

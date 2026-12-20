@@ -80,7 +80,7 @@ class TokenTestBase(TestCase):
         """
         Give ``user`` a real Writer-or-above role on a fresh product, so
         scope=read_write token creation (gated by
-        aist.queries.user_has_write_capability) succeeds for them.
+        aist.authz.policy.write_token_organizations) succeeds for them.
         """
         pt = Product_Type.objects.create(name=f"Write-capable PT {user.pk}")
         organization = Organization.objects.create(name=f"Write-capable Org {user.pk}", product_type=pt)
@@ -136,6 +136,25 @@ class TokenAuthenticationTests(TokenTestBase):
 
 
 class TokenScopeEnforcementTests(TokenTestBase):
+    def test_read_only_manager_sees_records_without_write_actions(self):
+        owner, _ = Role.objects.get_or_create(pk=Roles.Owner, defaults={"name": "Owner"})
+        Product_Type_Member.objects.filter(user=self.user).update(role=owner)
+        org_id = self.token_org.pk
+        members = reverse("aist_api:org_member_list_create", args=[org_id])
+        self.assertEqual(self._session(self.user).post(members, {
+            "email": "new.member@example.test", "role_id": Roles.Reader.value,
+        }, format="json").status_code, 201)
+        _, raw = self._issue(user=self.user, name="inspector", scope=ApiTokenScope.READ_ONLY)
+        client = self._bearer(raw)
+        profile = client.get(reverse("aist_api:me")).json()
+        self.assertEqual(profile["allowed_actions"], [])
+        self.assertEqual(profile["organization_memberships"][0]["allowed_actions"], [])
+        self.assertEqual(client.get(members).json()[0]["allowed_actions"], [])
+        self.assertEqual(client.get(reverse("aist_api:org_member_options", args=[org_id])).json()["role_ids"], [])
+        invitations = client.get(reverse("aist_api:org_invitations", args=[org_id])).json()
+        self.assertEqual(invitations["results"][0]["allowed_actions"], [])
+        self.assertEqual(client.post(members, {}, format="json").status_code, 403)
+
     def test_read_only_token_allows_get(self):
         _t, raw = self._issue(user=self.user, name="ro", scope=ApiTokenScope.READ_ONLY)
         resp = self._bearer(raw).get(reverse("aist_api:me_token_list_create"))
@@ -193,14 +212,9 @@ class TokenScopeEndpointDeclarationTests(TokenTestBase):
 class TokenScopeCapabilityTests(TokenTestBase):
 
     """
-    A user must not be able to mint a read_write token unless they hold a
-    Writer-or-above role in the selected organization — enforced centrally by
-    ``aist.queries.user_has_write_capability`` (reused, not reimplemented, by
-    ``AISTApiTokenCreateSerializer.validate`` and by
-    ``AISTMeSerializer.can_create_write_token``). Downstream endpoints already
-    re-derive authorization per-request (see TokenDestructiveActionTests /
-    TokenCrossResourceDataScopeTests), so this is a defense-in-depth /
-    least-privilege guard, not the sole enforcement point.
+    A non-administrator needs write access to a product in the selected
+    organization. The membership action and token issuance share this check.
+    Every request still evaluates current access to its target.
     """
 
     def _create(self, user, scope, *, organization=None):
@@ -271,7 +285,7 @@ class TokenSelfServiceTests(TokenTestBase):
     def test_create_returns_secret_once(self):
         # Secret-reveal behavior is what's under test here, not scope gating —
         # scope=read_write needs a real Writer+ grant since
-        # aist.queries.user_has_write_capability now enforces it at create time.
+        # aist.authz.policy.write_token_organizations now enforces it at create time.
         organization = self._grant_write_role(self.user)
         resp = self._session(self.user).post(
             reverse("aist_api:me_token_list_create"),
@@ -351,7 +365,7 @@ class TokenCreateRealSessionTests(TokenTestBase):
     def test_create_token_via_real_session_and_csrf(self):
         # The real-session/CSRF flow is what's under test here, not scope gating —
         # scope=read_write needs a real Writer+ grant since
-        # aist.queries.user_has_write_capability now enforces it at create time.
+        # aist.authz.policy.write_token_organizations now enforces it at create time.
         organization = self._grant_write_role(self.user)
         client = Client(enforce_csrf_checks=True)
         client.get(reverse("client_login"))
@@ -437,6 +451,16 @@ class AdminTokenOverviewTests(TokenTestBase):
     def test_non_superuser_forbidden(self):
         resp = self._session(self.user).get(self._url())
         self.assertEqual(resp.status_code, 403)
+
+    def test_scoped_superuser_can_list_the_bound_organization_but_cannot_create_another(self):
+        _, raw = self._issue(user=self.superuser, name="provision", scope=ApiTokenScope.READ_WRITE)
+        client = self._bearer(raw)
+        url = reverse("aist_api:organization_create")
+        self.assertNotIn("open_admin", client.get(reverse("aist_api:me")).json()["allowed_actions"])
+        self.assertEqual([org["id"] for org in client.get(url).json()["results"]], [self.token_org.pk])
+        response = client.post(url, {"name": "New division"}, format="json")
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Organization.objects.filter(name="New division").exists())
 
     def test_scoped_token_cannot_reach_admin_overview(self):
         # Even a superuser's scoped token must not enumerate everyone: the view

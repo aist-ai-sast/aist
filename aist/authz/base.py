@@ -92,18 +92,10 @@ class AISTAuthzMixin:
         if not isinstance(self.authz, ResourcePolicy):
             msg = "authorized_queryset_for_request() requires a ResourcePolicy `authz`."
             raise ImproperlyConfigured(msg)
-        resolved_resource = resource or self.authz.resource
-        resolved_action = action
-        if resolved_action is None:
-            resolved_action = (
-                self.authz.read
-                if self.request.method.upper() in {"GET", "HEAD", "OPTIONS"}
-                else self.authz.write
-            )
         try:
             return queryset_for_action(
-                resource=resolved_resource,
-                action=resolved_action,
+                resource=resource or self.authz.resource,
+                action=action or self.authz.action_for(self.request.method),
                 user=self.request.user,
             )
         except KeyError as exc:

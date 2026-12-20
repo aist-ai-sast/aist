@@ -380,8 +380,10 @@ export default function PipelinesPage() {
               activeCount={filterChips.length}
             />
             <PermissionGate
-              action="operate_project"
-              organizationId={projects.find((project) => project.id === selectedProjectId)?.organizationId ?? undefined}
+              action="project_operate"
+              decision={projects.some((project) =>
+                (selectedProjectId === undefined || project.id === selectedProjectId) && project.allowedActions.includes("project_operate"),
+              )}
             >
               <button
                 type="button"

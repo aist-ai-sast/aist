@@ -1,0 +1,46 @@
+{% extends "aist/sso/public_base.html" %}
+{% load static %}
+{% block page_title %}Accept invitation{% endblock %}
+{% block google_content %}
+{% if error %}
+  <h1 class="mt-4 text-xl font-semibold">Unable to accept invitation</h1>
+  <p role="alert" class="mt-3 text-slate-300">{{ error }}</p>
+{% elif accepted %}
+  {% include "aist/sso/icon.html" with icon="check" %}
+  <h1 class="mt-3 text-2xl font-semibold">Your account is ready</h1>
+  <a class="aist-icon-button mt-5 inline-flex" href="{% url 'client_login' %}#email={{ accepted|urlencode }}">Sign in to AIST</a>
+{% elif invite %}
+  <h1 class="mt-4 text-2xl font-semibold">Accept invitation</h1>
+  <section class="my-5 rounded-xl border border-night-500 bg-night-900 p-4">
+    <p class="flex items-center gap-2 break-all">{% include "aist/sso/icon.html" with icon="user" %} {{ invite.email }}</p>
+    <p class="mt-2 break-words text-sm text-brand-500">{{ scope }} · {{ access }}</p>
+    {% if projects %}<ul class="mt-2 text-sm">{% for project in projects %}<li>{{ project }}</li>{% endfor %}</ul>{% endif %}
+    {% if not invite.organization_id %}<p class="mt-2 text-sm">Full access to all organizations and platform settings.</p>{% endif %}
+    <p class="mt-2 text-xs text-slate-400">Expires {{ invite.expires_at|date:"M j, Y H:i T" }}</p>
+  </section>
+  <p class="mb-4 text-sm text-slate-300">Choose how you will sign in. Your email and access are already set.</p>
+  {% if google %}
+    <form method="post">{% csrf_token %}<input type="hidden" name="token" value="{{ token }}">
+      <button name="method" value="{{ methods.GOOGLE }}" formnovalidate class="aist-google-button" type="submit">
+        <img src="{% static 'aist/img/google-g.png' %}" alt="" width="20" height="20"> Continue with Google
+      </button>
+    </form>
+  {% endif %}
+  <form method="post">{% csrf_token %}<input type="hidden" name="token" value="{{ token }}">
+    <details class="mt-4" {% if errors or not google %}open{% endif %}>
+      <summary class="cursor-pointer font-medium text-brand-500">Create an AIST password</summary>
+      <p class="mt-3 text-sm text-slate-300">Use a unique password for AIST. Never enter your email password.</p>
+      <ul class="my-3 list-disc pl-5 text-xs text-slate-400">{% for item in requirements %}<li>{{ item }}</li>{% endfor %}</ul>
+      {% if errors %}<div role="alert" class="text-sm text-danger-500">{% for field, messages in errors.items %}{{ messages }}{% endfor %}</div>{% endif %}
+      <label class="block text-sm">AIST password<input class="my-2 block h-11 w-full rounded-xl bg-night-600 px-3" type="password" autocomplete="new-password" name="new_password1" required></label>
+      <label class="block text-sm">Confirm password<input class="my-2 block h-11 w-full rounded-xl bg-night-600 px-3" type="password" autocomplete="new-password" name="new_password2" required></label>
+      <label class="mb-4 flex gap-2 text-sm"><input type="checkbox" id="show-invite-passwords"> Show passwords</label>
+      <button name="method" value="{{ methods.PASSWORD }}" class="aist-icon-button" type="submit">Create password and join</button>
+    </details>
+  </form>
+{% else %}
+  <form id="open-invitation" method="post">{% csrf_token %}<input name="token" type="hidden"></form>
+  <p role="status">Checking invitation…</p>
+  <noscript>Enable JavaScript to open this invitation.</noscript>
+{% endif %}
+{% endblock %}

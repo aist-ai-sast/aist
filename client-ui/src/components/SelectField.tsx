@@ -204,6 +204,7 @@ export default function SelectField({
           onValueChange={handleChange} disabled={disabled}>
           <Select.Trigger
             aria-labelledby={hideLabel ? undefined : labelId}
+            aria-label={hideLabel ? label : undefined}
             className={[TRIGGER_CLASS, hideLabel ? "mt-0" : "mt-2"].join(" ")}
           >
             <Select.Value className="min-w-0 truncate" placeholder={placeholder} />

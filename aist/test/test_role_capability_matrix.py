@@ -12,12 +12,9 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from dojo.authorization.roles_permissions import Roles
 from dojo.models import (
-    Dojo_Group,
-    Dojo_Group_Member,
     Product,
     Product_Member,
     Product_Type,
-    Product_Type_Group,
     Product_Type_Member,
     Role,
     SLA_Configuration,
@@ -26,6 +23,7 @@ from dojo.models import (
 from aist.authz.policy import ACTION_PERMISSIONS, Action
 from aist.models import AISTProject, Organization, OrgMemberAccessScope
 from aist.queries import get_authorized_aist_organizations, get_authorized_aist_products
+from aist.test.project_fixtures import grant_group_membership
 
 User = get_user_model()
 
@@ -49,6 +47,7 @@ EXPECTED: dict[Action, frozenset] = {
     Action.PROJECT_CREATE: MAINTAINER_UP,
     Action.ORG_MANAGE: MAINTAINER_UP,
     Action.OWNER_GRANT: OWNER_ONLY,
+    Action.PROJECT_OWNER_GRANT: OWNER_ONLY,
 }
 
 
@@ -142,11 +141,7 @@ class GroupGrantedMembershipMatrixTests(RoleCapabilityMatrixBase):
         self.users = {}
         for role in ALL_ROLES:
             user = self._user(f"group_{role.name.lower()}")
-            group = Dojo_Group.objects.create(name=f"grp_{role.name.lower()}")
-            Dojo_Group_Member.objects.create(group=group, user=user, role=self.roles[Roles.Reader])
-            Product_Type_Group.objects.create(
-                product_type=self.product_type, group=group, role=self.roles[role],
-            )
+            grant_group_membership(user=user, product_type=self.product_type, role=self.roles[role])
             self.users[role] = user
 
     def test_a_group_grant_confers_exactly_the_same_capabilities_as_a_direct_one(self):

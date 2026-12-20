@@ -2,7 +2,6 @@ import * as Popover from "@radix-ui/react-popover";
 import { Link } from "react-router-dom";
 
 import { logoutSession, useAuthStatus } from "../lib/auth";
-import { useAccountProfile } from "../lib/account";
 import { getRoute } from "../lib/routes";
 import { getDisplayName, getInitials, getRoleLabel, getUsername } from "../lib/userProfile";
 import { useToast } from "./ToastProvider";
@@ -14,12 +13,10 @@ type UserProfileMenuProps = {
 export default function UserProfileMenu({ compact = false }: UserProfileMenuProps) {
   const toast = useToast();
   const auth = useAuthStatus();
-  const account = useAccountProfile();
 
   const displayName = getDisplayName(auth.data);
   const username = getUsername(auth.data);
   const role = getRoleLabel(auth.data);
-  const organizationRole = account.data?.organization_memberships?.[0]?.role_name ?? role;
   const initials = getInitials(auth.data);
   return (
     <Popover.Root>
@@ -37,7 +34,7 @@ export default function UserProfileMenu({ compact = false }: UserProfileMenuProp
           {compact ? null : (
             <span className="min-w-0">
               <span className="block truncate text-sm text-slate-100">{displayName}</span>
-              <span className="block truncate text-xs text-slate-400">@{username} · {organizationRole}</span>
+              <span className="block truncate text-xs text-slate-400">@{username} · {role}</span>
             </span>
           )}
           <svg viewBox="0 0 24 24" className="h-4 w-4 text-slate-400" aria-hidden="true">
@@ -53,7 +50,7 @@ export default function UserProfileMenu({ compact = false }: UserProfileMenuProp
         >
           <div className="mb-3 rounded-lg border border-night-500 bg-night-800/80 px-3 py-2">
             <div className="truncate text-sm text-slate-100">{displayName}</div>
-            <div className="truncate text-xs text-slate-400">@{username} · {organizationRole}</div>
+            <div className="truncate text-xs text-slate-400">@{username} · {role}</div>
           </div>
           <div className="space-y-1">
             <Link

@@ -1,14 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { loginByApi } from "./support";
-
-async function getFirstFindingId(page: Page): Promise<number> {
-  const response = await page.request.get("/api/v2/aist/findings/?limit=1");
-  expect(response.status(), await response.text()).toBe(200);
-  const payload = await response.json() as { results?: Array<{ id: number }>; items?: Array<{ id: number }> };
-  const first = (payload.results ?? payload.items ?? [])[0];
-  expect(first?.id).toBeTruthy();
-  return first.id;
-}
+import { getFirstFindingId, loginByApi } from "./support";
 
 async function openWorkItemsTab(page: Page, findingId: number) {
   await page.goto(`/findings/${findingId}`);

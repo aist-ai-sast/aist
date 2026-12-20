@@ -1,3 +1,4 @@
+import PasswordField from "../components/PasswordField";
 import { useState } from "react";
 
 import TextInput from "../components/TextInput";
@@ -6,7 +7,7 @@ import { getRoutes } from "../lib/routes";
 import { useToast } from "../components/ToastProvider";
 
 export default function LoginPage({ onSuccess }: { onSuccess: () => void }) {
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("email") ?? "");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const toast = useToast();
@@ -66,7 +67,11 @@ export default function LoginPage({ onSuccess }: { onSuccess: () => void }) {
               event.preventDefault();
               setLoading(true);
               try {
-                await loginWithSession(username, password);
+                const account = await loginWithSession(username, password);
+                if (account.allowed_actions.includes("open_admin") && window.location.hash.startsWith("#email=")) {
+                  window.location.replace("/aist-admin/dashboard");
+                  return;
+                }
                 toast.push("Welcome back.", "success");
                 onSuccess();
               } catch (error) {
@@ -78,26 +83,24 @@ export default function LoginPage({ onSuccess }: { onSuccess: () => void }) {
             }}
           >
             <div>
-              <label className="text-xs text-slate-400">Username</label>
+              <label className="text-xs text-slate-400">Email or username</label>
               <TextInput
                 variant="default"
                 className="mt-2 bg-night-900 placeholder:text-slate-500"
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
-                placeholder="username"
+                placeholder="Email or username"
                 autoComplete="username"
                 required
               />
             </div>
             <div>
               <label className="text-xs text-slate-400">Password</label>
-              <TextInput
-                variant="password"
+              <PasswordField
                 className="mt-2 bg-night-900 placeholder:text-slate-500 shadow-none"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="password"
-                type="password"
                 autoComplete="current-password"
                 required
               />

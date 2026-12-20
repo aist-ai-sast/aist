@@ -22,17 +22,13 @@ ROOT_URLCONF = "aist_site.urls"
 WSGI_APPLICATION = "aist_site.wsgi.application"
 ASGI_APPLICATION = "aist_site.asgi.application"
 
-# Let session login resolve by email (the identifier shown everywhere in the
-# UI) in addition to username — inserted ahead of ModelBackend so email is
-# tried first; declines (returns None) for a non-email match rather than
-# duplicating ModelBackend's own username lookup.
-_EMAIL_BACKEND = "aist.auth_backends.EmailBackend"
-if _EMAIL_BACKEND not in AUTHENTICATION_BACKENDS:  # noqa: F405
-    _model_backend = "django.contrib.auth.backends.ModelBackend"
-    _backends = list(AUTHENTICATION_BACKENDS)  # noqa: F405
-    _insert_at = _backends.index(_model_backend) if _model_backend in _backends else len(_backends)
-    _backends.insert(_insert_at, _EMAIL_BACKEND)
-    AUTHENTICATION_BACKENDS = tuple(_backends)
+# Keep the configured backend order and enforce AIST policy on both local identifiers.
+AUTHENTICATION_BACKENDS = tuple(
+    backend
+    for configured in AUTHENTICATION_BACKENDS  # noqa: F405
+    for backend in (("aist.auth_backends.EmailBackend", "aist.sso.backends.PasswordBackend")
+                    if configured == "django.contrib.auth.backends.ModelBackend" else (configured,))
+)
 
 
 for _middleware in reversed(
@@ -69,7 +65,6 @@ if extra_apps:
 # the instance fallback for personal Gmail addresses without an organization client.
 INSTALLED_APPS += ["allauth", "allauth.account", "allauth.socialaccount", "allauth.socialaccount.providers.google"]
 MIDDLEWARE.insert(MIDDLEWARE.index("django.contrib.auth.middleware.AuthenticationMiddleware") + 1, "allauth.account.middleware.AccountMiddleware")
-AUTHENTICATION_BACKENDS = ("aist.sso.backends.GooglePasswordGuard", *AUTHENTICATION_BACKENDS)
 ACCOUNT_ADAPTER = "aist.sso.adapters.AccountAdapter"
 SOCIALACCOUNT_ADAPTER = "aist.sso.adapters.GoogleAdmissionAdapter"
 ACCOUNT_EMAIL_VERIFICATION = "none"
@@ -79,6 +74,7 @@ SOCIALACCOUNT_STORE_TOKENS = False
 SOCIALACCOUNT_LOGIN_ON_GET = False
 AIST_GOOGLE_CLIENT_ID = env("AIST_GOOGLE_CLIENT_ID", default="")  # noqa: F405
 AIST_GOOGLE_CLIENT_SECRET = env("AIST_GOOGLE_CLIENT_SECRET", default="")  # noqa: F405
+AIST_INVITATION_DAYS = env.int("AIST_INVITATION_DAYS", default=7)  # noqa: F405
 AIST_GOOGLE_LINK_TTL = env.int("AIST_GOOGLE_LINK_TTL", default=86400)  # noqa: F405
 AIST_GOOGLE_SESSION_AGE = env.int("AIST_GOOGLE_SESSION_AGE", default=28800)  # noqa: F405
 SOCIALACCOUNT_PROVIDERS = {

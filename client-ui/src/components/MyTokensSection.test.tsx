@@ -27,19 +27,16 @@ vi.mock("../lib/apiTokens", async (importOriginal) => {
 vi.mock("../lib/account", () => ({
   useAccountProfile: () => ({
     data: {
-      is_superuser: false,
+      account_label: "Client",
       // The user may write somewhere else; the selected organization's
       // capability must still control the scope option.
-      can_create_write_token: true,
+      allowed_actions: ["create_write_token"],
       organization_memberships: [{
         organization_id: 7,
         organization_name: "Acme",
         role_id: mockCanCreateWriteToken ? 2 : 5,
         role_name: mockCanCreateWriteToken ? "Writer" : "Reader",
-        can_write_findings: mockCanCreateWriteToken,
-        can_operate_projects: false,
-        can_manage_access: false,
-        can_grant_owner: false,
+        allowed_actions: mockCanCreateWriteToken ? ["create_write_token"] : [],
       }],
     },
   }),

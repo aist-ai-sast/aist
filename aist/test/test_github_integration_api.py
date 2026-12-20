@@ -84,6 +84,8 @@ class GithubIntegrationAPITests(TestCase):
 
         self.assertEqual(callback_resp.status_code, 302)
         self.assertIn("github_installation_id=1001", callback_resp.url)
+        org.refresh_from_db()
+        self.assertIsNotNone(org.product_type_id)
 
     @patch("aist.api.github_integration.settings.GITHUB_APP", {"NAME": "aist-app"})
     def test_connect_callback_rejects_reused_state(self):

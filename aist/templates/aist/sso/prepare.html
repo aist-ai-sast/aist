@@ -4,6 +4,7 @@
 <dl class="access-summary"><div><dt>Account</dt><dd><strong>{{ target_user.email }}</strong></dd></div><div><dt>Permissions</dt><dd>Existing access will be preserved</dd></div></dl>
 <p>Approve the first Google connection for this email. The approval expires after the configured connection period.
   Google must verify ownership through Gmail or a managed Workspace; other email accounts require a separate request review.</p>
+{% if target_user.is_superuser %}<p>Superusers sign in using the platform Google client.</p>{% endif %}
 <form method="post" class="access-form">{% csrf_token %}
   {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>{% endif %}
   {% for field in form %}{% include "aist/sso/field.html" %}{% endfor %}

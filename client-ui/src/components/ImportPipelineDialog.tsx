@@ -14,7 +14,7 @@ export default function ImportPipelineDialog({ open, onClose }: { open: boolean;
   const [projectId, setProjectId] = useState("");
   const [bindingId, setBindingId] = useState("");
   const { data: projects = [] } = useProjects();
-  const operableProjects = projects.filter((project) => project.canOperate);
+  const operableProjects = projects.filter((project) => project.allowedActions.includes("project_operate"));
   const canOperate = operableProjects.some((project) => String(project.id) === projectId);
   const bindings = useProjectDastBindings(projectId ? Number(projectId) : undefined);
   const selectedBinding = bindings.data?.find((binding) => String(binding.id) === bindingId);
@@ -101,7 +101,7 @@ export default function ImportPipelineDialog({ open, onClose }: { open: boolean;
             <div className="flex justify-end gap-2">
               <button type="button" disabled={flow.submitting} onClick={close}
                 className="rounded-xl border border-night-500 px-4 py-2 text-sm text-slate-300 hover:bg-night-600">Cancel</button>
-              <PermissionGate action="operate_project" decision={canOperate}>
+              <PermissionGate action="project_operate" decision={canOperate}>
                 <button type="button" disabled={!flow.canSubmit} onClick={flow.submit}
                   className="rounded-xl bg-brand-600 px-4 py-2 text-sm font-medium text-night-900 transition disabled:cursor-not-allowed disabled:opacity-50 hover:bg-brand-500">
                   {flow.submitting ? "Creating pipeline…" : "Create pipeline"}

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from dojo.models import Product, SLA_Configuration
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -17,6 +17,7 @@ from aist.api.project_scripts import (
 from aist.api.schema import AISTApiTag
 from aist.authz import Action, AISTAPIView, AISTAuthzMixin, ResourcePolicy, queryset_for_action
 from aist.authz.permissions import IsInternalService
+from aist.authz.policy import ResourceActions
 from aist.integrations.claude import claude_auth_env
 from aist.integrations.resolver import resolve_integration
 from aist.models import (
@@ -73,13 +74,14 @@ class AISTProjectSerializer(serializers.ModelSerializer):
 
 
 class AISTProjectListItemSerializer(AISTProjectSerializer):
-    can_operate = serializers.BooleanField(
-        read_only=True,
-        help_text="True when the requesting user may change this project's configuration (PROJECT_OPERATE).",
-    )
+    enable_full_risk_acceptance = serializers.BooleanField(source="product.enable_full_risk_acceptance", read_only=True)
+    allowed_actions = serializers.SerializerMethodField()
 
     class Meta(AISTProjectSerializer.Meta):
-        fields = [*AISTProjectSerializer.Meta.fields, "can_operate"]
+        fields = [*AISTProjectSerializer.Meta.fields, "allowed_actions", "enable_full_risk_acceptance"]
+
+    def get_allowed_actions(self, project) -> list[str]:
+        return self.context["actions"].for_resource(project.pk)
 
 
 def _validate_script_content(value: str) -> str:
@@ -220,13 +222,10 @@ class AISTProjectListAPI(AISTAuthzMixin, generics.ListAPIView):
         return super().get(request, *args, **kwargs)
 
     def get_queryset(self):
-        operable = self.authorized_queryset(action=Action.PROJECT_OPERATE).filter(pk=OuterRef("pk"))
-        return (
-            self.authorized_queryset_for_request()
-            .annotate(can_operate=Exists(operable))
-            .select_related("product")
-            .order_by("created")
-        )
+        return self.authorized_queryset_for_request().select_related("product").order_by("created", "pk")
+
+    def get_serializer_context(self):
+        return {**super().get_serializer_context(), "actions": ResourceActions.projects(self.request.user)}
 
     @extend_schema(
         operation_id="aist_projects_create",

@@ -1,5 +1,6 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, Event, current_thread
+from threading import Barrier
 from unittest.mock import patch
 
 from allauth.socialaccount.models import SocialAccount
@@ -12,9 +13,11 @@ from dojo.models import Product_Member, Product_Type_Member, Role
 from rest_framework.exceptions import ValidationError
 
 from aist.authz.policy import Action, queryset_for_action
+from aist.members.invitations import add_user
 from aist.members.service import OrganizationMembershipService
-from aist.models import AISTProject, Organization, ProjectAccessDenial
+from aist.models import AISTProject, Invitation, Organization, ProjectAccessDenial
 from aist.models.google_access import GoogleAccessRequest, GoogleRequestStatus
+from aist.models.invitations import ProjectAccessGrant
 from aist.models.organizations import GoogleLoginMode
 from aist.sso.decisions import GoogleAccessMode, GoogleApproval
 from aist.sso.identity import GoogleIdentity
@@ -24,6 +27,7 @@ from aist.test.test_org_members_api import OrgMembersApiBase
 User = get_user_model()
 
 
+@override_settings(AIST_GOOGLE_CLIENT_ID="test-client", AIST_GOOGLE_CLIENT_SECRET="test-secret")  # noqa: S106
 class GooglePermissionTests(OrgMembersApiBase):
     def setUp(self):
         super().setUp()
@@ -75,36 +79,18 @@ class GooglePermissionTests(OrgMembersApiBase):
                 self.assertTrue(response.context["paging"].errors)
                 self.assertEqual(list(response.context["applications"]), [])
 
-    def test_admin_preview_updates_scoped_projects_without_deciding_request(self):
+    def test_admin_reviews_without_deciding_request(self):
         self.client.force_login(self.superuser)
-        url = reverse("google_access_review", args=[self.application.pk])
-        response = self.client.post(url, {
-            "decision": "projects", "organization": self.org_a.pk, "access": "restricted",
-            "role": Roles.Writer.value, "projects": [self.proj_a1.pk],
-        }, HTTP_HX_REQUEST="true")
-        self.assertEqual(response.status_code, 200)
-        form = response.context["form"]
-        self.assertEqual(form["role"].value(), str(Roles.Writer.value))
-        self.assertEqual(form["projects"].value(), [str(self.proj_a1.pk)])
-        self.assertQuerySetEqual(form.fields["projects"].queryset, [self.proj_a1, self.proj_a2], ordered=False)
-        self.assertContains(response, 'id="id_projects"')
-        response = self.client.post(url, {
-            "decision": "projects", "organization": self.org_b.pk, "access": "restricted",
-            "role": Roles.Writer.value, "projects": [self.proj_a1.pk],
-        })
-        self.assertQuerySetEqual(response.context["form"].fields["projects"].queryset, [self.proj_b1], ordered=False)
-        response = self.client.post(url, {
-            "decision": "projects", "organization": self.org_a.pk, "access": "superuser",
-        })
-        self.assertContains(response, "Full platform access.")
-        self.assertNotContains(response, 'id="id_role"')
-        self.assertNotContains(response, 'id="id_projects"')
+        response = self.client.get(reverse("google_access_review", args=[self.application.pk]))
+        self.assertContains(response, 'id="aist-user-access-root"')
         self.application.refresh_from_db()
         self.assertEqual(self.application.status, GoogleRequestStatus.PENDING)
+        self.assertIsNone(self.application.decided_at)
+        self.assertIsNone(self.application.decided_by_id)
         self.assertFalse(User.objects.filter(email=self.application.email).exists())
 
     def test_restricted_approval_reuses_project_grant_boundary(self):
-        user = approve_request(self.application.pk, actor=self.superuser, approval=GoogleApproval(organization=self.org_a, access=GoogleAccessMode.RESTRICTED, project_ids=(self.proj_a1.pk,), role_id=Roles.Writer.value))
+        user = approve_request(self.application.pk, actor=self.superuser, approval=GoogleApproval(organization=self.org_a, access=GoogleAccessMode.RESTRICTED, project_grants=(ProjectAccessGrant(self.proj_a1.pk, Roles.Writer.value),)))
         visible = queryset_for_action(resource=AISTProject, action=Action.PRODUCT_READ, user=user)
         self.assertQuerySetEqual(visible, [self.proj_a1], ordered=False)
         writable = queryset_for_action(resource=AISTProject, action=Action.FINDING_EDIT, user=user)
@@ -112,7 +98,7 @@ class GooglePermissionTests(OrgMembersApiBase):
 
     def test_foreign_project_rejected_and_no_account_or_partial_membership_created(self):
         with self.assertRaises(ValidationError):
-            approve_request(self.application.pk, actor=self.superuser, approval=GoogleApproval(organization=self.org_a, access=GoogleAccessMode.RESTRICTED, project_ids=(self.proj_b1.pk,), role_id=Roles.Writer.value))
+            approve_request(self.application.pk, actor=self.superuser, approval=GoogleApproval(organization=self.org_a, access=GoogleAccessMode.RESTRICTED, project_grants=(ProjectAccessGrant(self.proj_b1.pk, Roles.Writer.value),)))
         self.assertFalse(User.objects.filter(email=self.application.email).exists())
         self.application.refresh_from_db()
         self.assertEqual(self.application.status, GoogleRequestStatus.PENDING)
@@ -121,18 +107,18 @@ class GooglePermissionTests(OrgMembersApiBase):
         self.client.force_login(self.superuser)
         response = self.client.post(reverse("google_access_review", args=[self.application.pk]), {
             "decision": "approve", "organization": self.org_a.pk, "access": "restricted",
-            "role": Roles.Writer.value, "projects": [self.proj_b1.pk],
+            "project_grants": json.dumps([{"project_id": self.proj_b1.pk, "role_id": Roles.Writer.value}]),
         })
-        self.assertContains(response, "Select a valid choice")
+        self.assertContains(response, "Project does not belong")
         self.assertFalse(User.objects.filter(email=self.application.email).exists())
 
-    def test_superuser_approval_has_access_to_both_organizations_and_admin(self):
-        user = approve_request(self.application.pk, actor=self.superuser, approval=GoogleApproval(organization=self.org_a, access=GoogleAccessMode.SUPERUSER))
-        visible = queryset_for_action(resource=AISTProject, action=Action.PRODUCT_READ, user=user)
-        self.assertCountEqual(visible, [self.proj_a1, self.proj_a2, self.proj_b1])
-        self.client.force_login(user)
-        response = self.client.get(reverse("users"))
-        self.assertContains(response, "Access requests")
+    def test_new_applicant_cannot_be_approved_without_an_access_assignment(self):
+        approval = GoogleApproval(organization=self.org_a, access=GoogleAccessMode.KEEP)
+        with self.assertRaisesMessage(ValueError, "Select an access level"):
+            approve_request(self.application.pk, actor=self.superuser, approval=approval)
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, GoogleRequestStatus.PENDING)
+        self.assertFalse(User.objects.filter(email=self.application.email).exists())
 
     def test_keep_approval_preserves_memberships_project_grants_and_denials(self):
         service = OrganizationMembershipService(self.org_a, self.superuser)
@@ -154,15 +140,17 @@ class GooglePermissionTests(OrgMembersApiBase):
         self.assertCountEqual(queryset_for_action(resource=AISTProject, action=Action.PRODUCT_READ, user=user), [self.proj_a1, self.proj_b1])
 
 
+@override_settings(AIST_GOOGLE_CLIENT_ID="test-client", AIST_GOOGLE_CLIENT_SECRET="test-secret")  # noqa: S106
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 class GoogleDecisionRaceTests(TransactionTestCase):
     def test_concurrent_sign_ins_reopen_deleted_users_request_and_notify_once(self):
         admin = User.objects.create_superuser("reopen-admin", "admin@example.test", "pass")
         org = Organization.objects.create(name="Reopen race org", google_login_mode=GoogleLoginMode.ANY)
+        Role.objects.get_or_create(pk=Roles.Reader.value, defaults={"name": "Reader"})
         identity = GoogleIdentity("reopen-subject", "returning@gmail.com")
-        application = submit_request(identity, unassigned=True)
+        application = submit_request(identity, organization_id=None)
         user = approve_request(application.pk, actor=admin, approval=GoogleApproval(
-            organization=org, access=GoogleAccessMode.SUPERUSER,
+            organization=org, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value,
         ))
         user.delete()
         barrier = Barrier(2, timeout=10)
@@ -170,7 +158,7 @@ class GoogleDecisionRaceTests(TransactionTestCase):
         def request_again():
             try:
                 barrier.wait()
-                return submit_request(identity, unassigned=True).pk
+                return submit_request(identity, organization_id=None).pk
             finally:
                 connections.close_all()
 
@@ -190,49 +178,26 @@ class GoogleDecisionRaceTests(TransactionTestCase):
         org.ensure_product_type()
         Role.objects.get_or_create(pk=Roles.Reader.value, defaults={"name": "Reader"})
         application = submit_request(GoogleIdentity("invite-race-subject", "race-invite@gmail.com"), org.pk)
-        email_locked = Event()
-        organization_locked = Event()
-        original_allocate = OrganizationMembershipService._get_or_create_user
-        original_provision = OrganizationMembershipService.provision_google_user
+        barrier = Barrier(2, timeout=10)
 
-        def allocate(service, *args):
-            result = original_allocate(service, *args)
-            if current_thread().name.startswith("invite"):
-                email_locked.set()
-                if not organization_locked.wait(timeout=10):
-                    msg = "Approval did not acquire its organization lock."
-                    raise AssertionError(msg)
-            return result
-
-        def provision(service, **kwargs):
-            organization_locked.set()
-            return original_provision(service, **kwargs)
-
-        def invite():
+        def attempt(operation):
             try:
-                return OrganizationMembershipService(org, admin).invite_member(email=application.email, role_id=Roles.Reader.value)[0].pk
+                barrier.wait()
+                operation()
+            except (ValueError, ValidationError):
+                return False
+            else:
+                return True
             finally:
                 connections.close_all()
 
-        def approve():
-            try:
-                return approve_request(application.pk, actor=admin, approval=GoogleApproval(
-                    organization=org, access=GoogleAccessMode.SUPERUSER, link_existing=True,
-                )).pk
-            finally:
-                connections.close_all()
-
-        with patch.object(OrganizationMembershipService, "_get_or_create_user", allocate), patch.object(
-            OrganizationMembershipService, "provision_google_user", provision,
-        ), ThreadPoolExecutor(max_workers=1, thread_name_prefix="invite") as invitations, ThreadPoolExecutor(max_workers=1) as approvals:
-            invitation = invitations.submit(invite)
-            self.assertTrue(email_locked.wait(timeout=10))
-            approval = approvals.submit(approve)
-            self.assertEqual(invitation.result(timeout=20), approval.result(timeout=20))
-        user = User.objects.get(email=application.email)
-        self.assertTrue(user.is_superuser)
-        self.assertFalse(user.has_usable_password())
-        self.assertEqual(user.socialaccount_set.get().uid, application.uid)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            invitation = pool.submit(attempt, lambda: add_user(actor=admin, organization=org, proposal=Invitation(email=application.email, role_id=Roles.Reader.value)))
+            approval = pool.submit(attempt, lambda: approve_request(application.pk, actor=admin, approval=GoogleApproval(
+                organization=org, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value,
+            )))
+            self.assertCountEqual([invitation.result(timeout=20), approval.result(timeout=20)], [True, False])
+        self.assertEqual(User.objects.filter(email=application.email).count() + org.invitations.count(), 1)
 
     def test_concurrent_approvals_commit_only_one_decision_and_one_identity(self):
         admin = User.objects.create_superuser("admin-race", "admin@example.test", "pass")
@@ -242,11 +207,11 @@ class GoogleDecisionRaceTests(TransactionTestCase):
         application = submit_request(GoogleIdentity("race-subject", "race@gmail.com"), org.pk)
         barrier = Barrier(2, timeout=10)
 
-        def approve(*, superuser):
+        def approve():
             try:
                 barrier.wait()
                 try:
-                    user = approve_request(application.pk, actor=admin, approval=GoogleApproval(organization=org, access=GoogleAccessMode.SUPERUSER if superuser else GoogleAccessMode.FULL, role_id=Roles.Reader.value))
+                    user = approve_request(application.pk, actor=admin, approval=GoogleApproval(organization=org, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value))
                 except ValueError as exc:
                     return str(exc)
                 return user.pk
@@ -254,7 +219,7 @@ class GoogleDecisionRaceTests(TransactionTestCase):
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(approve, superuser=False), pool.submit(approve, superuser=True)]
+            futures = [pool.submit(approve), pool.submit(approve)]
             results = [future.result(timeout=20) for future in futures]
         self.assertEqual(sum(isinstance(result, int) for result in results), 1)
         self.assertIn("This request is already decided.", results)

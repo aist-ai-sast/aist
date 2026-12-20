@@ -1,5 +1,5 @@
 """
-DRF permissions for AIST's internal (non-tenant) endpoints.
+Platform administrator access and DRF internal endpoint permissions.
 
 ``IsInternalService`` gates callback/internal endpoints (AI triage callbacks,
 pipeline source-info) that are driven by the platform's own service principal —
@@ -12,9 +12,25 @@ superuser.
 """
 from __future__ import annotations
 
+from django.core.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
 
 from aist.authentication import header_carries_scoped_token
+from aist.models.access import TokenAuthority
+
+
+def is_administrator(actor):
+    """Platform access requires an active superuser outside any personal token scope."""
+    return bool(
+        actor and actor.is_authenticated and actor.is_active and actor.is_superuser
+        and TokenAuthority.for_user(actor) is None,
+    )
+
+
+def require_administrator(actor):
+    if not is_administrator(actor):
+        msg = "Only a platform administrator can manage this access."
+        raise PermissionDenied(msg)
 
 
 class IsInternalService(BasePermission):
@@ -27,5 +43,4 @@ class IsInternalService(BasePermission):
         # A scoped aistpat_ token is disqualified regardless of its owner's rights.
         if header_carries_scoped_token(request):
             return False
-        user = request.user
-        return bool(user and user.is_authenticated and user.is_superuser)
+        return is_administrator(request.user)

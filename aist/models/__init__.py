@@ -30,6 +30,7 @@ from aist.models.dast_onboarding import (
 )
 from aist.models.google_access import GoogleAccessRequest, GoogleAccountPolicy, GoogleRequestStatus
 from aist.models.history import register_history
+from aist.models.invitations import Invitation
 from aist.models.launching import (
     AISTLaunchConfigAction,
     AISTProjectLaunchConfig,
@@ -141,6 +142,7 @@ __all__ = [
     "GoogleAccessRequest",
     "GoogleAccountPolicy",
     "GoogleRequestStatus",
+    "Invitation",
     "LaunchSchedule",
     "LocalTriageBatch",
     "LocalTriageBatchState",

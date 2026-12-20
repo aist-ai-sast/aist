@@ -1,3 +1,4 @@
+import type { ProjectAction } from "../types";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as Popover from "@radix-ui/react-popover";
@@ -65,8 +66,7 @@ const statusHelpRows = [
 
 type FindingStatusActionsProps = {
   finding: Finding;
-  permissionProductId?: number;
-  permissionOrganizationId?: number;
+  projectActions?: ProjectAction[];
   onApplied?: (reason: FindingCloseReason | "risk_accepted") => void;
   onReopened?: () => void;
   isLocked?: boolean;
@@ -74,7 +74,7 @@ type FindingStatusActionsProps = {
 
 export default function FindingStatusActions({
   finding,
-  permissionOrganizationId,
+  projectActions,
   onApplied,
   onReopened,
   isLocked = false,
@@ -266,7 +266,7 @@ export default function FindingStatusActions({
 
   return (
     <div>
-      <PermissionGate action="enable" organizationId={permissionOrganizationId}>
+      <PermissionGate action="finding_edit" projectActions={projectActions}>
         <div className="flex flex-wrap items-end gap-2">
           {/* ── Active finding: Close + Risk Approval ── */}
           {finding.active ? (
@@ -384,34 +384,36 @@ export default function FindingStatusActions({
                   </svg>
                   Apply Close
                 </button>
-                <div className="hidden h-10 w-px bg-night-500 sm:block" aria-hidden="true" />
-                {/* Risk Approval button — wrapped in span so title tooltip works even when disabled */}
-                <span
-                  title={!riskEnabled ? "Risk acceptance is not enabled for this product" : undefined}
-                  className="inline-flex"
-                >
-                  <button
-                    type="button"
-                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-brand-600/50 bg-transparent px-4 text-xs font-semibold text-brand-300 transition hover:border-brand-500/70 hover:text-brand-200 disabled:cursor-not-allowed disabled:opacity-40"
-                    onClick={openRiskModal}
-                    disabled={!riskEnabled || isPendingAction || isLocked}
+                <PermissionGate action="risk_accept" projectActions={projectActions}>
+                  <div className="hidden h-10 w-px bg-night-500 sm:block" aria-hidden="true" />
+                  {/* Risk Approval button — wrapped in span so title tooltip works even when disabled */}
+                  <span
+                    title={!riskEnabled ? "Risk acceptance is not enabled for this product" : undefined}
+                    className="inline-flex"
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      className="h-4 w-4"
-                      aria-hidden="true"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.9"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                    <button
+                      type="button"
+                      className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-brand-600/50 bg-transparent px-4 text-xs font-semibold text-brand-300 transition hover:border-brand-500/70 hover:text-brand-200 disabled:cursor-not-allowed disabled:opacity-40"
+                      onClick={openRiskModal}
+                      disabled={!riskEnabled || isPendingAction || isLocked}
                     >
-                      <path d="M12 3 5 6v6c0 4.2 2.8 8.1 7 9 4.2-.9 7-4.8 7-9V6l-7-3Z" />
-                      <path d="m9.5 12 1.7 1.7 3.3-3.4" />
-                    </svg>
-                    Risk Approval
-                  </button>
-                </span>
+                      <svg
+                        viewBox="0 0 24 24"
+                        className="h-4 w-4"
+                        aria-hidden="true"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.9"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M12 3 5 6v6c0 4.2 2.8 8.1 7 9 4.2-.9 7-4.8 7-9V6l-7-3Z" />
+                        <path d="m9.5 12 1.7 1.7 3.3-3.4" />
+                      </svg>
+                      Risk Approval
+                    </button>
+                  </span>
+                </PermissionGate>
               </div>
 
               {/* ── Duplicate-of selector — appears only when reason is "duplicate" ── */}
@@ -564,26 +566,28 @@ export default function FindingStatusActions({
                   </>
                 ) : null}
               </div>
-              <button
-                type="button"
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-night-500 px-3 text-xs font-semibold text-slate-400 transition hover:border-danger-500/40 hover:text-danger-300 disabled:opacity-50"
-                onClick={handleRevoke}
-                disabled={revokeRiskApproval.isPending || isLocked}
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  className="h-3.5 w-3.5"
-                  aria-hidden="true"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+              <PermissionGate action="risk_accept" projectActions={projectActions}>
+                <button
+                  type="button"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-night-500 px-3 text-xs font-semibold text-slate-400 transition hover:border-danger-500/40 hover:text-danger-300 disabled:opacity-50"
+                  onClick={handleRevoke}
+                  disabled={revokeRiskApproval.isPending || isLocked}
                 >
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
-                Revoke
-              </button>
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="h-3.5 w-3.5"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                  Revoke
+                </button>
+              </PermissionGate>
             </div>
           ) : null}
 

@@ -16,13 +16,34 @@ organization configuration rather than being copied to projects.
 
 ## Users and projects
 
-An organization can define its Google sign-in eligibility and whether new users
-may submit access requests. Its single Google Auth integration stores its OAuth
-client; configured Workspace domains help route new sign-ins to that client.
-A matching identity does not grant membership:
-platform administrators review requests in the administrative Users section.
-See [Google sign-in](../integrations/google-sign-in.md) for setup, approvals and
-preparing individual accounts by email.
+In **Users → Add user**, choose the organization role or set a role for each
+selected project. AIST applies these permissions at different times depending
+on the account.
+
+| Account | When access starts |
+|---|---|
+| New | After the recipient accepts the invitation with Google or creates an AIST password for the invited email |
+| Active | Immediately, with the same credentials and no invitation |
+| Already a member | Edit the member's existing access |
+| Disabled | A platform administrator must restore the account before adding access |
+
+**Invitations** shows delivery and acceptance separately. A sent message means
+the mail backend accepted it. A pending invitation grants no access. Links
+expire after seven days by default, configurable with `AIST_INVITATION_DAYS`.
+Resending replaces the link. Revoke a pending invitation to cancel it.
+After acceptance, manage the membership directly. When more than one invitation
+is pending for an address, accepting one closes the others. Add further
+memberships to the active account.
+
+Only a superuser can invite a new superuser or promote an existing user in
+**AIST Admin → Users**. The account profile in Admin also controls email
+changes. The client portal displays the address as read-only.
+When removing platform access from an active Google account that has no
+organization policy, select one of its memberships for future sign-ins.
+
+An organization defines Google sign-in eligibility separately from its policy
+for accepting unsolicited requests. See [Google sign-in](../integrations/google-sign-in.md)
+for setup, routing and approval.
 
 Users enter an organization through membership in its product type. Full
 members receive their organization role across that client's projects;
@@ -32,8 +53,15 @@ explicit project grants as their actual capability, so a grant may be higher
 than the baseline Reader membership; Owner grants retain the separate Owner gate.
 
 The assignable AIST organization roles are Reader, Writer, Maintainer, and Owner.
+To move a restricted member to an organization role, choose **Reset to full access**.
+This clears project restrictions. Then choose the organization role.
 An actor cannot change their own role or assign a role above their own effective
-organization role. Removing a member clears that organization's project grants,
+organization role. A manager cannot reset their own project restrictions.
+If a group also grants membership in this organization, remove that inherited
+access before removing the direct membership. This prevents a group role from
+restoring project access when restrictions are cleared.
+
+Removing a member clears that organization's project grants,
 denials, and access-mode row and revokes the member's active personal tokens for
 that organization. Tokens for other organizations are unaffected.
 

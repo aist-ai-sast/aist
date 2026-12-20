@@ -1,30 +1,15 @@
-"""
-Session-login authentication backend that resolves the submitted identifier
-as an email address.
-
-Invited accounts get ``username`` set to the local-part of their email and
-``email`` set to the full address (see ``aist/members/service.py``'s
-``_unique_username``) — two different stored identifiers. Every UI surface
-(the Users list, invite emails, notifications) shows the email, so users
-naturally type it back at login. ``django.contrib.auth.backends.ModelBackend``
-only resolves ``USERNAME_FIELD`` (``username``), so login-by-email always
-failed with "invalid credentials" even with the correct password.
-
-This backend only ADDS email resolution — it returns ``None`` (declines) for
-any identifier that doesn't match a user's email, letting Django's
-``authenticate()`` loop fall through to the existing ``ModelBackend`` entry
-for username-based lookup. It never duplicates or replaces that lookup.
-"""
+"""Resolve a unique email first. Django handles username lookup."""
 from __future__ import annotations
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.backends import ModelBackend
+
+from aist.sso.backends import PasswordBackend
 
 User = get_user_model()
 
 
-class EmailBackend(ModelBackend):
-    def authenticate(self, request, username=None, password=None, **kwargs):
+class EmailBackend(PasswordBackend):
+    def password_user(self, request, username=None, password=None, **kwargs):
         if not username or not password:
             return None
         try:

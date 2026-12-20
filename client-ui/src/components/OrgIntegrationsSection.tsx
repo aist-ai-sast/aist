@@ -220,7 +220,7 @@ export default function OrgIntegrationsSection({ orgId }: { orgId: number }) {
       {showForm && !editingId ? (
         <OrgIntegrationForm orgId={orgId} editing={null} onDone={handleDone} />
       ) : !editingId ? (
-        <PermissionGate action="manage_access" organizationId={orgId}>
+        <PermissionGate action="org_manage" organizationId={orgId}>
           <AddButton onClick={() => setShowForm(true)} />
         </PermissionGate>
       ) : null}

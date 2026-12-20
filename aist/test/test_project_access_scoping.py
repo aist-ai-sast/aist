@@ -133,7 +133,7 @@ class ProjectAccessScopingTests(TestCase):
 
     def test_full_member_rogue_elevated_grant_is_ignored_not_honored(self):
         # A Product_Member row created by ANY path other than
-        # OrganizationMembershipService._grant_project (e.g. vendor's own
+        # OrganizationMembershipService.grant_project (e.g. vendor's own
         # product-member admin API, which doesn't enforce the "project role
         # can't exceed org role" cap) must never grant more than the org
         # role would. full_a's org role is Reader (rank 0); this rogue Owner

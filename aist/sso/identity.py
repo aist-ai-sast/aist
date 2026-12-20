@@ -35,14 +35,20 @@ class GoogleIdentity:
     def authoritative_email(self):
         return bool(self.hosted_domain or self.email.endswith("@gmail.com"))
 
+    @staticmethod
+    def email_allowed(email, organization):
+        return email.lower() in {address.lower() for address in organization.google_allowed_emails}
+
     def allowed_by(self, organization):
+        if organization is None:
+            return False
         mode = organization.google_login_mode
         if mode == GoogleLoginMode.ANY:
             return True
         if mode == GoogleLoginMode.WORKSPACE:
             return bool(self.hosted_domain and self.hosted_domain.lower() in {d.lower() for d in organization.google_workspace_domains})
         if mode == GoogleLoginMode.EMAILS:
-            return self.email.lower() in {e.lower() for e in organization.google_allowed_emails}
+            return self.email_allowed(self.email, organization)
         return False
 
     def require_allowed(self, organization):

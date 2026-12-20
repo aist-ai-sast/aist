@@ -256,6 +256,8 @@ class LaunchSchedulesAPITests(AISTApiBase):
         )
         self.assertEqual(resp.status_code, 400)
 
+        self.assertFalse(LaunchSchedule.objects.filter(launch_config=cfg).exists())
+
     def test_list_rejects_invalid_enabled(self):
         url = reverse("aist_api:launch_schedule_list")
         resp = self.client.get(url, data={"enabled": "maybe"})

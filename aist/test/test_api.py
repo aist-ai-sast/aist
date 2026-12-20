@@ -2474,6 +2474,14 @@ class LaunchConfigAPITests(AISTApiBase):
     def _dashboard_url(self):
         return reverse("aist_api:launch_config_dashboard_list")
 
+    def test_update_cannot_reassign_preset_to_another_project(self):
+        cfg = AISTProjectLaunchConfig.objects.create(project=self.project, name="Preset", params={"project_version": {"id": self.pv.id}})
+        response = self.client.patch(self._detail_url(cfg.pk), {"name": "Moved", "project_id": self.project.pk + 1}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("project_id", response.data)
+        cfg.refresh_from_db()
+        self.assertEqual((cfg.name, cfg.project_id), ("Preset", self.project.pk))
+
     def test_delete_launch_config(self):
         cfg = AISTProjectLaunchConfig.objects.create(
             project=self.project,

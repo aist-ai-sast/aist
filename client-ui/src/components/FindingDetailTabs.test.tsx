@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import type { ProjectAction } from "../types";
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,18 +27,7 @@ vi.mock("../lib/queries", () => ({
   }),
 }));
 
-const permissions = {
-  canWrite: true,
-  canOperateProject: true,
-  canComment: true,
-  canEnable: true,
-  canManageAccess: true,
-  isLoading: false,
-};
-
-vi.mock("../lib/permissions", () => ({
-  usePermissions: () => permissions,
-}));
+let projectActions: ProjectAction[];
 
 vi.mock("./ToastProvider", () => ({
   useToast: () => ({ push: vi.fn() }),
@@ -62,7 +52,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  permissions.canWrite = true;
+  projectActions = ["finding_edit", "project_operate"];
   updateFindingTags.mockClear();
 });
 
@@ -91,7 +81,7 @@ describe("FindingDetailTabs", () => {
       verdict: "true_positive",
       title: "Sample AI title",
       reasoning: "## Evidence\n- User input reaches sink\n- Missing output encoding",
-      references: [],
+      references: ["https://www.example.org/advisory", "data:text/plain,reference"],
     };
 
     render(<FindingDetailTabs finding={buildFinding()} aiResponse={aiResponse} />);
@@ -102,6 +92,8 @@ describe("FindingDetailTabs", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("User input reaches sink")).toBeInTheDocument();
     expect(screen.getByText("Missing output encoding")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "example.org" })).toHaveAttribute("href", "https://www.example.org/advisory");
+    expect(screen.getByText("data:text/plain,reference").closest("a")).toBeNull();
   });
 
   it("shows fix panel in AI Assessment tab when fix is present", () => {
@@ -253,14 +245,20 @@ describe("FindingDetailTabs — DAST finding view", () => {
 
 describe("FindingDetailTabs — tags", () => {
   it("lets a writer add a tag and sends the whole new list once", () => {
-    render(<FindingDetailTabs finding={buildFinding({ tags: ["pci"] })} permissionOrganizationId={7} />);
+    let finding = buildFinding({ tags: ["pci"] });
+    updateFindingTags.mockImplementationOnce(({ id, tags }) => {
+      if (id === finding.id) finding = { ...finding, tags };
+    });
+    const view = render(<FindingDetailTabs finding={finding} projectActions={projectActions} />);
 
     fireEvent.click(screen.getByRole("button", { name: /add tag/i }));
     fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: /^backend/ }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
     expect(updateFindingTags).toHaveBeenCalledTimes(1);
-    expect(updateFindingTags.mock.calls[0][0]).toEqual({ id: 101, tags: ["pci", "backend"] });
+    view.rerender(<FindingDetailTabs finding={finding} projectActions={projectActions} />);
+    expect(screen.getByText("pci")).toBeInTheDocument();
+    expect(screen.getByText("backend")).toBeInTheDocument();
   });
 
   it("keeps the filter menu on a chip and offers Remove tag inside it", () => {
@@ -268,7 +266,7 @@ describe("FindingDetailTabs — tags", () => {
     render(
       <FindingDetailTabs
         finding={buildFinding({ tags: ["pci"] })}
-        permissionOrganizationId={7}
+        projectActions={projectActions}
         tagFilter={EMPTY_TAG_FILTER}
         onTagFilterChange={onTagFilterChange}
       />,
@@ -292,7 +290,7 @@ describe("FindingDetailTabs — tags", () => {
     render(
       <FindingDetailTabs
         finding={buildFinding({ tags: ["pci", "ai"], projectTags: ["ai"] })}
-        permissionOrganizationId={7}
+        projectActions={projectActions}
       />,
     );
 
@@ -307,7 +305,7 @@ describe("FindingDetailTabs — tags", () => {
     render(
       <FindingDetailTabs
         finding={buildFinding({ tags: ["ai"], projectTags: ["ai"] })}
-        permissionOrganizationId={7}
+        projectActions={projectActions}
         tagFilter={EMPTY_TAG_FILTER}
         onTagFilterChange={vi.fn()}
       />,
@@ -323,8 +321,8 @@ describe("FindingDetailTabs — tags", () => {
   });
 
   it("shows a reader the tags without any editing control", () => {
-    permissions.canWrite = false;
-    render(<FindingDetailTabs finding={buildFinding({ tags: ["pci"] })} permissionOrganizationId={7} />);
+    projectActions = [];
+    render(<FindingDetailTabs finding={buildFinding({ tags: ["pci"] })} projectActions={projectActions} />);
 
     expect(screen.getByText("pci")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /add tag/i })).not.toBeInTheDocument();

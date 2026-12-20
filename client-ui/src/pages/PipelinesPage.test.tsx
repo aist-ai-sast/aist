@@ -3,7 +3,6 @@ import "@testing-library/jest-dom/vitest";
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import type { PipelineSummary } from "../types";
 
@@ -11,7 +10,7 @@ let mockCanOperateProject = true;
 let mockPipelineItems: PipelineSummary[] = [];
 
 vi.mock("../lib/queries", () => ({
-  useProjects: () => ({ data: [] }),
+  useProjects: () => ({ data: [{ id: 1, name: "Payments", allowedActions: mockCanOperateProject ? ["project_operate"] : [] }] }),
   usePipelineSummaries: () => ({ data: { items: mockPipelineItems, count: mockPipelineItems.length }, isLoading: false, error: null }),
 }));
 
@@ -27,11 +26,6 @@ vi.mock("../components/PipelineFilterPanel", () => ({
       ))}
     </div>
   ),
-}));
-
-vi.mock("../components/PermissionGate", () => ({
-  default: ({ action, children, fallback = null }: { action: string; children: ReactNode; fallback?: ReactNode }) =>
-    action === "operate_project" && mockCanOperateProject ? children : fallback,
 }));
 
 vi.mock("../components/ImportPipelineDialog", () => ({

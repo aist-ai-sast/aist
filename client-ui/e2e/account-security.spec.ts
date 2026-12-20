@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { credentialsFor, loginThroughUi } from "./support";
+import { checkColumnAlignment, credentialsFor, failNextPost, getFirstFindingId, loginThroughUi } from "./support";
 
 const TOKENS_URL = "/api/v2/aist/me/tokens/";
 
@@ -23,6 +23,9 @@ async function submitPasswordChange(page: Page, currentPassword: string, newPass
 
 test("reader is clearly restricted to read-only tokens and can revoke their own token", async ({ page }) => {
   await openSettings(page, "org_reader");
+  await page.getByRole("button", { name: "Open profile menu" }).first().click();
+  await expect(page.getByRole("dialog")).toContainText("· Client");
+  await page.keyboard.press("Escape");
 
   const tokenSection = page.locator("#tokens");
   await expect(tokenSection.getByText("You have read-only access in this organization, so only read-only tokens are available.")).toBeVisible();
@@ -126,17 +129,16 @@ test.describe("password-change validation", () => {
 
 test("organization owner receives a clear confirmation when resetting a member password", async ({ page }) => {
   await loginThroughUi(page, credentialsFor("org_owner"));
-  await page.goto("/users");
+  await page.goto("/products");
+  await page.getByRole("link", { name: "Manage access" }).click();
   await expect(page.getByRole("heading", { name: "Users" })).toBeVisible({ timeout: 30_000 });
 
-  const readerRow = page
-    .getByText("org_reader@example.local", { exact: true })
-    .locator("xpath=ancestor::div[.//button[normalize-space()='Reset password']][1]");
-  await expect(readerRow).toBeVisible();
+  const readerRow = page.getByRole("row").filter({ hasText: "org_reader@example.local" });
+  await readerRow.getByRole("button", { name: "Manage access" }).click();
 
   const [response] = await Promise.all([
     page.waitForResponse((item) => item.url().includes("/reset-password/") && item.request().method() === "POST"),
-    readerRow.getByRole("button", { name: "Reset password" }).click(),
+    page.getByRole("button", { name: "Reset password" }).click(),
   ]);
   expect(response.status()).toBe(200);
   await expect(page.getByText(/Password reset email sent to org_reader@example\.local\. They can use the link to choose a new password\./)).toBeVisible();
@@ -147,7 +149,7 @@ test("reader cannot reach user management controls by navigating directly to the
   await page.goto("/users");
 
   await expect(page.getByText("You do not manage any organizations.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Send invite" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add user" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Reset password" })).toHaveCount(0);
 });
 
@@ -188,12 +190,7 @@ test("user can terminate all sessions from account settings", async ({ page }) =
 
 test("reader can inspect a finding but cannot access destructive finding actions", async ({ page }) => {
   await loginThroughUi(page, credentialsFor("org_reader"));
-  const response = await page.request.get("/api/v2/aist/findings/?limit=1");
-  expect(response.status()).toBe(200);
-  const payload = await response.json() as { results?: Array<{ id: number }>; items?: Array<{ id: number }> };
-  const findingId = (payload.results ?? payload.items ?? [])[0]?.id;
-  expect(findingId).toBeTruthy();
-
+  const findingId = await getFirstFindingId(page);
   await page.goto(`/findings/${findingId}`);
   await expect(page.getByText("Finding Detail")).toBeVisible();
   await expect(page.getByRole("button", { name: "Apply Close" })).toHaveCount(0);
@@ -252,4 +249,32 @@ test("readers cannot enumerate or open projects from another organization", asyn
     await novaContext?.close();
     await acmeContext.close();
   }
+});
+
+test("owner invites a member from Invitations and revokes the new link", async ({ page }) => {
+  await loginThroughUi(page, credentialsFor("org_owner"));
+  await page.goto("/users");
+  await expect(page.getByText("org_reader@example.local")).toBeVisible();
+  await checkColumnAlignment(page.getByRole("table"));
+  await page.getByRole("tab", { name: "Invitations" }).click();
+  await page.getByRole("button", { name: "Add user" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Account type")).toHaveCount(0);
+  const email = `invited-by-owner-${Date.now()}@example.test`;
+  await dialog.getByPlaceholder("name@company.com").fill(email);
+  await dialog.getByRole("combobox", { name: "Organization role" }).click();
+  await page.getByRole("option", { name: "Writer", exact: true }).click();
+  const send = dialog.getByRole("button", { name: "Add user" });
+  await failNextPost(page, "**/organizations/*/members/");
+  await send.click();
+  await expect(dialog.getByText("Server error. Please try again later.")).toBeVisible();
+  await expect(dialog.getByPlaceholder("name@company.com")).toHaveValue(email);
+  await send.click();
+  const row = page.getByRole("row").filter({ hasText: email });
+  await expect(row).toContainText("Writer");
+  await checkColumnAlignment(page.locator(".aist-invitations"));
+  await row.getByRole("button", { name: `Revoke for ${email}` }).click();
+  await page.getByRole("button", { name: "Revoke", exact: true }).click();
+  await expect(row).toContainText("Revoked");
+  await expect(row.getByRole("button", { name: /Resend/ })).toHaveCount(0);
 });

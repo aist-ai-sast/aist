@@ -60,20 +60,14 @@ describe("SettingsPage — organization membership name is rendered as literal t
       first_name: "Jane",
       last_name: "Doe",
       email: "jane.doe@example.com",
-      can_edit_profile: false,
-      can_edit_username: false,
-      can_create_write_token: false,
-      is_superuser: false,
+      account_label: "Client", allowed_actions: ["change_password"],
       organization_memberships: [
         {
           organization_id: 1,
           organization_name: xssName,
           role_id: 4,
           role_name: "Owner",
-          can_write_findings: true,
-          can_operate_projects: true,
-          can_manage_access: true,
-          can_grant_owner: true,
+          allowed_actions: ["org_manage", "owner_grant", "create_write_token"],
         },
       ],
     };
@@ -86,4 +80,16 @@ describe("SettingsPage — organization membership name is rendered as literal t
     expect(document.querySelector("script")).toBeNull();
     expect(document.body.innerHTML).not.toContain("<script>alert(1)</script>");
   });
+});
+
+it("keeps email read-only and removes password controls from Google accounts", () => {
+  mockAccountData = {
+    username: "member", email: "member@example.test", first_name: "", last_name: "",
+    account_label: "Client", allowed_actions: ["edit_profile"], organization_memberships: [],
+  };
+  render(<SettingsPage />);
+  expect(screen.getByDisplayValue(mockAccountData.email)).toHaveAttribute("readonly");
+  expect(screen.queryByText("Current password")).not.toBeInTheDocument();
+  expect(screen.getByText(/Google sign-in is enabled/)).toBeVisible();
+  expect(screen.getByText("Sessions")).toBeVisible();
 });

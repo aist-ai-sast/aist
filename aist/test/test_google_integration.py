@@ -71,23 +71,11 @@ class GoogleIntegrationTests(OrgMembersApiBase):
         valid, _ = validate_integration(integration)
         self.assertFalse(valid)
 
-    def test_admin_can_configure_and_rotate_google_client_on_existing_policy_page(self):
+    def test_policy_links_to_single_credential_editor(self):
         self.client.force_login(self.superuser)
-        url = reverse("google_organization_policy", args=[self.org_a.pk])
-        response = self.client.post(url, {"section": "integration", "client_id": "admin-client.apps.googleusercontent.com",
-                                          "client_secret": "admin-oauth-fixture", "is_active": "on"})
-        self.assertEqual(response.status_code, 302)
-        integration = OrgIntegration.objects.get(organization=self.org_a, integration_type="GOOGLE_AUTH")
-        self.assertEqual(integration.secret, "admin-oauth-fixture")
-        response = self.client.get(url)
-        self.assertContains(response, "admin-client.apps.googleusercontent.com")
-        self.assertNotContains(response, "admin-oauth-fixture")
-        integration.name = "Corporate sign-in"
-        integration.save()
-        self.client.post(url, {"section": "integration", "client_id": integration.config["client_id"], "client_secret": "", "is_active": "on"})
-        integration.refresh_from_db()
-        self.assertEqual(integration.secret, "admin-oauth-fixture")
-        self.assertEqual(integration.name, "Corporate sign-in")
+        response = self.client.get(reverse("google_organization_policy", args=[self.org_a.pk]))
+        self.assertContains(response, f"/integrations?organization={self.org_a.pk}")
+        self.assertNotContains(response, "client_secret")
 
 
 class GoogleIntegrationModelTests(TestCase):

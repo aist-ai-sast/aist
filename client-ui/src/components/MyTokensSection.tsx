@@ -1,3 +1,4 @@
+import { organizationActions } from "../lib/permissions";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { toUserMessage } from "../lib/api";
@@ -45,10 +46,7 @@ export default function MyTokensSection() {
   const [created, setCreated] = useState<CreatedApiToken | null>(null);
   const [revealed, setRevealed] = useState(false);
   const organizations = profile.data?.organization_memberships ?? [];
-  const selectedMembership = organizations.find(
-    (organization) => organization.organization_id === organizationId,
-  );
-  const canCreateWriteToken = Boolean(profile.data?.is_superuser || selectedMembership?.can_write_findings);
+  const canCreateWriteToken = organizationActions(profile.data, organizationId).includes("create_write_token");
   const scopeOptions = [
     { value: "read_only", label: "Read only" },
     {
@@ -58,9 +56,6 @@ export default function MyTokensSection() {
     },
   ];
 
-  // If write access is (or becomes) unavailable, never leave "read_write" selected —
-  // the backend would reject it anyway (aist.queries.user_has_write_capability), this
-  // just keeps the control itself from showing a choice the user can't act on.
   useEffect(() => {
     if (scope === "read_write" && !canCreateWriteToken) {
       setScope("read_only");

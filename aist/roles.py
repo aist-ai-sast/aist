@@ -36,6 +36,16 @@ MINIMUM_ROLE_FOR_PERMISSION: dict[int, int] = {
 }
 
 
+ASSIGNABLE_ROLES = (Roles.Reader, Roles.Writer, Roles.Maintainer, Roles.Owner)
+
+
+def capped_project_role(organization_role, override):
+    """A full membership only accepts overrides within its organization role."""
+    if override is not None and role_rank(override) <= role_rank(organization_role):
+        return override
+    return organization_role
+
+
 class UndeclaredPermissionError(KeyError):
 
     """A permission reached tenant scoping without a declared role requirement."""

@@ -1,4 +1,4 @@
-{{ heading }}
+{% autoescape off %}{{ heading }}
 
 {% if recipient_name %}Hi {{ recipient_name }},{% else %}Hello,{% endif %}
 
@@ -9,4 +9,4 @@
 
 {% block action_notice %}{% endblock %}
 
-— AIST
+— AIST{% endautoescape %}

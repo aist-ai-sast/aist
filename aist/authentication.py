@@ -38,11 +38,14 @@ def header_carries_scoped_token(request) -> bool:
 
 
 def resolve_scoped_token(request) -> AISTApiToken | None:
-    """Return the valid ``AISTApiToken`` a request carries, or ``None`` (non-raising)."""
+    """Return the token matching the presented secret, or ``None``."""
     parsed = _parse_header(request)
     if parsed is None:
         return None
-    public_id, secret = parsed
+    return _verified_token(*parsed)
+
+
+def _verified_token(public_id, secret):
     token = AISTApiToken.objects.filter(public_id=public_id).select_related("user").first()
     if token is None or not token.verify_secret(secret):
         return None
@@ -71,9 +74,8 @@ class ScopedTokenAuthentication(BaseAuthentication):
         parsed = _parse_header(request)
         if parsed is None:
             return None  # not our header — let other authenticators try
-        public_id, secret = parsed
-        token = AISTApiToken.objects.filter(public_id=public_id).select_related("user").first()
-        if token is None or not token.verify_secret(secret):
+        token = _verified_token(*parsed)
+        if token is None:
             msg = "Invalid API token."
             raise AuthenticationFailed(msg)
         if not token.is_usable:
@@ -84,9 +86,8 @@ class ScopedTokenAuthentication(BaseAuthentication):
             raise AuthenticationFailed(msg)
         # The authenticated User instance is request-local. Every authorization
         # getter reads this marker and intersects its result with the token's org.
-        token.user._aist_token_organization_id = token.organization_id
         self._touch_last_used(token)
-        return token.user, token
+        return token.scoped_user(), token
 
     def authenticate_header(self, request):
         return "Bearer"

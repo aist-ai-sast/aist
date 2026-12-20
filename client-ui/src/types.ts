@@ -153,14 +153,16 @@ export type Note = {
   date?: string;
 };
 
+export type ProjectAction = "finding_edit" | "project_operate" | "risk_accept";
+
 export type Project = {
   id: number;
   productId: number;
   name: string;
   organizationId?: number | null;
   organizationName?: string | null;
-  /** Whether the current user may change this project's configuration. */
-  canOperate: boolean;
+  allowedActions: ProjectAction[];
+  fullRiskAcceptance: boolean;
 };
 
 export type RiskScore = {
@@ -171,7 +173,6 @@ export type RiskScore = {
 export type ProductSummary = {
   projectId: number;
   productId: number;
-  /** Organization that owns the project; the tag control is gated per organization. */
   organizationId: number | null;
   name: string;
   tags: string[];

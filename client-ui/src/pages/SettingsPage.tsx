@@ -1,12 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import PageErrorState from "../components/PageErrorState";
-import { logoutSession, useAuthStatus } from "../lib/auth";
+import { logoutSession } from "../lib/auth";
 import { logoutAllDevices, useAccountProfile, useChangePassword, useUpdateAccountProfile } from "../lib/account";
 import { toUserMessage } from "../lib/api";
 import { getRoleBadgeClass, getRoleIcon } from "../lib/roleBadge";
 import { getDisplayName, getRoleLabel, getUsername } from "../lib/userProfile";
-import { usePermissions } from "../lib/permissions";
 import TextInput from "../components/TextInput";
 import PasswordField from "../components/PasswordField";
 import MyTokensSection from "../components/MyTokensSection";
@@ -27,17 +26,14 @@ function Card({ title, icon, children }: { title: string; icon?: ReactNode; chil
 }
 
 export default function SettingsPage() {
-  const auth = useAuthStatus();
   const accountQuery = useAccountProfile();
   const updateAccount = useUpdateAccountProfile();
   const changePassword = useChangePassword();
-  const permissions = usePermissions();
   const toast = useToast();
   const [loadingAllDevicesLogout, setLoadingAllDevicesLogout] = useState(false);
   const [profileForm, setProfileForm] = useState({
     first_name: "",
     last_name: "",
-    email: "",
     username: "",
   });
   const [passwordForm, setPasswordForm] = useState({
@@ -51,22 +47,10 @@ export default function SettingsPage() {
     setProfileForm({
       first_name: accountQuery.data.first_name ?? "",
       last_name: accountQuery.data.last_name ?? "",
-      email: accountQuery.data.email ?? "",
       username: accountQuery.data.username ?? "",
     });
   }, [accountQuery.data]);
 
-  if (auth.isLoading) {
-    return (
-      <div className="rounded-2xl border border-night-500 bg-night-700 p-6 text-sm text-slate-300">
-        Loading settings...
-      </div>
-    );
-  }
-
-  if (auth.isError) {
-    return <PageErrorState error={auth.error} fallbackTitle="Failed to load settings" />;
-  }
   if (accountQuery.isLoading) {
     return (
       <div className="rounded-2xl border border-night-500 bg-night-700 p-6 text-sm text-slate-300">
@@ -78,13 +62,12 @@ export default function SettingsPage() {
     return <PageErrorState error={accountQuery.error} fallbackTitle="Failed to load account data" />;
   }
 
-  const displayName = getDisplayName(auth.data);
-  const username = getUsername(auth.data);
-  const role = getRoleLabel(auth.data);
+  const displayName = getDisplayName(accountQuery.data);
+  const username = getUsername(accountQuery.data);
+  const role = getRoleLabel(accountQuery.data);
   const memberships = accountQuery.data.organization_memberships ?? [];
-  const canManageProfile = permissions.canWrite;
-  const canEditProfile = canManageProfile && accountQuery.data.can_edit_profile;
-  const canEditUsername = canManageProfile && accountQuery.data.can_edit_username;
+  const actions = accountQuery.data.allowed_actions;
+  const canEditProfile = actions.includes("edit_profile");
 
   return (
     <div className="space-y-6">
@@ -133,10 +116,10 @@ export default function SettingsPage() {
                   inputMode="email"
                   autoComplete="email"
                   className="mt-1 disabled:opacity-60"
-                  value={profileForm.email}
-                  disabled={!canEditProfile || updateAccount.isPending}
-                  onChange={(event) => setProfileForm((prev) => ({ ...prev, email: event.target.value }))}
+                  value={accountQuery.data.email}
+                  readOnly
                 />
+                <span className="mt-1 block">Contact a platform administrator to change your email.</span>
               </label>
               <label className="text-xs text-slate-400 sm:col-span-2">
                 Username
@@ -144,7 +127,7 @@ export default function SettingsPage() {
                   variant="password"
                   className="mt-1 disabled:opacity-60"
                   value={profileForm.username}
-                  disabled={!canEditUsername || updateAccount.isPending}
+                  disabled={!canEditProfile || updateAccount.isPending}
                   onChange={(event) => setProfileForm((prev) => ({ ...prev, username: event.target.value }))}
                 />
               </label>
@@ -175,7 +158,6 @@ export default function SettingsPage() {
                     setProfileForm({
                       first_name: accountQuery.data.first_name,
                       last_name: accountQuery.data.last_name,
-                      email: accountQuery.data.email,
                       username: accountQuery.data.username,
                     });
                   }}
@@ -202,6 +184,7 @@ export default function SettingsPage() {
               )}
             >
               <div className="space-y-4 text-sm text-slate-200">
+                {actions.includes("change_password") ? <>
                 <div className="grid gap-3">
                 <label className="text-xs text-slate-400">
                   Current password
@@ -255,6 +238,7 @@ export default function SettingsPage() {
                   </button>
                 </div>
               </div>
+                </> : <p>Google sign-in is enabled. Password changes and resets are unavailable.</p>}
                 <div className="border-t border-night-500 pt-4">
                   <div className="text-xs uppercase tracking-[0.2em] text-slate-400">Sessions</div>
                   <div className="mt-3 flex flex-wrap gap-2">

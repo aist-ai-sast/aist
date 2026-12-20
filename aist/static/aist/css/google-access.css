@@ -27,7 +27,9 @@
 .google-access .access-pagination > .pull-left, .google-access .access-pagination > .pull-right { float: none; }
 .google-access .access-pagination .pagination { margin: 0; }
 .google-access .table { margin-bottom: 0; }
-.google-access .table th, .google-access .table td { padding: 14px 16px; vertical-align: middle; }
+.google-access .table th, .google-access .table td { padding: 14px 16px; vertical-align: middle; text-align: left; }
+.google-access .access-summary > .access-field { min-width: 0; flex: 1 1 260px; }
+.google-access .panel-heading, .google-access .access-field { overflow-wrap: anywhere; }
 .google-access .access-status { display: inline-flex; align-items: center; gap: 6px; border-radius: 16px; padding: 4px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--color-ground); border: 1px solid var(--color-border); }
 .google-access .access-status--pending { color: var(--color-text); background: var(--color-severity-medium-bg); }
 .google-access .access-status--approved { color: var(--color-panel-green); }

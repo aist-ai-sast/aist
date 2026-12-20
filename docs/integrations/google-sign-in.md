@@ -57,7 +57,7 @@ application is needed for this integration. See
 
 ## Configure an organization in AIST
 
-Open **Users → Organization sign-in** in `/aist-admin/` and select the
+Open **Users → Sign-in policies** in `/aist-admin/` and select the
 organization. Policy values belong to that Organization in the database; they
 are not deployment-wide domain settings.
 
@@ -73,15 +73,30 @@ not grant access. Existing approved accounts can continue signing in when new
 requests are closed, provided the organization's identity policy still allows
 them. Workspace checks use Google's hosted-domain claim, not an email suffix.
 
-The admin page can also edit the same Google Auth integration stored through the
-client portal. It does not create a second credential store. Its sign-in link
-opens the general entry page; applicants do not select an organization.
+**Manage Google Auth in Integrations** opens the selected organization in
+the client portal. Choose **Edit** on the Google Auth entry or **Add** to
+create one. Sign-in policies stay in Admin.
+
+### Joining with an invitation
+
+Open **Accept invitation** in the email and use the exact invited address.
+A matching Google identity can join even when new requests are closed.
+A pending request for that identity and email can be fulfilled when it is
+unassigned or for the same organization. A previous decision or a conflicting
+request requires administrator review before Google can be used.
+On the general sign-in page, a verified Gmail or managed Workspace
+identity can accept a single matching invitation automatically. For other
+addresses or several pending invitations, open the intended email link.
+A wrong Google account leaves the link usable. See [organization membership](../product/organization.md#users-and-projects)
+for roles, expiration and resending.
 
 ### How AIST selects an OAuth client
 
 **Continue with Google** opens an email form before redirecting to Google:
 
-1. For a prepared or approved account, AIST uses its assigned sign-in organization.
+1. Superusers and signed platform invitation links require the instance OAuth
+   client. A signed organization invitation link selects that organization's
+   client. A prepared or approved member uses their assigned sign-in organization.
 2. Otherwise, an existing user's single enabled organization membership can select
    the organization. If this does not identify one organization, AIST matches the
    email domain against Organization Workspace domains. Exactly one match is
@@ -91,8 +106,12 @@ opens the general entry page; applicants do not select an organization.
    Ambiguous domain matches fail closed. An inactive organization integration
    never falls back to the instance client.
 
-The typed email only chooses credentials. Google must verify the identity; a
-domain-routed login also requires the expected Google `hd` claim. Routing never
+Public email routing ignores pending invitations. After Google verifies
+the identity, AIST can match a single pending invitation. If the invitation
+requires a different OAuth client, AIST redirects to Google for that client
+before granting access. The email link selects the correct client immediately.
+
+A domain-routed login also requires the expected Google `hd` claim. Routing never
 creates a user, membership or permission. When AIST cannot identify an organization,
 an applicant using the instance client can submit an unassigned request. Approval
 still requires an eligible organization. After approval, the assigned
@@ -109,19 +128,17 @@ and [adapter hooks](https://docs.allauth.org/en/latest/socialaccount/adapter.htm
 
 1. The person chooses **Continue with Google**, enters their email and completes
    Google sign-in with that account.
-2. An unknown identity receives a pending-request page. It has no authenticated
+2. An eligible new applicant without an invitation receives a pending-request page. It has no authenticated
    AIST session, user account or organization membership. The page shares the
    client portal's public-page theme and offers **Check request status**.
 3. Platform administrators see the request under **Users → Access requests**.
    AIST also attempts an email notification after saving a new request. The
    queue remains authoritative if email delivery fails. The list defaults to
    pending requests; email and status filters also expose decision history.
-4. An administrator selects an eligible organization and one access level:
-   organization membership with a role, selected projects with a role, full
-   platform administration, or preservation of an existing account's rights.
-   Organization and access-level changes update the relevant fields through
-   HTMX; project selection uses the platform's existing searchable Chosen
-   widget. **Update available fields** provides a regular form fallback.
+4. An administrator selects an eligible organization and an organization
+   role or separate roles for selected projects. Linking an existing account
+   requires explicit confirmation and can preserve its current permissions.
+   Requests cannot grant platform administration.
 5. Approval binds the Google identity and assigns access atomically. The person
    signs in again. Ordinary members enter the client portal; platform
    administrators enter `/aist-admin/`.
@@ -139,41 +156,36 @@ It changes only the image source, never sign-in, approval or password links.
 When omitted, the logo is served from the instance itself. Recreate the web and
 worker containers after changing these environment settings.
 
-A full platform administrator can access every organization and all
-administration. Assign this only through the explicit platform-administrator
-choice. It is not inferred from the user's domain, email or Google Groups.
-
 A rejected request remains rejected on subsequent sign-in attempts. Repeated
 attempts do not create additional requests or notifications. The request record
 retains the decision, its administrator and time.
 
-Deleting an approved AIST user removes their Google connection. When that Google
-identity signs in again, AIST reopens the retained request for fresh administrator
-approval and sends one notification. Previous permissions are not restored; the
-administrator assigns access again. Earlier decisions remain in model history.
+Deleting an approved account removes its Google connection and permissions.
+When the identity is eligible to apply again, the first new request reopens
+a retained approval or creates a request and notifies administrators. A direct
+invitation does not create a request. Earlier decisions remain in model history.
 Deactivated accounts and rejected requests cannot use this path to regain access.
 
 ## Prepare a known user by email
 
-For security-team onboarding, create an individual user through the existing
-**Users → New User** form and assign the intended administrator flags. From the
-user's details, select **Set up Google sign-in**, choose the organization's
-identity policy, and confirm the switch to Google. Share the Google sign-in
-link with that person.
+For an existing password account, open **Users → Directory**, select the
+account and choose **Set up Google sign-in**. Select a sign-in organization
+for a regular member. Superusers use the instance client. Share the Google
+sign-in link with the account owner.
 
-Preparation preserves the user ID and permissions, disables password sign-in
-and revokes existing browser sessions. The first matching Google identity can
-connect during the approval window when Google is authoritative for the email:
-a Gmail address or a managed Workspace identity. The default window is 24 hours
+Preparation leaves the password and sessions in place. A successful connection
+disables password sign-in and ends previous browser sessions. The first matching
+identity can connect during the approval window when Google verifies ownership
+through a Gmail address or a managed Workspace identity. The default window is 24 hours
 and is configurable with `AIST_GOOGLE_LINK_TTL` in seconds. After it expires,
 another administrator can prepare the account again.
 
 Matching an existing account's email is **not** a general linking mechanism.
 Without preparation, an administrator must explicitly approve the request's
-connection to that account. For a Google account using an external email
-address outside Workspace, preparation still requires this manual identity
-review. Independently confirm ownership before connecting an existing account,
-especially one with administrator privileges.
+connection to that account. External addresses outside Gmail and managed
+Workspace require manual identity verification for regular accounts.
+Existing superusers can switch to Google only through preparation with
+a Gmail or managed Workspace identity and the platform OAuth client.
 
 Established connections use Google's stable subject identifier. A different
 Google identity cannot inherit the connection by acquiring the same email.
@@ -192,7 +204,7 @@ continue to take effect through the existing RBAC rules. A Workspace suspension
 prevents future Google authentication but is not an AIST deprovisioning feed:
 disable the AIST account and revoke its API tokens as part of offboarding.
 
-To change an approved user's access, open their existing **Edit User** page in
+To change an approved user's access, open their existing account profile in
 `/aist-admin/`. The **AIST access** section manages organization roles, individual
 project grants and restrictions, and membership removal. These changes apply
 immediately through the same membership controls as the client portal. The

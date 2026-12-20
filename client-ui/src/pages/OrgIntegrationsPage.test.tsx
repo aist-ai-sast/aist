@@ -152,6 +152,8 @@ function startNewIntegration(typeLabel: string, name?: string) {
   return section;
 }
 
+beforeEach(installPopoverTestEnv);
+
 describe("OrgIntegrationsPage — DAST integration", () => {
   beforeEach(() => {
     mockIntegrations = [];
@@ -532,61 +534,50 @@ describe("OrgIntegrationsPage — build environment integration", () => {
     expect(updateIntegrationMutateAsync.mock.calls[0][0].payload.build_env[0]).not.toHaveProperty("value");
   });
 
-  it("lets a project switch the build environment off", async () => {
+  async function openProjectOverrides(allowedActions: Project["allowedActions"]) {
     mockIntegrations = [storedConan];
-    mockProjects = [{ id: 9, name: "acme-client", organizationId: 1, productId: 3, canOperate: true }];
-    renderPage();
+    mockProjects = [{ id: 9, name: "acme-client", organizationId: 1, productId: 3, fullRiskAcceptance: true, allowedActions }];
+    const { rerenderPage } = renderPage();
+    const overrides = within(screen.getByText("Per-Project Overrides").closest("section")!);
+    await chooseSelectOption(overrides.getByRole("combobox"), "acme-client");
+    return { overrides, rerenderPage };
+  }
 
-    const overrides = screen.getByText("Per-Project Overrides").closest("section")!;
-    fireEvent.click(within(overrides).getByRole("combobox"));
-    fireEvent.click(screen.getByRole("option", { name: "acme-client" }));
-    fireEvent.click(within(overrides).getByLabelText("Disable Build environment"));
-
-    await waitFor(() =>
-      expect(setOverrideMutateAsync).toHaveBeenCalledWith({ integrationType: "BUILD_ENV", isDisabled: true }),
-    );
-    expect(toastPush).toHaveBeenCalledWith("Build environment disabled for this project.", "success");
+  it("shows the saved Build environment override and the restored organization default", async () => {
+    setOverrideMutateAsync.mockImplementationOnce(async ({ integrationType, isDisabled }) => {
+      mockOverrides = [{
+        id: 5, project: 9, integration_type: integrationType, org_integration: null, config_override: {}, is_disabled: isDisabled,
+      }];
+    });
+    deleteOverrideMutateAsync.mockImplementationOnce(async (type) => {
+      mockOverrides = mockOverrides.filter((item) => item.integration_type !== type);
+    });
+    const { overrides, rerenderPage } = await openProjectOverrides(["project_operate"]);
+    const toggle = () => overrides.getByLabelText("Disable Build environment");
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toastPush).toHaveBeenCalledWith("Build environment disabled for this project.", "success"));
+    rerenderPage();
+    expect(toggle()).toBeChecked();
+    expect(overrides.getByText("disabled for this project")).toBeInTheDocument();
+    fireEvent.click(toggle());
+    await waitFor(() => expect(deleteOverrideMutateAsync).toHaveBeenCalledWith("BUILD_ENV"));
+    rerenderPage();
+    expect(toggle()).not.toBeChecked();
+    expect(overrides.queryByText("disabled for this project")).not.toBeInTheDocument();
   });
 
-  it("shows a project's overrides read-only to someone who cannot operate the project", () => {
-    mockIntegrations = [storedConan];
-    mockProjects = [{ id: 9, name: "acme-client", organizationId: 1, productId: 3, canOperate: false }];
+  it("shows a project's overrides read-only to someone who cannot operate the project", async () => {
     mockOverrides = [{
       id: 5, project: 9, integration_type: "BUILD_ENV", org_integration: 21, config_override: {}, is_disabled: false,
     }];
-    renderPage();
-
-    const overrides = screen.getByText("Per-Project Overrides").closest("section")!;
-    fireEvent.click(within(overrides).getByRole("combobox"));
-    fireEvent.click(screen.getByRole("option", { name: "acme-client" }));
-
-    expect(within(overrides).getByText(/changing them requires Maintainer or Owner on the project/)).toBeInTheDocument();
-    const [, buildEnvPicker] = within(overrides).getAllByRole("combobox");
+    const { overrides } = await openProjectOverrides([]);
+    expect(overrides.getByText(/changing them requires Maintainer or Owner on the project/)).toBeInTheDocument();
+    const [, buildEnvPicker] = overrides.getAllByRole("combobox");
     expect(buildEnvPicker).toBeDisabled();
-    expect(within(overrides).getByLabelText("Disable Build environment")).toBeDisabled();
-    expect(within(overrides).queryByTitle("Clear override")).not.toBeInTheDocument();
+    expect(overrides.getByLabelText("Disable Build environment")).toBeDisabled();
+    expect(overrides.queryByTitle("Clear override")).not.toBeInTheDocument();
   });
 
-  it("lets a project switch a disabled build environment back on", async () => {
-    mockIntegrations = [storedConan];
-    mockProjects = [{ id: 9, name: "acme-client", organizationId: 1, productId: 3, canOperate: true }];
-    mockOverrides = [{
-      id: 5, project: 9, integration_type: "BUILD_ENV", org_integration: null, config_override: {}, is_disabled: true,
-    }];
-    renderPage();
-
-    const overrides = screen.getByText("Per-Project Overrides").closest("section")!;
-    fireEvent.click(within(overrides).getByRole("combobox"));
-    fireEvent.click(screen.getByRole("option", { name: "acme-client" }));
-    expect(within(overrides).getByText("disabled for this project")).toBeInTheDocument();
-    fireEvent.click(within(overrides).getByLabelText("Disable Build environment"));
-
-    await waitFor(() => expect(deleteOverrideMutateAsync).toHaveBeenCalledWith("BUILD_ENV"));
-    expect(toastPush).toHaveBeenCalledWith(
-      "Build environment override cleared — org default will be used.",
-      "success",
-    );
-  });
 });
 
 describe("OrgIntegrationsPage — source control, VPN, Claude and notification integrations", () => {
@@ -752,7 +743,6 @@ describe("OrgIntegrationsPage — ticket creation", () => {
   }
 
   beforeEach(() => {
-    installPopoverTestEnv();
     mockIntegrations = [];
     mockWorkItemProviders = [];
     mockTicketOptionsStatus = undefined;

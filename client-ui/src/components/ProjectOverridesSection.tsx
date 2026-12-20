@@ -23,7 +23,7 @@ export default function ProjectOverridesSection({ orgId }: { orgId: number }) {
   const deleteOverride = useDeleteProjectIntegrationOverride(selectedProjectId ?? 0);
 
   const projects = (projectsQuery.data ?? []).filter((project) => project.organizationId === orgId);
-  const canOperate = projects.find((project) => project.id === selectedProjectId)?.canOperate ?? false;
+  const canOperate = projects.find((project) => project.id === selectedProjectId)?.allowedActions.includes("project_operate") ?? false;
   const integrations = integrationsQuery.data ?? [];
   const overrides = overridesQuery.data ?? [];
 

@@ -20,17 +20,8 @@
           width: '100%', disable_search_threshold: 10,
           placeholder_text_multiple: 'Search and select projects', search_contains: true
         });
-        if (select.hasAttribute('hx-post') && !select.dataset.accessChangeBound) {
-          select.dataset.accessChangeBound = 'true';
-          window.aistOnSelectChange(select, function (event) {
-            // Chosen emits a jQuery event; HTMX listens for the native event.
-            if (event.isTrigger) select.dispatchEvent(new Event('change', { bubbles: true }));
-          });
-        }
       });
     }
     document.addEventListener('DOMContentLoaded', enhanceAccessControls);
-    // HTMX restores class/style attributes while settling; enhance only afterwards.
-    document.addEventListener('htmx:afterSettle', enhanceAccessControls);
   </script>
 {% endblock %}

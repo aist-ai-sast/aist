@@ -9,6 +9,7 @@ from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
 from aist.api.bootstrap import _import_sast_pipeline_package  # noqa: F401
+from aist.api.common import StrictInput, StrictInputMixin
 from aist.api.launch_requests import (
     LaunchRequestResponseSerializer,
     enqueue_requested_launch,
@@ -89,7 +90,7 @@ def _validate_dast_launch(binding: DastProjectBinding, trigger: AISTProjectVersi
         raise serializers.ValidationError(errors)
 
 
-class LaunchConfigCreateRequestSerializer(serializers.Serializer):
+class LaunchConfigCreateRequestSerializer(StrictInput):
     name = serializers.CharField(required=True, max_length=128)
     description = serializers.CharField(required=False, allow_blank=True, default="")
     is_default = serializers.BooleanField(required=False, default=False)
@@ -112,12 +113,6 @@ class LaunchConfigCreateRequestSerializer(serializers.Serializer):
         allow_null=True,
         write_only=True,
     )
-
-    def to_internal_value(self, data):
-        unknown = set(data) - set(self.fields)
-        if unknown:
-            raise serializers.ValidationError(dict.fromkeys(sorted(unknown), "Unknown field."))
-        return super().to_internal_value(data)
 
     def get_fields(self):
         fields = super().get_fields()
@@ -150,7 +145,7 @@ class LaunchConfigCreateRequestSerializer(serializers.Serializer):
         return attrs
 
 
-class LaunchConfigUpdateRequestSerializer(serializers.ModelSerializer):
+class LaunchConfigUpdateRequestSerializer(StrictInputMixin, serializers.ModelSerializer):
     dast_binding_id = serializers.PrimaryKeyRelatedField(
         source="dast_binding",
         queryset=DastProjectBinding.objects.none(),
@@ -214,12 +209,6 @@ class LaunchConfigUpdateRequestSerializer(serializers.ModelSerializer):
         )
         return attrs
 
-    def to_internal_value(self, data):
-        unknown = set(data) - set(self.fields)
-        if unknown:
-            raise serializers.ValidationError(dict.fromkeys(sorted(unknown), "Unknown field."))
-        return super().to_internal_value(data)
-
     def validate_params(self, value):
         if value is None:
             return value
@@ -229,7 +218,7 @@ class LaunchConfigUpdateRequestSerializer(serializers.ModelSerializer):
         return value
 
 
-class LaunchConfigStartRequestSerializer(serializers.Serializer):
+class LaunchConfigStartRequestSerializer(StrictInput):
 
     """All runtime options must live in `params` (PipelineArguments-like dict)."""
 
@@ -239,12 +228,6 @@ class LaunchConfigStartRequestSerializer(serializers.Serializer):
         required=False,
         write_only=True,
     )
-
-    def to_internal_value(self, data):
-        unknown = set(data) - set(self.fields)
-        if unknown:
-            raise serializers.ValidationError(dict.fromkeys(sorted(unknown), "Unknown field."))
-        return super().to_internal_value(data)
 
     def get_fields(self):
         fields = super().get_fields()

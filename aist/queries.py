@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from crum import get_current_user
 from django.core.exceptions import PermissionDenied
-from django.db.models import Q, Subquery
-from dojo.authorization.roles_permissions import Permissions
+from django.db.models import Case, Exists, F, IntegerField, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Coalesce, Greatest
+from dojo.authorization.roles_permissions import Permissions, Roles
 from dojo.models import (
     Engagement,
     Finding,
@@ -31,7 +34,8 @@ from aist.models import (
     ProjectAccessDenial,
     WorkItemProvider,
 )
-from aist.roles import role_rank, roles_for_permission
+from aist.models.access import TokenAuthority
+from aist.roles import ROLE_RANK, roles_for_permission
 
 
 def _resolve_user(user):
@@ -43,172 +47,73 @@ def _resolve_user(user):
 
 
 def _token_organization_id(user) -> int | None:
-    return getattr(user, "_aist_token_organization_id", None)
+    authority = TokenAuthority.for_user(user)
+    return authority.organization_id if authority else None
 
 
-def get_restricted_organization_ids(user, product_type_ids) -> set[int]:
-    """
-    THE single source of truth for "is this member restricted (narrowed to
-    only their Product_Member grants) in this org, or full (sees every
-    project at their org-wide role, except explicitly denied/downgraded
-    projects — see ``get_authorized_aist_products``)".
+ROLE_BY_RANK = {rank: role for role, rank in ROLE_RANK.items()}
 
-    Purely the persisted ``OrgMemberAccessScope.restricted`` flag — set
-    explicitly by ``OrganizationMembershipService`` on restricted invite or
-    cleared by ``reset_to_full_access``. Grant/revoke on individual projects
-    never touch it. A ``Product_Member`` row's mere existence does NOT imply
-    restricted any more: a "full" member can legitimately have one (a
-    per-project downgrade override, capped at their org role — see
-    ``OrganizationMembershipService._grant_project``). Never re-derive
-    "restricted" any other way.
-    """
-    if not product_type_ids:
-        return set()
-    return set(
-        OrgMemberAccessScope.objects.filter(
-            user=user,
-            restricted=True,
-            organization__product_type_id__in=product_type_ids,
-        ).values_list("organization__product_type_id", flat=True),
-    )
+
+def _permitted_ranks(permission):
+    return [ROLE_RANK[role] for role in roles_for_permission(permission)]
+
+
+def _highest_rank(rows):
+    weights = (When(role_id=role, then=Value(rank)) for role, rank in ROLE_RANK.items())
+    ranked = rows.annotate(access_rank=Case(*weights, output_field=IntegerField())).order_by("-access_rank")
+    return Subquery(ranked.values("access_rank")[:1])
+
+
+def organization_roles(queryset, user, type_field):
+    """Keep the direct ceiling separate from the role inherited through groups."""
+    direct = Product_Type_Member.objects.filter(user=user, product_type_id=OuterRef(type_field))
+    groups = Product_Type_Group.objects.filter(group__users=user, product_type_id=OuterRef(type_field))
+    return queryset.alias(
+        direct_rank=_highest_rank(direct), group_rank=_highest_rank(groups),
+    ).alias(inherited_rank=Greatest(Coalesce("direct_rank", -1), Coalesce("group_rank", -1)))
+
+
+class ProductAccess:
+
+    """Resolve membership and overrides in the same SQL snapshot as the requested data."""
+
+    def __init__(self, user):
+        restrictions = OrgMemberAccessScope.objects.filter(
+            user=user, restricted=True, organization__product_type_id=OuterRef("prod_type_id"),
+        )
+        denied = ProjectAccessDenial.objects.filter(user=user, project__product_id=OuterRef("pk"))
+        overrides = Product_Member.objects.filter(user=user, product_id=OuterRef("pk"))
+        memberships = organization_roles(Product.objects.all(), user, "prod_type_id")
+        self.scope = memberships.alias(override_rank=_highest_rank(overrides)).alias(
+            effective_rank=Case(
+                When(Q(inherited_rank__lt=0) | Exists(denied), then=Value(None)),
+                When(Exists(restrictions), then=F("override_rank")),
+                When(override_rank__lte=F("direct_rank"), then=F("override_rank")),
+                default=F("inherited_rank"), output_field=IntegerField(),
+            ),
+        )
+
+    def products(self, permission):
+        return self.scope.filter(effective_rank__in=_permitted_ranks(permission))
+
+    def project_roles(self, projects):
+        products = self.scope.filter(pk__in=[project.product_id for project in projects])
+        rows = products.annotate(current_rank=F("effective_rank"), assigned_rank=F("override_rank"))
+        return {
+            pk: (ROLE_BY_RANK.get(current), ROLE_BY_RANK.get(assigned))
+            for pk, current, assigned in rows.values_list("pk", "current_rank", "assigned_rank")
+        }
 
 
 def get_authorized_aist_products(permission, user=None):
     user = _resolve_user(user)
     if user is None:
         return Product.objects.none()
+    products = Product.objects.all() if user.is_superuser else ProductAccess(user).products(permission)
     token_organization_id = _token_organization_id(user)
-    if user.is_superuser:
-        queryset = Product.objects.all()
-        if token_organization_id is not None:
-            queryset = queryset.filter(prod_type__aist_organization__id=token_organization_id)
-        return queryset
-
-    roles = roles_for_permission(permission)
-
-    # Access model: ORG MEMBERSHIP IS REQUIRED; per-project overrides adjust
-    # ONE product at a time and never affect any other product.
-    #
-    # 1. Membership in a product type (org) is the precondition for ANY access.
-    #    A Product_Member without a Product_Type_Member grants NOTHING — a user is
-    #    never "outside every org but inside a project".
-    # 2. Restricted orgs (``get_restricted_organization_ids``): access is
-    #    exactly the user's qualifying Product_Member grants there — including
-    #    zero of them. No cap — grants are their only real access.
-    # 3. Non-restricted (full) orgs: every product at the org-wide role,
-    #    EXCEPT products with an explicit per-project override — a
-    #    ``ProjectAccessDenial`` (always excludes), or a ``Product_Member``
-    #    override whose role does not exceed the user's own org-wide role
-    #    there. A Product_Member row that DOES exceed it is treated as if it
-    #    didn't exist (falls back to plain org-role visibility) rather than
-    #    granting the elevated role — this re-checks
-    #    ``OrganizationMembershipService._grant_project``'s write-time cap at
-    #    READ time too, so a Product_Member row created by any other path
-    #    (e.g. vendor's own product-member admin API, which doesn't know
-    #    about this cap) can never grant more than the org role would.
-    member_type_ids = set(
-        Product_Type_Member.objects.filter(user=user).values_list("product_type_id", flat=True),
-    ) | set(
-        Product_Type_Group.objects.filter(group__users=user).values_list("product_type_id", flat=True),
-    )
-    if not member_type_ids:
-        return Product.objects.none()
-
-    restricted_type_ids = get_restricted_organization_ids(user, member_type_ids)
-    unrestricted_type_ids = member_type_ids - restricted_type_ids
-
-    denied_product_ids = set(
-        ProjectAccessDenial.objects.filter(
-            user=user, project__product__prod_type_id__in=member_type_ids,
-        ).values_list("project__product_id", flat=True),
-    )
-
-    # Restricted orgs: any qualifying-role grant is the sole source of
-    # access, uncapped.
-    restricted_qualifying_ids = Product_Member.objects.filter(
-        user=user, role__in=roles, product__prod_type_id__in=restricted_type_ids,
-    ).values("product_id")
-
-    # Full orgs: a Product_Member override only counts (for inclusion, and
-    # for suppressing the org-role fallback below) if its role rank does not
-    # exceed the user's org-wide role rank in that same org.
-    org_role_rank_by_type = {
-        row["product_type_id"]: role_rank(row["role_id"])
-        for row in Product_Type_Member.objects.filter(
-            user=user, product_type_id__in=unrestricted_type_ids,
-        ).values("product_type_id", "role_id")
-    }
-    full_org_overrides = list(
-        Product_Member.objects.filter(
-            user=user, product__prod_type_id__in=unrestricted_type_ids,
-        ).values_list("product_id", "product__prod_type_id", "role_id"),
-    )
-    capped_override_product_ids = {
-        product_id
-        for product_id, prod_type_id, role_id in full_org_overrides
-        if role_rank(role_id) <= org_role_rank_by_type.get(prod_type_id, -1)
-    }
-    capped_qualifying_product_ids = {
-        product_id
-        for product_id, _prod_type_id, role_id in full_org_overrides
-        if product_id in capped_override_product_ids and role_id in roles
-    }
-
-    # Full orgs: every product at the qualifying org-wide role, except ones
-    # with a conforming per-project override (handled above instead) —
-    # denied products are excluded uniformly below, and a non-conforming
-    # (rogue) override is deliberately NOT excluded here, so the product
-    # falls back to this plain org-role visibility instead of the rogue role.
-    qualifying_type_ids = set(
-        Product_Type_Member.objects.filter(
-            user=user, role__in=roles, product_type_id__in=unrestricted_type_ids,
-        ).values_list("product_type_id", flat=True),
-    ) | set(
-        Product_Type_Group.objects.filter(
-            group__users=user, role__in=roles, product_type_id__in=unrestricted_type_ids,
-        ).values_list("product_type_id", flat=True),
-    )
-    org_role_product_ids = Product.objects.filter(
-        prod_type_id__in=qualifying_type_ids,
-    ).exclude(pk__in=capped_override_product_ids).values("pk")
-
-    queryset = Product.objects.filter(
-        Q(pk__in=Subquery(org_role_product_ids))
-        | Q(pk__in=Subquery(restricted_qualifying_ids))
-        | Q(pk__in=capped_qualifying_product_ids),
-    ).exclude(pk__in=denied_product_ids).distinct()
     if token_organization_id is not None:
-        queryset = queryset.filter(prod_type__aist_organization__id=token_organization_id)
-    return queryset
-
-
-def user_has_write_capability(user=None, *, organization: Organization | None = None) -> bool:
-    """
-    True iff the user could actually perform a write anywhere via the AIST
-    API right now — i.e. holds a qualifying role (Writer or above) on at
-    least one product, through any grant source (org-wide, group, or
-    restricted per-project).
-
-    Reuses ``get_authorized_aist_products`` (the exact function every write
-    endpoint's ``get_authorized_object``/``get_authorized_queryset`` resolves
-    through) so this stays a single source of truth: a role change that
-    widens or narrows write access anywhere is reflected here automatically,
-    with no separate role-matrix logic to keep in sync. ``Finding_Edit`` is
-    used as the representative permission because it is the lowest-privilege
-    write permission in the system (granted starting at Writer) — every
-    other mutating permission requires Maintainer or above, a strictly
-    higher bar, so a negative result here means no write endpoint is
-    reachable, full stop.
-    """
-    user = _resolve_user(user)
-    if user is None:
-        return False
-    if user.is_superuser:
-        return True
-    products = get_authorized_aist_products(Permissions.Finding_Edit, user=user)
-    if organization is not None:
-        products = products.filter(prod_type=organization.product_type)
-    return products.exists()
+        products = products.filter(prod_type__aist_organization__id=token_organization_id)
+    return products
 
 
 def require_product_permission(product, permission, user=None) -> None:
@@ -326,61 +231,56 @@ def get_authorized_aist_organizations(permission, user=None):
     user = _resolve_user(user)
     if user is None:
         return Organization.objects.none()
-    token_organization_id = _token_organization_id(user)
+    organizations = _organization_scope(user)
     if user.is_superuser:
-        queryset = Organization.objects.all()
-        if token_organization_id is not None:
-            queryset = queryset.filter(id=token_organization_id)
-        return queryset
-
-    roles = roles_for_permission(permission)
-    authorized_product_type_roles = Product_Type_Member.objects.filter(
-        user=user,
-        role__in=roles,
-    ).values("product_type_id")
-    authorized_product_type_groups = Product_Type_Group.objects.filter(
-        group__users=user,
-        role__in=roles,
-    ).values("product_type_id")
-
-    queryset = Organization.objects.filter(
-        Q(product_type_id__in=Subquery(authorized_product_type_roles))
-        | Q(product_type_id__in=Subquery(authorized_product_type_groups)),
-    ).distinct()
-    if token_organization_id is not None:
-        queryset = queryset.filter(id=token_organization_id)
-    return queryset
+        return organizations
+    memberships = organization_roles(organizations, user, "product_type_id")
+    return memberships.filter(inherited_rank__in=_permitted_ranks(permission))
 
 
-def get_visible_aist_organizations(user=None):
-    """
-    Organizations a user can see in navigation / membership listings.
+def _organization_scope(user):
+    organizations = Organization.objects.all()
+    organization_id = _token_organization_id(user)
+    if organization_id is not None:
+        organizations = organizations.filter(pk=organization_id)
+    return organizations
 
-    An org is visible when the user has any authorized product in it (which
-    already requires org membership — see ``get_authorized_aist_products``). This
-    covers both full members and restricted members (narrowed to some projects).
 
-    This getter is for VISIBILITY ONLY (nav, org switcher, self membership
-    list). It MUST NOT be used to gate management actions — those keep using
-    ``get_authorized_aist_organizations(Permissions.Product_Type_Manage_Members, ...)``.
-    """
+def get_organizations_with_product_access(permission, user):
+    """A platform superuser may also work with empty organizations in scope."""
     user = _resolve_user(user)
     if user is None:
         return Organization.objects.none()
-    token_organization_id = _token_organization_id(user)
+    organizations = _organization_scope(user)
     if user.is_superuser:
-        queryset = Organization.objects.all()
-        if token_organization_id is not None:
-            queryset = queryset.filter(id=token_organization_id)
-        return queryset
+        return organizations
+    products = get_authorized_aist_products(permission, user=user)
+    return organizations.filter(product_type_id__in=products.values("prod_type_id"))
 
-    products = get_authorized_aist_products(Permissions.Product_View, user=user)
-    queryset = Organization.objects.filter(
-        product_type_id__in=Subquery(products.values("prod_type_id")),
-    ).distinct()
-    if token_organization_id is not None:
-        queryset = queryset.filter(id=token_organization_id)
-    return queryset
+
+def get_visible_aist_organizations(user=None):
+    """Navigation and membership listings require a visible product for non-superusers."""
+    return get_organizations_with_product_access(Permissions.Product_View, user)
+
+
+@dataclass(slots=True)
+class OrganizationMembership:
+    organization_id: int
+    organization_name: str
+    role_id: int | None
+    role_name: str
+
+
+def organization_memberships(user) -> list[OrganizationMembership]:
+    visible = get_visible_aist_organizations(user=user).order_by("name").only("id", "name", "product_type_id")
+    if user.is_superuser:
+        return [OrganizationMembership(org.id, org.name, None, "Superuser") for org in visible]
+    roles = organization_roles(visible, user, "product_type_id").annotate(current_rank=F("inherited_rank"))
+    return [
+        OrganizationMembership(org.id, org.name, role_id, Roles(role_id).name)
+        for org in roles
+        if (role_id := ROLE_BY_RANK.get(org.current_rank)) is not None
+    ]
 
 
 def get_authorized_work_item_providers(permission, user=None):

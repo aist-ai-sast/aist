@@ -42,6 +42,7 @@ from aist.models import (
     PipelineLaunchRequest,
     WorkItemProvider,
 )
+from aist.models.access import TokenAuthority
 
 if TYPE_CHECKING:
     from django.db.models import Model, QuerySet
@@ -68,6 +69,7 @@ class Action(Enum):
     PROJECT_OPERATE = "project_operate"  # T2  Maintainer+ (Product_Edit)
     PROJECT_CREATE = "project_create"    # T2  Maintainer+ (Product_Type_Add_Product)
     ORG_MANAGE = "org_manage"            # T3  Maintainer+ (Manage_Members)
+    PROJECT_OWNER_GRANT = "project_owner_grant"
     OWNER_GRANT = "owner_grant"          # T3  Owner (Add_Owner)
 
 
@@ -85,6 +87,7 @@ ACTION_PERMISSIONS: dict[Action, int] = {
     Action.PROJECT_OPERATE: Permissions.Product_Edit,
     Action.PROJECT_CREATE: Permissions.Product_Type_Add_Product,
     Action.ORG_MANAGE: Permissions.Product_Type_Manage_Members,
+    Action.PROJECT_OWNER_GRANT: Permissions.Product_Member_Add_Owner,
     Action.OWNER_GRANT: Permissions.Product_Type_Member_Add_Owner,
 }
 
@@ -97,6 +100,41 @@ def queryset_for_action(*, resource: type[Model], action: Action, user) -> Query
         msg = f"No org-scoped getter registered for {resource.__name__}"
         raise KeyError(msg) from exc
     return getter(ACTION_PERMISSIONS[action], user=user)
+
+
+def write_token_organizations(user):
+    """Token issuance uses the same product permission as a finding edit."""
+    return queries.get_organizations_with_product_access(ACTION_PERMISSIONS[Action.FINDING_EDIT], user)
+
+
+class ResourceActions:
+
+    """Batch the server's scoped write decisions for display, without interpreting roles."""
+
+    def __init__(self, user, resource, actions, **additional_scopes):
+        self.scopes = {}
+        if not TokenAuthority.permits_mutations(user):
+            return
+        scopes = {
+            action.value: queryset_for_action(resource=resource, action=action, user=user)
+            for action in actions
+        }
+        scopes.update(additional_scopes)
+        self.scopes = {name: set(scope.values_list("pk", flat=True)) for name, scope in scopes.items()}
+
+    @classmethod
+    def projects(cls, user):
+        return cls(user, AISTProject, (Action.FINDING_EDIT, Action.PROJECT_OPERATE, Action.RISK_ACCEPT))
+
+    @classmethod
+    def organizations(cls, user):
+        return cls(user, Organization, (Action.ORG_MANAGE, Action.OWNER_GRANT), create_write_token=write_token_organizations(user))
+
+    def for_resource(self, resource_id):
+        return [name for name, ids in self.scopes.items() if resource_id in ids]
+
+    def navigation(self):
+        return [Action.ORG_MANAGE.value] if self.scopes.get(Action.ORG_MANAGE.value) else []
 
 
 # Resource model → the org-scoped queryset getter that enforces tenant isolation.
@@ -150,13 +188,14 @@ class ResourcePolicy:
     def getter(self):
         return RESOURCE_GETTERS[self.resource]
 
+    def action_for(self, method: str) -> Action:
+        return self.read if (method or "").upper() in _SAFE_METHODS else self.write
+
     def permission_for(self, method: str) -> int:
-        action = self.read if (method or "").upper() in _SAFE_METHODS else self.write
-        return ACTION_PERMISSIONS[action]
+        return ACTION_PERMISSIONS[self.action_for(method)]
 
     def queryset_for(self, method: str, user) -> QuerySet:
-        action = self.read if (method or "").upper() in _SAFE_METHODS else self.write
-        return queryset_for_action(resource=self.resource, action=action, user=user)
+        return queryset_for_action(resource=self.resource, action=self.action_for(method), user=user)
 
 
 class _AuthzMarker:

@@ -1,9 +1,9 @@
 import django_filters
-from allauth.socialaccount.adapter import get_adapter
-from allauth.socialaccount.providers.base import AuthProcess
 from django import forms
 from django.contrib import messages
 from django.contrib.auth import get_user_model, logout
+from django.contrib.auth.forms import SetPasswordForm
+from django.contrib.auth.password_validation import password_validators_help_texts
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
@@ -11,25 +11,28 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 from dojo.decorators import dojo_ratelimit
 from rest_framework.exceptions import APIException
 
+from aist.authz.permissions import require_administrator
 from aist.authz.policy import Action, queryset_for_action
-from aist.models import Organization
+from aist.members.invitations import accept, access_label, from_token, invitation_projects, scope_label
+from aist.models import Organization, OrgIntegrationType
 from aist.models.google_access import GoogleAccessRequest, GoogleRequestStatus
+from aist.sso.adapters import start_google
 from aist.sso.config import discover_google_client, google_enabled
-from aist.sso.decisions import GoogleAccessMode, GoogleDecision
+from aist.sso.decisions import GoogleAccessMode, GoogleDecision, InvitationMethod
 from aist.sso.forms import (
     GoogleApprovalForm,
     GoogleDecisionForm,
-    GoogleIntegrationForm,
     GoogleOrganizationForm,
     GooglePreparationForm,
     GoogleRequestFilterForm,
     GoogleStartForm,
 )
-from aist.sso.service import approve_request, prepare_account, reject_request, require_administrator
+from aist.sso.service import approve_request, prepare_account, reject_request
 from aist.utils.ordering import ORDERING_PARAM, TableOrderingFilter, requested_ordering
 
 
@@ -49,10 +52,7 @@ def google_start(request):
         else:
             if request.user.is_authenticated:
                 logout(request)
-            request.aist_google_route = route
-            provider = get_adapter(request).get_provider(request, "google")
-            return provider.redirect(request, process=AuthProcess.LOGIN, data=route,
-                                     auth_params={**provider.get_auth_params(), "login_hint": route["email"]})
+            return start_google(request, route)
     return render(request, "aist/sso/start.html", {"form": form})
 
 
@@ -138,17 +138,14 @@ def review_request(request, pk):
                 if decision.cleaned_data["decision"] == GoogleDecision.REJECT:
                     reject_request(pk, actor=request.user)
                     return redirect("google_access_requests")
-                if decision.cleaned_data["decision"] == GoogleDecision.PROJECTS:
-                    # Preview choices without validating or making an access decision.
-                    form = GoogleApprovalForm(actor=request.user, initial={field.name: field.value() for field in form})
-                elif form.is_valid():
+                if form.is_valid():
                     user = approve_request(pk, actor=request.user, approval=form.approval())
                     messages.success(request, "Access approved. The user can now sign in with Google.")
                     return redirect("view_user", uid=user.pk)
             except (ValueError, ValidationError, PermissionDenied, APIException) as exc:
                 form.add_error(None, str(exc))
         else:
-            form.add_error(None, "Choose approve, reject or load projects.")
+            form.add_error(None, "Choose approve or reject.")
     existing = get_user_model().objects.filter(email__iexact=application.email).first()
     return render(request, "aist/sso/review.html", {
         "application": application, "form": form, "existing": existing,
@@ -161,10 +158,10 @@ def review_request(request, pk):
 def prepare_user(request, uid):
     require_administrator(request.user)
     user = get_object_or_404(get_user_model(), pk=uid)
-    form = GooglePreparationForm(request.POST if request.method == "POST" else None, actor=request.user)
+    form = GooglePreparationForm(request.POST if request.method == "POST" else None, actor=request.user, platform=user.is_superuser)
     if request.method == "POST" and form.is_valid():
         try:
-            prepare_account(user, actor=request.user, organization=form.cleaned_data["organization"])
+            prepare_account(user, actor=request.user, organization=form.cleaned_data.get("organization"))
         except (ValueError, ValidationError) as exc:
             form.add_error(None, str(exc))
         else:
@@ -189,26 +186,67 @@ def organization_policy(request, pk):
     require_administrator(request.user)
     organizations = queryset_for_action(resource=Organization, action=Action.ORG_MANAGE, user=request.user)
     organization = get_object_or_404(organizations.select_for_update(no_key=True), pk=pk)
-    integration_post = request.method == "POST" and request.POST.get("section") == "integration"
-    form = GoogleOrganizationForm(request.POST if request.method == "POST" and not integration_post else None, instance=organization)
-    integration_form = GoogleIntegrationForm(request.POST if integration_post else None, organization=organization)
-    if integration_post and integration_form.is_valid():
-        try:
-            with transaction.atomic():
-                integration_form.save(request.user)
-        except IntegrityError as exc:
-            if "one_google_auth_integration_per_org" not in str(exc):
-                raise
-            integration_form.add_error(None, "A Google Auth integration was just created. Reload this page to edit it.")
-        else:
-            messages.success(request, "Google Auth integration saved.")
-            return redirect("google_organization_policy", pk=pk)
-    if request.method == "POST" and not integration_post and form.is_valid():
+    form = GoogleOrganizationForm(request.POST if request.method == "POST" else None, instance=organization)
+    if request.method == "POST" and form.is_valid():
         form.save()
         messages.success(request, "Organization Google sign-in policy saved.")
         return redirect("google_organization_policy", pk=pk)
     return render(request, "aist/sso/organization.html", {
-        "organization": organization, "form": form, "integration_form": integration_form,
+        "organization": organization, "form": form, "integration": organization.integrations.filter(integration_type=OrgIntegrationType.GOOGLE_AUTH).first(),
         "request_url": request.build_absolute_uri(reverse("google_access_start")),
         "callback_url": request.build_absolute_uri(reverse("google_callback")),
     })
+
+
+@never_cache
+@csrf_protect
+@sensitive_post_parameters("token", "new_password1", "new_password2")
+@require_http_methods(["GET", "POST"])
+@dojo_ratelimit(key="ip")
+def accept_invitation(request):
+    template = "aist/sso/invitation.html"
+    if request.method == "GET":
+        return render(request, template)
+    token = request.POST.get("token", "")
+    context = {"token": token, "requirements": password_validators_help_texts(), "methods": InvitationMethod}
+    try:
+        invite = from_token(token)
+        if request.user.is_authenticated:
+            msg = "You are signed in. Open the invitation in a private window to continue."
+            raise PermissionDenied(msg)
+        route = _available_google_route(invite)
+        context.update(invite=invite, access=access_label(invite), scope=scope_label(invite),
+                       projects=invitation_projects([invite], actor=invite.invited_by).values(), google=bool(route))
+        method = request.POST.get("method")
+        if method == InvitationMethod.GOOGLE and route:
+            return start_google(request, route)
+        if method is not None and method != InvitationMethod.PASSWORD:
+            msg = "Choose an available sign-in method."
+            raise PermissionDenied(msg)
+        if method == InvitationMethod.PASSWORD:
+            _accept_password(invite, request.POST)
+            return render(request, template, {"accepted": invite.email})
+    except PermissionDenied as exc:
+        return render(request, template, {"error": str(exc)}, status=403)
+    except (APIException, IntegrityError):
+        return render(request, template, {"error": "Access changed. Contact the sender to review this invitation."}, status=409)
+    except ValidationError as exc:
+        context["errors"] = exc.message_dict
+    return render(request, template, context)
+
+
+def _available_google_route(invite):
+    try:
+        return discover_google_client(invite.email, invitation=invite)
+    except PermissionDenied:
+        return None
+
+
+def _accept_password(invite, data):
+    def set_password(user, invitation):
+        form = SetPasswordForm(user, data)
+        if not form.is_valid():
+            raise ValidationError(form.errors)
+        form.save()
+
+    accept(email=invite.email, invitation_id=invite.pk, revision=invite.revision, establish_identity=set_password)

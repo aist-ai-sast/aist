@@ -13,8 +13,8 @@ from rest_framework.request import Request
 from rest_framework.settings import api_settings
 
 from aist.authentication import header_carries_scoped_token, resolve_scoped_token
+from aist.authz.permissions import is_administrator
 from aist.findings_bulk_lock import get_locked_finding_ids
-from aist.models import ApiTokenScope
 from aist.utils.secrets import is_openapi_payload, mask_sensitive_data, view_disables_masking
 
 if TYPE_CHECKING:
@@ -115,8 +115,8 @@ class AistAdminGuardMiddleware:
     Enforced restrictions:
     - `/aist-admin/static/*` is always allowed.
     - `/aist-admin/api/*`:
-      - superuser: always allowed, on any route (no path restriction).
-      - superuser authenticated via API auth header (Token/Bearer/etc): allowed.
+      - superuser: allowed except for user creation and profile writes.
+      - the same limits apply to superusers authenticated by an API header.
       - non-superuser: always denied, regardless of session or route. This
         vendor API surface (`dojo.urls`, mounted here) was never designed
         with AIST's own business rules (org isolation, role caps, etc.) in
@@ -134,7 +134,7 @@ class AistAdminGuardMiddleware:
 
     admin_prefix = "/aist-admin/"
     admin_api_prefix = "/aist-admin/api/"
-    admin_swagger_prefixes = ("/aist-admin/api/v2/oa3/schema/", "/aist-admin/api/v2/oa3/swagger-ui/")
+
     admin_static_prefix = "/aist-admin/static/"
     admin_public_paths = {"/aist-admin/aist/github_hook/"}
     login_paths = {"/aist-admin/login", "/aist-admin/login/", "/aist-admin/logout", "/aist-admin/logout/"}
@@ -174,6 +174,13 @@ class AistAdminGuardMiddleware:
             status=403,
         )
 
+    def process_view(self, request, view_func, view_args, view_kwargs):
+        # All account creation and profile changes must use AIST admission and account rules.
+        if request.path_info.startswith(self.admin_api_prefix) and request.resolver_match.url_name in {"user-list", "user-detail"}:
+            if request.method in {"POST", "PATCH", "PUT"}:
+                return self._deny_forbidden(request)
+        return None
+
     def _handle_admin_api(self, request):
         # AIST scoped tokens (aistpat_...) are NEVER valid on the DefectDojo API,
         # even if their owner is a superuser — a scoped token must not be an
@@ -181,30 +188,11 @@ class AistAdminGuardMiddleware:
         if header_carries_scoped_token(request):
             return self._deny_forbidden(request)
 
-        if request.path_info.startswith(self.admin_swagger_prefixes):
-            return self._handle_admin_swagger(request)
-
-        user = request.user
-        if user.is_authenticated and user.is_superuser:
+        if is_administrator(request.user):
             return self.get_response(request)
 
         api_user = self._authenticate_api_header_user(request)
-        if api_user is not None:
-            if api_user.is_superuser:
-                request.user = api_user
-                request._cached_user = api_user
-                return self.get_response(request)
-            return self._deny_forbidden(request)
-
-        return self._deny_forbidden(request)
-
-    def _handle_admin_swagger(self, request):
-        user = request.user
-        if user.is_authenticated and user.is_superuser:
-            return self.get_response(request)
-
-        api_user = self._authenticate_api_header_user(request)
-        if api_user is not None and api_user.is_superuser:
+        if is_administrator(api_user):
             request.user = api_user
             request._cached_user = api_user
             return self.get_response(request)
@@ -214,7 +202,7 @@ class AistAdminGuardMiddleware:
     def _handle_admin_ui(self, request):
         user = request.user
         if user.is_authenticated:
-            if user.is_superuser:
+            if is_administrator(user):
                 return self.get_response(request)
             return self._deny_forbidden(request)
 
@@ -287,7 +275,7 @@ class AistTokenScopeMiddleware:
         if self._endpoint_declares_read_only(request):
             return False
         token = resolve_scoped_token(request)
-        return token is not None and token.scope != ApiTokenScope.READ_WRITE
+        return token is not None and not token.authority.allows_writes
 
     @staticmethod
     def _endpoint_declares_read_only(request) -> bool:

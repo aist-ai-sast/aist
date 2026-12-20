@@ -23,6 +23,7 @@ from rest_framework.response import Response
 
 from aist.api.schema import AISTApiTag
 from aist.authz import PUBLIC, Action, AISTAPIView, ResourcePolicy, queryset_for_action
+from aist.authz.permissions import require_administrator
 from aist.models import (
     AISTProject,
     Organization,
@@ -536,13 +537,12 @@ def _get_authorized_organizations_for_import(user):
 
 def _get_organization_for_import_or_403(user, organization_id: int) -> Organization:
     org = get_object_or_404(
-        queryset_for_action(resource=Organization, action=Action.PROJECT_CREATE, user=user),
+        _get_authorized_organizations_for_import(user),
         id=organization_id,
     )
 
     if org.product_type_id is None:
-        if not user.is_superuser:
-            raise PermissionDenied(_("Organization is not initialized for imports."))
+        require_administrator(user)
         org.ensure_product_type()
 
     return org

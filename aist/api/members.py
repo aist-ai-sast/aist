@@ -1,21 +1,33 @@
 """
 REST API for organization member & per-project access management.
 
-Views are intentionally thin: each resolves + authorizes the organization
-(``Product_Type_Manage_Members``) and delegates every read/mutation to
-``OrganizationMembershipService``. All business rules live in the service.
+The organization policy scopes reads and writes. Invitations propose access.
+OrganizationMembershipService applies it to active accounts.
 """
 from __future__ import annotations
 
+from django.core.paginator import Paginator
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
+from aist.api.common import StrictInput
 from aist.api.schema import AISTApiTag
 from aist.authz import Action, AISTAPIView, ResourcePolicy
+from aist.authz.members import InvitationAccess, InvitationAction, MemberAction
+from aist.members.invitations import (
+    EXPIRED,
+    INVITE_COLUMNS,
+    InvitationScope,
+    add_user,
+    list_invitations,
+    manage_invitation,
+    role_label,
+)
 from aist.members.service import OrganizationMembershipService
-from aist.models import Organization
+from aist.models import Invitation, Organization
+from aist.utils.ordering import ordering_choices
 
 # ---------------------------------------------------------------------------
 # Serializers
@@ -36,6 +48,7 @@ class AISTMemberSerializer(serializers.Serializer):
     email = serializers.CharField()
     first_name = serializers.CharField()
     last_name = serializers.CharField()
+    allowed_actions = serializers.ListField(child=serializers.ChoiceField(choices=list(MemberAction)), read_only=True)
     is_active = serializers.BooleanField()
     role_id = serializers.IntegerField(allow_null=True)
     role_name = serializers.CharField()
@@ -46,17 +59,24 @@ class AISTMemberSerializer(serializers.Serializer):
     denied_project_ids = serializers.ListField(child=serializers.IntegerField())
 
 
-class AISTProjectGrantWriteSerializer(serializers.Serializer):
+class AISTProjectGrantWriteSerializer(StrictInput):
     project_id = serializers.IntegerField()
     role_id = serializers.IntegerField()
 
 
-class AISTMemberInviteSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-    first_name = serializers.CharField(required=False, allow_blank=True, default="")
-    last_name = serializers.CharField(required=False, allow_blank=True, default="")
+class PlatformInviteSerializer(StrictInput):
+    email = serializers.EmailField(max_length=254)
+    first_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    last_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+
+
+class MembershipAssignmentSerializer(StrictInput):
     role_id = serializers.IntegerField(required=False, allow_null=True)
     project_grants = AISTProjectGrantWriteSerializer(many=True, required=False)
+
+
+class AISTMemberInviteSerializer(PlatformInviteSerializer, MembershipAssignmentSerializer):
+    pass
 
 
 class AISTMemberRoleSerializer(serializers.Serializer):
@@ -84,17 +104,14 @@ class _OrgMembersBaseAPI(AISTAPIView):
         return OrganizationMembershipService(organization, request.user)
 
 
-class AISTOrgMemberListCreateAPI(_OrgMembersBaseAPI):
-
-    """Only ``post`` (invite, which sends an email) is throttled — ``get`` stays unlimited."""
-
-    def get_throttles(self):
-        if self.request.method != "POST":
-            return []
-        return [ScopedRateThrottle()]
-
+class _InvitationWriteAPI(_OrgMembersBaseAPI):
     throttle_scope = "aist_invite_email"
 
+    def get_throttles(self):
+        return [ScopedRateThrottle()] if self.request.method == "POST" else []
+
+
+class AISTOrgMemberListCreateAPI(_InvitationWriteAPI):
     @extend_schema(
         tags=[AISTApiTag.MEMBERS.value],
         summary="List organization members",
@@ -113,22 +130,130 @@ class AISTOrgMemberListCreateAPI(_OrgMembersBaseAPI):
         responses={201: OpenApiResponse(description="Member invited")},
     )
     def post(self, request, org_id: int):
-        service = self._service(request, org_id)
+        organization = self.resolve(pk=org_id)
         serializer = AISTMemberInviteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user, invite_status = service.invite_member(**serializer.validated_data)
-        return Response(
-            {
-                "user_id": user.id,
-                "username": user.username,
-                "email": user.email,
-                "invite_status": invite_status,
-            },
-            status=status.HTTP_201_CREATED,
-        )
+        result = add_user(actor=request.user, organization=organization, proposal=Invitation(**serializer.validated_data))
+        return Response(result, status=status.HTTP_201_CREATED)
+
+
+class AccessOptionsQuery(StrictInput):
+    user_id = serializers.IntegerField(required=False, min_value=1)
+
+
+class RoleOptionSerializer(serializers.Serializer):
+    id = serializers.IntegerField(source="value")
+    name = serializers.CharField()
+
+
+class ProjectOptionSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    role_id = serializers.IntegerField(allow_null=True)
+    allowed_actions = serializers.ListField(child=serializers.CharField())
+    role_ids = serializers.ListField(child=serializers.IntegerField())
+
+
+class MembershipOptionsSerializer(serializers.Serializer):
+    roles = RoleOptionSerializer(many=True)
+    default_role_id = serializers.IntegerField()
+    role_ids = serializers.ListField(child=serializers.IntegerField())
+    projects = ProjectOptionSerializer(many=True)
+
+
+class AISTOrgMemberOptionsAPI(_OrgMembersBaseAPI):
+    @extend_schema(tags=[AISTApiTag.MEMBERS.value], parameters=[AccessOptionsQuery], responses={200: MembershipOptionsSerializer})
+    def get(self, request, org_id):
+        service = self._service(request, org_id)
+        query = AccessOptionsQuery(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        return Response(MembershipOptionsSerializer(service.access_options(**query.validated_data)).data)
+
+
+class InvitationQuerySerializer(StrictInput):
+    q = serializers.CharField(required=False, max_length=254, allow_blank=True)
+    status = serializers.ChoiceField(choices=[*Invitation.Status.values, EXPIRED], required=False, allow_blank=True)
+    ordering = serializers.ChoiceField(choices=ordering_choices(INVITE_COLUMNS), required=False)
+    page = serializers.IntegerField(min_value=1, default=1)
+    page_size = serializers.ChoiceField(choices=[25, 50, 100], default=25)
+
+
+class AdminInvitationQuerySerializer(InvitationQuerySerializer):
+    scope = serializers.ChoiceField(choices=[scope.value for scope in InvitationScope], required=False, allow_blank=True)
+
+
+class InvitationActionSerializer(StrictInput):
+    invitation_id = serializers.IntegerField(min_value=1)
+    revision = serializers.IntegerField(min_value=1)
+    action = serializers.ChoiceField(choices=[action.value for action in InvitationAction])
+
+
+class InvitationSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    revision = serializers.IntegerField()
+    email = serializers.EmailField()
+    invited_by = serializers.CharField(source="invited_by.username", default="")
+    decided_by = serializers.CharField(source="decided_by.username", default="")
+    decided_at = serializers.DateTimeField(allow_null=True)
+    access = serializers.CharField()
+    scope = serializers.CharField(source="scope_name")
+    project_grants = serializers.SerializerMethodField()
+
+    allowed_actions = serializers.SerializerMethodField()
+
+    def get_allowed_actions(self, invite) -> list[str]:
+        return list(self.context["access"].allowed_actions(invite))
+
+    def get_project_grants(self, invite) -> list[dict]:
+        names = self.context["access"].projects
+        return [
+            {"project_id": grant.project_id, "role_id": grant.role_id, "role_name": role_label(grant.role_id),
+             "name": names[invite.organization_id, grant.project_id]}
+            for grant in invite.access_proposal.project_grants
+            if (invite.organization_id, grant.project_id) in names
+        ]
+
+    created = serializers.DateTimeField()
+    expires_at = serializers.DateTimeField()
+    status = serializers.CharField(source="state")
+    delivery = serializers.CharField()
+
+
+def invitation_page(records, query, *, actor):
+    query.is_valid(raise_exception=True)
+    params = dict(query.validated_data)
+    page_size, number = params.pop("page_size"), params.pop("page")
+    page = Paginator(list_invitations(records, **params), page_size).get_page(number)
+    context = {"access": InvitationAccess(actor, page)}
+    results = InvitationSerializer(page, many=True, context=context).data
+    return {"count": page.paginator.count, "page": page.number, "results": results}
+
+
+class AISTOrgInvitationsAPI(_InvitationWriteAPI):
+    @extend_schema(tags=[AISTApiTag.MEMBERS.value], parameters=[InvitationQuerySerializer],
+                   responses={200: OpenApiResponse(description="Paginated invitations")})
+    def get(self, request, org_id):
+        records = self.resolve(pk=org_id).invitations.all()
+        return Response(invitation_page(records, InvitationQuerySerializer(data=request.query_params), actor=request.user))
+
+    @extend_schema(tags=[AISTApiTag.MEMBERS.value], request=InvitationActionSerializer, responses={204: None})
+    def post(self, request, org_id):
+        records = self.resolve(pk=org_id).invitations.all()
+        serializer = InvitationActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        manage_invitation(records, actor=request.user, **serializer.validated_data)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class AISTOrgMemberDetailAPI(_OrgMembersBaseAPI):
+
+    @extend_schema(tags=[AISTApiTag.MEMBERS.value], request=MembershipAssignmentSerializer, responses={204: None})
+    def post(self, request, org_id: int, user_id: int):
+        service = self._service(request, org_id)
+        serializer = MembershipAssignmentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        service.assign_by_id(user_id, **serializer.validated_data)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
         tags=[AISTApiTag.MEMBERS.value],

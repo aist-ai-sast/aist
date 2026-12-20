@@ -177,7 +177,7 @@ export function ResourceRow({
           )}
         </div>
       </div>
-      <PermissionGate action="manage_access" organizationId={organizationId}>
+      <PermissionGate action="org_manage" organizationId={organizationId}>
       <div className="flex flex-wrap gap-1 sm:shrink-0">
         <button
           className="aist-icon-button border-night-400/60 bg-night-700/60 text-slate-300 text-[11px] px-2.5 py-1.5"

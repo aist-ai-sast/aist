@@ -3,15 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import { ApiError, fetchJson, fetchText } from "./api";
 import { getRoute } from "./routes";
 
+export type OrganizationAction = "org_manage" | "owner_grant" | "create_write_token";
+export type AccountAction = "edit_profile" | "change_password" | "open_admin";
+
 export type OrganizationMembership = {
   organization_id: number;
   organization_name: string;
   role_id: number | null;
   role_name: string;
-  can_write_findings?: boolean;
-  can_operate_projects?: boolean;
-  can_manage_access?: boolean;
-  can_grant_owner?: boolean;
+  allowed_actions: OrganizationAction[];
 };
 
 export type UserProfile = {
@@ -19,7 +19,8 @@ export type UserProfile = {
   first_name?: string;
   last_name?: string;
   email?: string;
-  is_superuser?: boolean;
+  account_label?: string;
+  allowed_actions?: ("org_manage" | AccountAction)[];
   organization_memberships?: OrganizationMembership[];
 };
 
@@ -47,7 +48,7 @@ export async function loginWithSession(username: string, password: string) {
   }
 
   try {
-    await fetchJson<UserProfile>(getRoute("me_url"));
+    return await fetchJson<Required<UserProfile>>(getRoute("me_url"));
   } catch {
     throw new Error("Invalid username or password.");
   }
@@ -60,7 +61,7 @@ export async function logoutSession() {
 export function useAuthStatus(enabled = true) {
   return useQuery({
     queryKey: ["auth-status"],
-    queryFn: () => fetchJson<UserProfile>(getRoute("me_url")),
+    queryFn: () => fetchJson<Required<UserProfile>>(getRoute("me_url")),
     enabled,
     staleTime: 60 * 1000,
     retry: false,

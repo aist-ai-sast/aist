@@ -1,6 +1,6 @@
 from datetime import timedelta
 from unittest.mock import Mock, patch
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, urlsplit
 
 import jwt
 from django.apps import apps
@@ -9,6 +9,7 @@ from django.contrib.auth.hashers import MD5PasswordHasher
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.cache import cache
+from django.core.exceptions import PermissionDenied
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -17,12 +18,14 @@ from django.utils.http import urlsafe_base64_encode
 from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product_Type_Member, Role, UserContactInfo
 
+from aist.members.invitations import add_user
 from aist.members.service import OrganizationMembershipService
-from aist.models import Organization, OrgIntegration
+from aist.models import Invitation, Organization, OrgIntegration
 from aist.models.google_access import GoogleAccessRequest
 from aist.models.organizations import GoogleLoginMode
 from aist.sso.decisions import GoogleAccessMode, GoogleApproval
 from aist.sso.service import approve_request, prepare_account
+from aist.test.test_org_members_api import invitation_link, profile_data
 
 User = get_user_model()
 
@@ -51,10 +54,19 @@ class GoogleLoginTests(TestCase):
             config={"client_id": self.claims["aud"]}, secret="organization-oauth-fixture",  # noqa: S106
         )
 
-    def start(self, client=None, email=None):
-        response = (client or self.client).post(reverse("google_access_start"), {"email": email or self.claims["email"]})
+    def start(self, client=None, email=None, *, invitation=None, client_id=None):
+        client = client or self.client
+        if invitation:
+            response = client.post(reverse("accept_invitation"), {"token": invitation, "method": "google"})
+        else:
+            response = client.post(reverse("google_access_start"), {"email": email or self.claims["email"]})
+        return self.oauth_state(response, client_id=client_id)
+
+    def oauth_state(self, response, *, client_id=None):
         self.assertEqual(response.status_code, 302)
         query = parse_qs(urlparse(response.url).query)
+        if client_id:
+            self.assertEqual(query["client_id"], [client_id])
         self.assertEqual(query["code_challenge_method"], ["S256"])
         self.assertTrue(query["code_challenge"])
         return query["state"][0]
@@ -206,6 +218,7 @@ class GoogleLoginTests(TestCase):
         self.assertLessEqual(self.client.session.get_expiry_age(), 28800)
 
     def test_prepared_superuser_links_and_enters_admin(self):
+        self.claims["aud"] = "test-google-client"
         user = User.objects.create_superuser("security", self.claims["email"], "old-password")
         prepare_account(user, actor=self.admin, organization=self.org)
         response, _ = self.callback(self.start())
@@ -250,6 +263,7 @@ class GoogleLoginTests(TestCase):
         self.assertFalse(user.is_superuser)
 
     def test_matching_existing_account_does_not_auto_link(self):
+        self.claims["aud"] = "test-google-client"
         user = User.objects.create_superuser("security", self.claims["email"], "old-password")
         response, _ = self.callback(self.start())
         self.assertRedirects(response, reverse("google_access_status"))
@@ -264,7 +278,7 @@ class GoogleLoginTests(TestCase):
         self.callback(self.start(email=claims["email"]), claims=claims)
         application = GoogleAccessRequest.objects.get(uid=claims["sub"])
         previous = approve_request(application.pk, actor=self.admin, approval=GoogleApproval(
-            organization=self.org, access=GoogleAccessMode.SUPERUSER,
+            organization=self.org, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value,
         ))
         previous_id = previous.pk
         previous.delete()
@@ -305,7 +319,7 @@ class GoogleLoginTests(TestCase):
         self.callback(self.start())
         application = GoogleAccessRequest.objects.get(uid=self.claims["sub"])
         user = approve_request(application.pk, actor=self.admin, approval=GoogleApproval(
-            organization=self.org, access=GoogleAccessMode.SUPERUSER,
+            organization=self.org, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value,
         ))
         user.delete()
         response = self.client.get(reverse("google_access_status"))
@@ -363,6 +377,8 @@ class GoogleLoginTests(TestCase):
     def test_password_guard_rejects_password_even_if_set_by_another_endpoint(self):
         user = User.objects.create_user("security", self.claims["email"], "old-password")
         prepare_account(user, actor=self.admin, organization=self.org)
+        self.callback(self.start())
+        user.refresh_from_db()
         password = "new-password"  # noqa: S105
         user.set_password(password)
         user.save()
@@ -394,6 +410,8 @@ class GoogleLoginTests(TestCase):
     def test_google_managed_account_cannot_set_password_with_valid_reset_token(self):
         user = User.objects.create_user("security", self.claims["email"], "old-password")
         prepare_account(user, actor=self.admin, organization=self.org)
+        self.callback(self.start())
+        user.refresh_from_db()
         response = self.client.post(reverse("aist_api:auth_set_password"), {
             "uid": urlsafe_base64_encode(force_bytes(user.pk)), "token": default_token_generator.make_token(user),
             "new_password": "Str0ng-fixture-password!", "new_password_confirm": "Str0ng-fixture-password!",
@@ -412,6 +430,7 @@ class GoogleLoginTests(TestCase):
         self.assertIn(response.status_code, (401, 403))
 
     def test_recycled_email_with_different_subject_never_relinks_account(self):
+        self.claims["aud"] = "test-google-client"
         user = User.objects.create_superuser("security", self.claims["email"], "old-password")
         prepare_account(user, actor=self.admin, organization=self.org)
         self.callback(self.start())
@@ -463,7 +482,7 @@ class GoogleLoginTests(TestCase):
         self.assertIn(self.client.get(reverse("aist_api:me")).status_code, (401, 403))
 
     def test_mail_failure_keeps_request_pending_and_does_not_break_callback(self):
-        with self.captureOnCommitCallbacks(execute=True), patch("aist.sso.notifications.send_mail", side_effect=RuntimeError("SMTP unavailable")):
+        with self.captureOnCommitCallbacks(execute=True), patch("aist.sso.notifications.send_action_email", side_effect=RuntimeError("SMTP unavailable")):
             response, _ = self.callback(self.start())
         self.assertRedirects(response, reverse("google_access_status"))
         self.assertEqual(GoogleAccessRequest.objects.get(uid=self.claims["sub"]).status, "pending")
@@ -472,9 +491,9 @@ class GoogleLoginTests(TestCase):
         self.callback(self.start())
         application = GoogleAccessRequest.objects.get(uid=self.claims["sub"])
         self.client.force_login(self.admin)
-        with self.captureOnCommitCallbacks(execute=True), patch("aist.sso.notifications.send_mail", side_effect=RuntimeError("SMTP unavailable")):
+        with self.captureOnCommitCallbacks(execute=True), patch("aist.sso.notifications.send_action_email", side_effect=RuntimeError("SMTP unavailable")):
             response = self.client.post(reverse("google_access_review", args=[application.pk]), {
-                "decision": "approve", "organization": self.org.pk, "access": "full", "role": Roles.Reader.value,
+                "decision": "approve", "organization": self.org.pk, "access": "full", "role_id": Roles.Reader.value,
             })
         self.assertEqual(response.status_code, 302)
         application.refresh_from_db()
@@ -516,3 +535,159 @@ class GoogleLoginTests(TestCase):
         response, _ = self.callback(self.start())
         self.assertEqual(response.status_code, 403)
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    def invite(self, *, platform=False, organization=None):
+        with self.captureOnCommitCallbacks(execute=True):
+            proposal = Invitation(email=self.claims["email"], role_id=None if platform else Roles.Reader.value)
+            add_user(actor=self.admin, proposal=proposal, organization=None if platform else (organization or self.org))
+        return urlsplit(invitation_link(mail.outbox[-1])).fragment
+
+    def test_invited_workspace_signs_in_from_login_with_requests_closed(self):
+        self.org.google_accept_requests = False
+        self.org.save()
+        self.invite()
+        response, _ = self.callback(self.start())
+        self.assertRedirects(response, reverse("client_dashboard"), fetch_redirect_response=False)
+        user = User.objects.get(pk=self.client.session["_auth_user_id"])
+        self.assertFalse(user.has_usable_password())
+        self.assertTrue(Product_Type_Member.objects.filter(user=user, product_type=self.org.product_type).exists())
+        self.assertFalse(GoogleAccessRequest.objects.exists())
+
+    def test_external_address_needs_link_and_exact_identity(self):
+        self.org.google_login_mode = GoogleLoginMode.ANY
+        self.org.save()
+        self.claims.pop("hd")
+        self.claims["email"] = "member@outside.test"
+        token = self.invite()
+        response, _ = self.callback(self.start(), claims={**self.claims, "aud": "test-google-client"})
+        self.assertContains(response, "Open your invitation email", status_code=403)
+        response, _ = self.callback(self.start(invitation=token), claims={**self.claims, "email": "other@example.test"})
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(User.objects.filter(email=self.claims["email"]).exists())
+        response, _ = self.callback(self.start(invitation=token))
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(GoogleAccessRequest.objects.exists())
+        self.assertTrue(User.objects.get(email=self.claims["email"]).socialaccount_set.filter(uid=self.claims["sub"]).exists())
+
+    def test_platform_invitation_and_returning_superuser_use_instance_client(self):
+        self.invite(platform=True)
+        response, _ = self.callback(self.start())
+        self.assertFalse(User.objects.filter(email=self.claims["email"]).exists())
+        state = self.oauth_state(response, client_id="test-google-client")
+        self.claims["aud"] = "test-google-client"
+        for attempt in range(2):
+            response, _ = self.callback(state if attempt == 0 else self.start())
+            self.assertRedirects(response, reverse("dashboard"), fetch_redirect_response=False)
+            user = User.objects.get(pk=self.client.session["_auth_user_id"])
+            self.assertTrue(user.is_superuser)
+            self.assertIsNone(user.google_policy.organization_id)
+            self.assertFalse(Product_Type_Member.objects.filter(user=user).exists())
+            self.client.logout()
+
+    def test_revocation_between_google_clients_stops_platform_admission(self):
+        self.invite(platform=True)
+        response, _ = self.callback(self.start())
+        state = self.oauth_state(response, client_id="test-google-client")
+        invitation = Invitation.objects.get(email=self.claims["email"])
+        admin = Client()
+        admin.force_login(self.admin)
+        result = admin.post(reverse("admin_invitation_data"), {
+            "invitation_id": invitation.pk, "revision": invitation.revision, "action": "revoke",
+        }, content_type="application/json")
+        self.assertEqual(result.status_code, 200)
+        response, _ = self.callback(state, claims={**self.claims, "aud": "test-google-client"})
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertFalse(User.objects.filter(email=self.claims["email"]).exists())
+        self.assertFalse(GoogleAccessRequest.objects.exists())
+
+    def test_demoted_google_administrator_uses_the_selected_membership_policy(self):
+        original_client = self.claims["aud"]
+        self.claims["aud"] = "test-google-client"
+        token = self.invite(platform=True)
+        self.callback(self.start(invitation=token))
+        user = User.objects.get(pk=self.client.session["_auth_user_id"])
+        OrganizationMembershipService(self.org, self.admin).assign_member(user, role_id=Roles.Reader.value)
+        self.client.force_login(self.admin)
+        url = reverse("view_user", args=[user.pk])
+        data = profile_data(self.client.get(url), user)
+        self.assertContains(self.client.post(url, data), "Choose the organization")
+        self.assertRedirects(self.client.post(url, {**data, "sign_in_policy": self.org.pk}), url, fetch_redirect_response=False)
+        self.client.logout()
+        self.claims["aud"] = original_client
+        response, _ = self.callback(self.start())
+        self.assertRedirects(response, reverse("client_dashboard"), fetch_redirect_response=False)
+        self.assertEqual(int(self.client.session["_auth_user_id"]), user.pk)
+
+    def test_invitation_fulfills_unassigned_google_request_without_a_second_decision(self):
+        self.org.google_login_mode = GoogleLoginMode.ANY
+        self.org.save()
+        self.claims["email"] = "invited-applicant@gmail.com"
+        self.claims.pop("hd")
+        self.callback(self.start(), claims={**self.claims, "aud": "test-google-client"})
+        application = GoogleAccessRequest.objects.get(uid=self.claims["sub"])
+        self.assertIsNone(application.organization_id)
+        self.invite()
+        response, _ = self.callback(self.start(), claims={**self.claims, "aud": "test-google-client"})
+        state = self.oauth_state(response, client_id=self.integration.config["client_id"])
+        response, _ = self.callback(state)
+        self.assertRedirects(response, reverse("client_dashboard"), fetch_redirect_response=False)
+        application.refresh_from_db()
+        self.assertEqual(application.status, "approved")
+        self.assertEqual(application.organization, self.org)
+        self.assertEqual(application.user_id, int(self.client.session["_auth_user_id"]))
+
+    def test_approval_cannot_remove_a_password_when_the_google_client_was_disabled(self):
+        user = User.objects.create_user("member", self.claims["email"], "current-password")
+        self.callback(self.start())
+        application = GoogleAccessRequest.objects.get(uid=self.claims["sub"])
+        self.integration.is_active = False
+        self.integration.save()
+        with self.assertRaises(PermissionDenied):
+            approve_request(application.pk, actor=self.admin, approval=GoogleApproval(
+                organization=self.org, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value, link_existing=True,
+            ))
+        user.refresh_from_db()
+        application.refresh_from_db()
+        self.assertTrue(user.check_password("current-password"))
+        self.assertEqual(application.status, "pending")
+        self.assertFalse(user.socialaccount_set.exists())
+
+    def test_google_username_does_not_shadow_another_accounts_email(self):
+        other = User.objects.create_user("account", "login@example.test", "password-for-other")
+        user = User.objects.create_user(other.email, self.claims["email"], "unused-password")
+        prepare_account(user, actor=self.admin, organization=self.org)
+        self.callback(self.start())
+        self.assertEqual(self.client.get(reverse("aist_api:me")).json()["email"], user.email)
+        self.client.logout()
+        self.assertEqual(authenticate(username=other.email, password="password-for-other"), other)  # noqa: S106
+
+    def test_public_route_does_not_disclose_disabled_or_multiple_invitations(self):
+        self.claims.update(email="private@gmail.com", aud="test-google-client")
+        self.claims.pop("hd")
+        disabled = Organization.objects.create(name="No Google", google_login_mode=GoogleLoginMode.DISABLED)
+        disabled.ensure_product_type()
+        self.start(client_id="test-google-client")
+        for organization in (disabled, self.org):
+            self.invite(organization=organization)
+            state = self.start(client_id="test-google-client")
+            denied, _ = self.callback(state)
+            self.assertEqual(denied.status_code, 403)
+            self.assertFalse(GoogleAccessRequest.objects.exists())
+            self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertFalse(User.objects.filter(email=self.claims["email"]).exists())
+
+    def test_multiple_organizations_require_a_link_and_only_grant_the_chosen_membership(self):
+        first_token = self.invite()
+        other = Organization.objects.create(name="Second", google_login_mode=GoogleLoginMode.ANY)
+        other.ensure_product_type()
+        token = self.invite(organization=other)
+        response, _ = self.callback(self.start())
+        self.assertContains(response, "Open your invitation email", status_code=403)
+        self.assertFalse(GoogleAccessRequest.objects.exists())
+        state = self.start(invitation=token)
+        self.callback(state, claims={**self.claims, "aud": "test-google-client"})
+        user = User.objects.get(pk=self.client.session["_auth_user_id"])
+        self.assertEqual(list(Product_Type_Member.objects.filter(user=user).values_list("product_type_id", flat=True)), [other.product_type_id])
+        self.assertEqual(Invitation.objects.get(organization=self.org).status, "revoked")
+        self.assertEqual(Client().post(reverse("accept_invitation"), {"token": first_token}).status_code, 403)

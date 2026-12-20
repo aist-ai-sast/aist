@@ -33,8 +33,8 @@ vi.mock("../lib/queries", async (importOriginal) => ({
   ...await importOriginal<typeof import("../lib/queries")>(),
   useProjects: () => ({
     data: [
-      { id: 1, productId: 1, name: "cloud_portal", organizationId: 1, organizationName: "Acme", canOperate },
-      { id: 2, productId: 2, name: "other-project", organizationId: 1, organizationName: "Acme", canOperate: false },
+      { id: 1, productId: 1, name: "cloud_portal", organizationId: 1, organizationName: "Acme", allowedActions: canOperate ? ["project_operate"] : [] },
+      { id: 2, productId: 2, name: "other-project", organizationId: 1, organizationName: "Acme", allowedActions: [] },
     ],
   }),
   useProjectDastBindings: () => ({

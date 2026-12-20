@@ -1,6 +1,6 @@
 import type { UserProfile } from "./auth";
 
-export function getDisplayName(profile?: UserProfile | null): string {
+export function getDisplayName(profile?: Pick<UserProfile, "first_name" | "last_name" | "username"> | null): string {
   if (!profile) return "Unknown user";
   const first = profile.first_name?.trim() ?? "";
   const last = profile.last_name?.trim() ?? "";
@@ -14,9 +14,8 @@ export function getUsername(profile?: UserProfile | null): string {
   return profile.username;
 }
 
-export function getRoleLabel(profile?: UserProfile | null): "Admin" | "Client" {
-  if (profile?.is_superuser) return "Admin";
-  return "Client";
+export function getRoleLabel(profile?: UserProfile | null): string {
+  return profile?.account_label ?? "";
 }
 
 export function getInitials(profile?: UserProfile | null): string {

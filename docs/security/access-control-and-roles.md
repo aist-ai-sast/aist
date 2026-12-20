@@ -50,10 +50,10 @@ does not require that exact username. See
 
 ## Role capability matrix
 
-Google sign-in authenticates the identity associated with an AIST user; it does
-not supply AIST roles. Pending applicants have no AIST principal or membership.
-Only a platform administrator can approve a connection and explicitly assign
-global administrator privileges. Organization identity restrictions and account
+Google sign-in verifies identity. A pending request grants no access.
+Existing password users keep their memberships and other sessions while a
+request is pending. Starting Google sign-in logs out the current browser. A platform administrator handles these requests and manages
+superuser privileges. Organization identity restrictions and account
 linking are described in [Google sign-in](../integrations/google-sign-in.md).
 
 Every check mark assumes that the target object is inside the user's effective
@@ -79,11 +79,26 @@ organization visible.
 | Create a `read_write` AIST PAT | — | ✓* | ✓* | ✓* |
 | Create a new organization | — | — | — | — |
 
-\* A `read_write` PAT is available only when the user currently has
-`Finding_Edit` on at least one project in the selected organization. The token
-still cannot write to any other project or perform actions above the user's
-effective role. Organization creation is a superuser-only platform operation;
-it is deliberately not an Owner capability.
+\* Non-administrators need `Finding_Edit` on at least one product in the selected
+organization to create a `read_write` PAT. A superuser may create one in an
+empty organization. Each request still requires the owner's current permission
+for the specific resource and stays within the selected organization.
+Creating an organization requires platform administrator access. A personal
+access token is bound to a single existing organization, even for a superuser.
+
+The server returns `allowed_actions` for the account, each organization,
+each project, member and invitation. Global navigation uses the account actions.
+Organization controls use the current organization’s actions. Finding and
+project controls use the selected project’s actions. A read-only token receives
+no mutation actions. Role names and icons describe the membership. They confer no authority in the browser.
+
+The membership options endpoint supplies the default role, available role
+choices and manageable projects. With a member selected, it also returns the
+current project roles and the choices for each project. AIST Admin and Client UI
+display these decisions. AIST checks the same policy again when saving changes
+and when activating an invitation. The project query and the editor both
+resolve direct membership, group access, restrictions, overrides and denials
+through `ProductAccess`.
 
 Role management has two additional guards:
 
@@ -105,7 +120,10 @@ secrets and project integration overrides remain manageable by Maintainer and Ow
 
 ## Named actions and underlying permissions
 
-Every protected AIST API class declares a resource policy. Safe HTTP methods use
+Every AIST API class declares its authorization mode. Resource policies govern
+tenant operations. `INTERNAL_SERVICE` restricts service endpoints. `PUBLIC` also
+covers authenticated operations such as organization creation, which requires
+an explicit administrator check. For resource policies, safe HTTP methods use
 the declared read action and mutating methods use the declared write action,
 unless the endpoint explicitly declares a non-mutating POST. The central action
 map is:
@@ -116,12 +134,14 @@ map is:
 | `FINDING_READ` | `Finding_View` | Reader | Finding lists, details, notes, work-item links |
 | `TEST_READ` | `Test_View` | Reader | Test detail |
 | `ENGAGEMENT_READ` | `Engagement_View` | Reader | Engagement detail |
+| `ORG_READ` | `Product_Type_View` | Reader | Organization lookups for work-item providers |
 | `ORG_MANAGE_READ` | `Product_Type_Manage_Members` | Maintainer | Membership and sensitive organization configuration reads |
 | `FINDING_EDIT` | `Finding_Edit` | Writer | Finding mutations and work-item-link mutations |
 | `RISK_ACCEPT` | `Risk_Acceptance` | Writer | Risk-acceptance approval |
 | `PROJECT_OPERATE` | `Product_Edit` | Maintainer | Pipeline execution, project configuration, versions, imports |
 | `PROJECT_CREATE` | `Product_Type_Add_Product` | Maintainer | SCM onboarding/project creation inside an existing organization |
 | `ORG_MANAGE` | `Product_Type_Manage_Members` | Maintainer | Members, integrations, work-item providers |
+| `PROJECT_OWNER_GRANT` | `Product_Member_Add_Owner` | Owner | Project Owner assignment, replacement and removal |
 | `OWNER_GRANT` | `Product_Type_Member_Add_Owner` | Owner | Organization Owner assignment |
 
 The "Minimum AIST role" column is enforced by AIST itself, in
@@ -208,7 +228,7 @@ one organization.
 
 | Token property | `read_only` | `read_write` |
 |---|---|---|
-| Who can create it | Any authenticated user for a visible organization | User with current Writer-or-higher capability on at least one project in that organization |
+| Who can create it | Any authenticated user for a visible organization | Superuser or user with current `Finding_Edit` on a product in that organization |
 | Read requests | Allowed when the owner's current role and object scope allow | Allowed when the owner's current role and object scope allow |
 | Mutating requests | Denied, except endpoints explicitly classified as non-mutating POST reads | Evaluated against the owner's current named-action permission and object scope |
 | Tenant reach | Exactly the token's organization | Exactly the token's organization |
@@ -224,7 +244,8 @@ Token lifecycle and storage controls:
 - the owner can delete their token; removing the owner from an organization
   revokes every still-active PAT for that organization;
 - a disabled account, expired token, or revoked token cannot authenticate;
-- `last_used_at` is recorded, with writes throttled to at most once per minute;
+- authentication refreshes `last_used_at` on a best-effort one-minute interval.
+  Concurrent requests may refresh it together.
 - roles and project scope are queried again for each request, so a PAT does not
   retain rights removed from its owner.
 

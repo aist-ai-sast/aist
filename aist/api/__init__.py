@@ -83,8 +83,10 @@ from aist.api.launch_schedules import (
     LaunchScheduleSerializer,
 )
 from aist.api.members import (
+    AISTOrgInvitationsAPI,
     AISTOrgMemberDetailAPI,
     AISTOrgMemberListCreateAPI,
+    AISTOrgMemberOptionsAPI,
     AISTOrgMemberProjectGrantDetailAPI,
     AISTOrgMemberProjectGrantListCreateAPI,
     AISTOrgMemberResetAccessAPI,
@@ -175,8 +177,10 @@ __all__ = [
     "AISTMeChangePasswordAPI",
     "AISTMeTokenDetailAPI",
     "AISTMeTokenListCreateAPI",
+    "AISTOrgInvitationsAPI",
     "AISTOrgMemberDetailAPI",
     "AISTOrgMemberListCreateAPI",
+    "AISTOrgMemberOptionsAPI",
     "AISTOrgMemberProjectGrantDetailAPI",
     "AISTOrgMemberProjectGrantListCreateAPI",
     "AISTOrgMemberResetAccessAPI",

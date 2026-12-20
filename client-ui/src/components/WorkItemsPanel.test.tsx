@@ -3,8 +3,8 @@ import "@testing-library/jest-dom/vitest";
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
 
+import type { WorkItemLink } from "../types";
 import WorkItemsPanel from "./WorkItemsPanel";
 
 const pushToast = vi.fn();
@@ -12,18 +12,17 @@ const createMutate = vi.fn();
 const deleteMutate = vi.fn();
 const updateMutate = vi.fn();
 
-let mockCanWrite = true;
-
-let mockWorkItems: Array<{
-  id: number;
-  externalKey: string;
-  externalUrl: string;
-  title: string;
-  statusCategory: "OPEN" | "IN_PROGRESS" | "DONE" | "CANCELLED" | "UNKNOWN";
-  providerName: string | null;
-  providerType: string | null;
-  provider: number | null;
-}> = [];
+const issue: WorkItemLink = {
+  id: 7,
+  externalKey: "SEC-7",
+  externalUrl: "https://jira.example.com/browse/SEC-7",
+  title: "Existing linked issue",
+  statusCategory: "OPEN",
+  providerName: null,
+  providerType: null,
+  provider: null,
+};
+let mockWorkItems: WorkItemLink[] = [];
 
 vi.mock("../lib/queries", () => ({
   useWorkItems: () => ({ data: mockWorkItems, isLoading: false }),
@@ -39,11 +38,6 @@ vi.mock("./ToastProvider", () => ({
   useToast: () => ({ push: pushToast }),
 }));
 
-vi.mock("./PermissionGate", () => ({
-  default: ({ action, children, fallback = null }: { action: string; children: ReactNode; fallback?: ReactNode }) =>
-    action === "write" && mockCanWrite ? children : fallback,
-}));
-
 afterEach(() => {
   cleanup();
 });
@@ -51,26 +45,18 @@ afterEach(() => {
 describe("WorkItemsPanel", () => {
   beforeEach(() => {
     mockWorkItems = [];
-    mockCanWrite = true;
     vi.clearAllMocks();
   });
 
   it("hides Link issue button and delete button for read-only users", () => {
-    mockCanWrite = false;
-    mockWorkItems = [
-      {
-        id: 7,
-        externalKey: "SEC-7",
-        externalUrl: "https://jira.example.com/browse/SEC-7",
-        title: "Existing linked issue",
-        statusCategory: "OPEN",
-        providerName: null,
-        providerType: null,
-        provider: null,
-      },
-    ];
+    mockWorkItems = [issue];
 
-    render(<WorkItemsPanel findingId={42} />);
+    const web = issue.externalUrl;
+    const trackerText = "data:text/plain,tracker";
+    mockWorkItems.push({ ...issue, id: 8, externalUrl: trackerText, provider: 3 });
+    render(<WorkItemsPanel findingId={42} projectActions={[]} />);
+    expect(screen.getByRole("link", { name: web })).toHaveAttribute("href", web);
+    expect(screen.getByText(trackerText).closest("a")).toBeNull();
 
     expect(screen.queryByRole("button", { name: "+ Link issue" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove work item" })).not.toBeInTheDocument();
@@ -81,7 +67,7 @@ describe("WorkItemsPanel", () => {
       options?.onSuccess?.();
     });
 
-    render(<WorkItemsPanel findingId={42} />);
+    render(<WorkItemsPanel findingId={42} projectActions={["finding_edit"]} />);
 
     fireEvent.click(screen.getByRole("button", { name: "+ Link issue" }));
     fireEvent.change(screen.getByPlaceholderText("Issue URL (required)"), {
@@ -112,23 +98,13 @@ describe("WorkItemsPanel", () => {
   });
 
   it("removes an existing work item link", () => {
-    mockWorkItems = [
-      {
-        id: 7,
-        externalKey: "SEC-7",
-        externalUrl: "https://jira.example.com/browse/SEC-7",
-        title: "Existing linked issue",
-        statusCategory: "OPEN",
-        providerName: null,
-        providerType: null,
-        provider: null,
-      },
-    ];
-    deleteMutate.mockImplementation((_linkId, options) => {
+    mockWorkItems = [issue];
+    deleteMutate.mockImplementation((linkId, options) => {
+      mockWorkItems = mockWorkItems.filter((item) => item.id !== linkId);
       options?.onSuccess?.();
     });
 
-    render(<WorkItemsPanel findingId={42} />);
+    const view = render(<WorkItemsPanel findingId={42} projectActions={["finding_edit"]} />);
 
     const list = screen.getByRole("list");
     expect(within(list).getByText("SEC-7")).toBeInTheDocument();
@@ -141,6 +117,7 @@ describe("WorkItemsPanel", () => {
         onError: expect.any(Function),
       }),
     );
-    expect(pushToast).toHaveBeenCalledWith("Work item removed.", "success");
+    view.rerender(<WorkItemsPanel findingId={42} projectActions={["finding_edit"]} />);
+    expect(screen.getByText("No linked work items.")).toBeInTheDocument();
   });
 });

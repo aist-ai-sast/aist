@@ -10,7 +10,6 @@ import {
   useAiFindingResponses,
   useFindingsPage,
   useProjects,
-  useRiskApprovalStatus,
 } from "../lib/queries";
 import { useToast } from "../components/ToastProvider";
 import PaginationBar from "../components/PaginationBar";
@@ -55,6 +54,7 @@ export default function FindingsPage() {
     projects,
     extraParams: pageIndex > 0 ? { page: String(pageIndex + 1) } : undefined,
   });
+  const { projectsById } = filters;
   const selectedProjectId = filters.state.projectId;
   const selectedPipelineId = filters.state.pipelineId;
   const selectedCwe = filters.state.cwe;
@@ -68,7 +68,7 @@ export default function FindingsPage() {
     ordering,
   }));
 
-  const aistProjectForFilters = projects.find((project) => project.id === selectedProjectId);
+  const aistProjectForFilters = projectsById.get(selectedProjectId ?? 0);
   const findingIds = useMemo(
     () => (findingsQuery.data?.items ?? []).map((finding) => finding.id),
     [findingsQuery.data],
@@ -104,11 +104,6 @@ export default function FindingsPage() {
     }
     return map;
   }, [aiResponsesQuery.data]);
-  const projectsById = useMemo(
-    () => new Map(projects.map((project) => [project.id, project])),
-    [projects],
-  );
-
   const findings = useMemo(() => {
     const raw = findingsQuery.data?.items ?? [];
     return raw.map((finding) => {
@@ -122,15 +117,12 @@ export default function FindingsPage() {
     });
   }, [findingsQuery.data, projectsById, aiVerdictMap, findingOverrides]);
 
-  // When bulk risk accept is selected, use the first visible finding as a
-  // product-level proxy to check whether full risk acceptance is enabled.
-  // This avoids a dedicated product-level endpoint: findings on the page all
-  // belong to the same product when a project filter is active, and it's a
-  // best-effort check even without a filter.
-  const firstFindingId = bulkAction === "risk_accept" ? findings[0]?.id : undefined;
-  const bulkRiskApprovalQuery = useRiskApprovalStatus(firstFindingId);
-  const bulkRiskAcceptEnabled = bulkRiskApprovalQuery.data?.enabled ?? true;
-
+  const editableFindingIds = useMemo(() => {
+    const action = bulkAction === "risk_accept" ? "risk_accept" : "finding_edit";
+    return new Set(findings.filter((finding) =>
+      projectsById.get(finding.projectId ?? 0)?.allowedActions.includes(action),
+    ).map((finding) => finding.id));
+  }, [bulkAction, findings, projectsById]);
   const { open: filterPanelOpen, toggle: toggleFilterPanel } = useFilterPanelOpen({
     page: "findings",
     hasFilters: filters.chips.length > 0,
@@ -152,9 +144,8 @@ export default function FindingsPage() {
 
   useEffect(() => {
     if (!selectedFindingIds.length) return;
-    const allowed = new Set(findings.map((finding) => finding.id));
-    setSelectedFindingIds((current) => current.filter((id) => allowed.has(id)));
-  }, [findings, selectedFindingIds.length]);
+    setSelectedFindingIds((current) => current.filter((id) => editableFindingIds.has(id)));
+  }, [editableFindingIds, selectedFindingIds.length]);
 
   const filterSearchKey = buildFindingsFilterSearch(filters.debounced).toString();
   useEffect(() => {
@@ -216,16 +207,20 @@ export default function FindingsPage() {
   const selectedFindingIdsSet = useMemo(() => new Set(selectedFindingIds), [selectedFindingIds]);
   const bulkLockedFindingIdsSet = useMemo(() => new Set(bulkLockedFindingIds), [bulkLockedFindingIds]);
   const selectableVisibleFindingIds = useMemo(
-    () => findings.filter((finding) => !bulkLockedFindingIdsSet.has(finding.id)).map((finding) => finding.id),
-    [bulkLockedFindingIdsSet, findings],
+    () => [...editableFindingIds].filter((id) => !bulkLockedFindingIdsSet.has(id)),
+    [bulkLockedFindingIdsSet, editableFindingIds],
   );
   const allVisibleSelected = useMemo(
     () => selectableVisibleFindingIds.length > 0
       && selectableVisibleFindingIds.every((id) => selectedFindingIdsSet.has(id)),
     [selectableVisibleFindingIds, selectedFindingIdsSet],
   );
+  const bulkRiskAcceptEnabled = findings.every((finding) =>
+    !selectedFindingIdsSet.has(finding.id) || projectsById.get(finding.projectId ?? 0)?.fullRiskAcceptance,
+  );
   const canRunBulkAction =
     selectedFindingsCount > 0 &&
+    selectedFindingIds.every((id) => editableFindingIds.has(id)) &&
     bulkReasonNote.trim().length > 0 &&
     !bulkStatusMutation.isPending &&
     (bulkAction !== "risk_accept" || bulkRiskAcceptEnabled);
@@ -238,14 +233,13 @@ export default function FindingsPage() {
     });
   };
   const toggleBulkEditMode = () => {
-    setBulkEditMode((current) => {
-      const next = !current;
-      if (!next) {
-        setSelectedFindingIds([]);
-        setBulkReasonNote("");
-      }
-      return next;
-    });
+    if (bulkEditMode) {
+      setSelectedFindingIds([]);
+      setBulkReasonNote("");
+      setBulkLockedFindingIds([]);
+      setBulkAction("close");
+    }
+    setBulkEditMode(!bulkEditMode);
   };
   const toggleSelectAllVisible = (checked: boolean) => {
     setSelectedFindingIds((current) => {
@@ -259,16 +253,9 @@ export default function FindingsPage() {
   };
 
   const applyBulkStatus = () => {
+    if (!canRunBulkAction) return;
     const findingIds = [...selectedFindingIds];
-    if (!findingIds.length) {
-      toast.push("Select at least one finding.", "error");
-      return;
-    }
     const reason = bulkReasonNote.trim();
-    if (!reason) {
-      toast.push("Reason is required.", "error");
-      return;
-    }
     // Capture mutable state values at call-time so async callbacks are not
     // affected by state changes that may occur while the request is in-flight.
     const capturedAction = bulkAction;
@@ -432,8 +419,8 @@ export default function FindingsPage() {
           </div>
           <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:items-end">
             <PermissionGate
-              action="write"
-              organizationId={projects.find((project) => project.id === selectedProjectId)?.organizationId ?? undefined}
+              action="finding_edit"
+              decision={bulkEditMode || editableFindingIds.size > 0}
             >
               <button
                 className="aist-icon-button h-10 w-full sm:w-auto text-xs font-semibold uppercase tracking-[0.14em]"
@@ -537,7 +524,7 @@ export default function FindingsPage() {
                     <div key={finding.id} className="space-y-3">
                       <FindingCard
                         finding={finding}
-                        showBulkSelection={bulkEditMode}
+                        showBulkSelection={bulkEditMode && editableFindingIds.has(finding.id)}
                         selectedForBulk={selectedFindingIdsSet.has(finding.id)}
                         onToggleBulkSelection={toggleBulkFindingSelection}
                         bulkLocked={bulkLockedFindingIdsSet.has(finding.id)}
@@ -558,8 +545,7 @@ export default function FindingsPage() {
                             >
                               <DetailPanel
                                 finding={finding}
-                                permissionProductId={projectsById.get(finding.projectId ?? 0)?.productId}
-                                permissionOrganizationId={projectsById.get(finding.projectId ?? 0)?.organizationId ?? undefined}
+                                projectActions={projectsById.get(finding.projectId ?? 0)?.allowedActions}
                                 aiResponse={aiResponse}
                                 tagFilter={tagFilter}
                                 onTagFilterChange={(tags) => filters.apply({ tags })}

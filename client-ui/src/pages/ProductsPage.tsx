@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import type { ProductSummary, RiskScore } from "../types";
-import { useProductSummaries } from "../lib/queries";
+import type { ProductSummary, ProjectAction, RiskScore } from "../types";
+import { useProductSummaries, useProjects } from "../lib/queries";
 import { getRoute } from "../lib/routes";
 import TagFilter from "../components/TagFilter";
 import { EMPTY_TAG_FILTER, matchesTagFilter, type TagFilterValue } from "../lib/tagFilter";
@@ -142,7 +142,7 @@ function SkeletonCard() {
  * whichever card was edited last.
  */
 /** The project's tag row. Its tags reach every finding of the project, which the copy states. */
-function ProjectTagRow({ summary, suggestions }: { summary: ProductSummary; suggestions: string[] }) {
+function ProjectTagRow({ summary, suggestions, projectActions }: { summary: ProductSummary; suggestions: string[]; projectActions?: ProjectAction[] }) {
   const updateTags = useUpdateProjectTags();
   const toast = useToast();
   const findings = summary.findingsTotal;
@@ -151,8 +151,8 @@ function ProjectTagRow({ summary, suggestions }: { summary: ProductSummary; sugg
     <EditableTagRow
       tags={summary.tags}
       suggestions={suggestions}
-      action="operate_project"
-      permissionOrganizationId={summary.organizationId ?? undefined}
+      action="project_operate"
+      projectActions={projectActions}
       pending={updateTags.isPending}
       visibleCount={3}
       ownerLabel={`project ${summary.name}`}
@@ -181,6 +181,11 @@ function ProjectTagRow({ summary, suggestions }: { summary: ProductSummary; sugg
 export default function ProductsPage() {
   const navigate = useNavigate();
   const summariesQuery = useProductSummaries();
+  const projects = useProjects();
+  const actionsByProject = useMemo(
+    () => new Map(projects.data?.map((project) => [project.id, project.allowedActions])),
+    [projects.data],
+  );
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [sort, setSort] = useState("name_asc");
@@ -252,10 +257,10 @@ export default function ProductsPage() {
             <div className="mt-1 text-xs text-slate-400">Last sync: {lastSync}</div>
           ) : null}
         </div>
-        <PermissionGate action="manage_access">
-          <button className="rounded-xl bg-brand-500 px-4 py-2 text-xs font-semibold text-night-900">
+        <PermissionGate action="org_manage">
+          <Link to={getRoute("ui_users_path")} className="rounded-xl bg-brand-500 px-4 py-2 text-xs font-semibold text-night-900">
             Manage access
-          </button>
+          </Link>
         </PermissionGate>
       </div>
 
@@ -373,7 +378,7 @@ export default function ProductsPage() {
                     onKeyDown={(event) => event.stopPropagation()}
                     role="presentation"
                   >
-                    <ProjectTagRow summary={summary} suggestions={tagOptions} />
+                    <ProjectTagRow summary={summary} suggestions={tagOptions} projectActions={actionsByProject.get(summary.projectId)} />
                   </div>
 
                   <div className="mt-3 flex items-center gap-2">

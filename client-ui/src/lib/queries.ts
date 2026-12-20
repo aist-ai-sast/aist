@@ -37,7 +37,7 @@ type WorkItemLinkApi = {
   provider: number | null;
 };
 
-type FindingApi = {
+export type FindingApi = {
   id: number;
   title: string;
   severity: "Critical" | "High" | "Medium" | "Low" | "Info";
@@ -84,7 +84,8 @@ type AistProjectApi = {
   product_name: string;
   organization_id?: number | null;
   organization_name?: string | null;
-  can_operate: boolean;
+  allowed_actions: Project["allowedActions"];
+  enable_full_risk_acceptance: boolean;
 };
 
 type ProductSummaryApi = {
@@ -357,18 +358,35 @@ function normalizeTags(raw?: unknown) {
   return [];
 }
 
+/** Read a complete DRF list for controls that must include every visible resource. */
+async function fetchCollection<T>(route: string): Promise<T[]> {
+  const rows: T[] = [];
+  let url = route;
+  for (;;) {
+    const page = await fetchJson<ListResponse<T>>(url);
+    const items = normalizeList(page);
+    rows.push(...items);
+    if (!page.next || !items.length || (page.count !== undefined && rows.length >= page.count)) return rows;
+    // Keep the configured route and its filters, even behind a reverse proxy.
+    url = route + (route.includes("?") ? "&" : "?") + "offset=" + rows.length;
+  }
+}
+
 export function useProjects() {
   return useQuery({
     queryKey: ["aist-projects"],
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     queryFn: async () => {
-      const payload = await fetchJson<ListResponse<AistProjectApi>>(getRoute("projects_list_url"));
-      return normalizeList(payload).map((item): Project => ({
+      const rows = await fetchCollection<AistProjectApi>(getRoute("projects_list_url"));
+      return rows.map((item): Project => ({
         id: item.id,
         productId: item.product_id,
         name: item.product_name,
         organizationId: item.organization_id ?? null,
         organizationName: item.organization_name ?? null,
-        canOperate: item.can_operate,
+        allowedActions: item.allowed_actions,
+        fullRiskAcceptance: item.enable_full_risk_acceptance,
       }));
     },
   });
@@ -378,8 +396,8 @@ export function useProductSummaries() {
   return useQuery({
     queryKey: ["product-summaries"],
     queryFn: async () => {
-      const payload = await fetchJson<ListResponse<ProductSummaryApi>>(getRoute("product_summary_url"));
-      return normalizeList(payload).map((item): ProductSummary => ({
+      const rows = await fetchCollection<ProductSummaryApi>(getRoute("product_summary_url"));
+      return rows.map((item): ProductSummary => ({
         projectId: item.project_id,
         productId: item.product_id,
         organizationId: item.organization_id ?? null,
@@ -1116,10 +1134,7 @@ export type ManageableOrg = {
 export function useManageableOrgs() {
   return useQuery({
     queryKey: ["manageable-orgs"],
-    queryFn: async () => {
-      const payload = await fetchJson<ListResponse<ManageableOrg>>(getRoute("manageable_orgs_url"));
-      return payload.results ?? [];
-    },
+    queryFn: () => fetchCollection<ManageableOrg>(getRoute("manageable_orgs_url")),
   });
 }
 

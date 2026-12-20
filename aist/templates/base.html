@@ -362,24 +362,11 @@
 
                     <!-- Users -->
                     {% if "auth.view_user"|has_configuration_permission:request %}
-                    <div x-data="{ open: false }">
-                        <a href="{% url 'users' %}" @click.prevent="open = !open" id="id_user_menu"
-                           class="flex items-center gap-3 px-4 py-2 transition-colors cursor-pointer">
-                            <i class="fa-solid fa-user w-5 text-center flex-shrink-0"></i>
-                            <span class="flex-1 truncate">{% trans "Users" %}</span>
-                            <i :class="open && 'rotate-90'" class="fa-solid fa-chevron-right text-xs transition-transform duration-200"></i>
-                        </a>
-                        <div x-show="open" x-transition.duration.200ms x-cloak class="overflow-hidden">
-                            {% if "auth.view_user"|has_configuration_permission:request %}
-                                <a href="{% url 'users' %}" class="block py-1.5 ps-12 pe-4 text-sm">{% trans "Users" %}</a>
-                                {% if request.user.is_superuser %}
-                                <a href="{% url 'google_access_requests' %}" class="block py-1.5 ps-12 pe-4 text-sm">{% trans "Access requests" %}</a>
-                                {% endif %}
-                            {% endif %}
-                            {# Pro restores the Groups link by overriding this block. #}
-                            {% block groups_submenu_link %}{% endblock %}
-                        </div>
-                    </div>
+                    <a href="{% url 'users' %}" id="id_user_menu" class="flex items-center gap-3 px-4 py-2 transition-colors">
+                        <i class="fa-solid fa-users w-5 text-center" aria-hidden="true"></i>
+                        <span>{% trans "Users" %}</span>
+                    </a>
+                    {% block groups_submenu_link %}{% endblock %}
                     {% endif %}
 
                     <!-- Calendar -->

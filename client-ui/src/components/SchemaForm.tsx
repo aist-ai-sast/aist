@@ -19,17 +19,13 @@ import { useId, type ReactNode, type ComponentType } from "react";
 
 import Checkbox from "./Checkbox";
 import SelectField from "./SelectField";
+import { humanize } from "../lib/labels";
 import TextInput from "./TextInput";
 
 /**
  * Shared provider-schema rendering, defaults and validation.
  * Portal fields use the application's widgets; admin fields use the library's Ant Design theme.
  */
-
-function humanize(value: string): string {
-  const spaced = value.replace(/[_-]+/g, " ").replace(/([a-z\d])([A-Z])/g, "$1 $2").trim();
-  return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : value;
-}
 
 function fieldLabel({ label, schema, name }: Pick<WidgetProps, "label" | "schema" | "name">): string {
   const title = typeof schema.title === "string" ? schema.title.trim() : "";

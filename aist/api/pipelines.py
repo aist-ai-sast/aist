@@ -19,6 +19,7 @@ from rest_framework.settings import api_settings
 
 from aist.ai_filter import AIFilterError
 from aist.api.bootstrap import _import_sast_pipeline_package  # noqa: F401
+from aist.api.common import StrictInput
 from aist.api.launch_requests import (
     LaunchRequestResponseSerializer,
     enqueue_requested_launch,
@@ -68,18 +69,12 @@ PIPELINE_API_CHOICES = PipelineApiChoices(
 )
 
 
-class PipelineStartRequestSerializer(serializers.Serializer):
+class PipelineStartRequestSerializer(StrictInput):
     project_version_id = serializers.PrimaryKeyRelatedField(
         queryset=AISTProjectVersion.objects.none(),
         write_only=True,
     )
     ai_filter = serializers.JSONField(required=False, allow_null=True)
-
-    def to_internal_value(self, data):
-        unknown = set(data) - set(self.fields)
-        if unknown:
-            raise serializers.ValidationError(dict.fromkeys(sorted(unknown), "Unknown field."))
-        return super().to_internal_value(data)
 
     def get_fields(self):
         fields = super().get_fields()

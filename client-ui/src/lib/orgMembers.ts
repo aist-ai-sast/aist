@@ -1,16 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { fetchJson, normalizeList } from "./api";
+import { fetchJson } from "./api";
 import { getRoute } from "./routes";
 
 export type MembershipType = "full" | "restricted";
 
-export type ProjectGrant = {
-  project_id: number;
-  product_id: number;
-  project_name: string;
-  role_id: number;
-  role_name: string;
+export type RoleOption = { id: number; name: string };
+export type RoleChoices = { role_ids: number[] };
+export type ProjectOption = RoleChoices & {
+  id: number;
+  name: string;
+  role_id: number | null;
+  allowed_actions: "project_operate"[];
+};
+export type MembershipOptions = RoleChoices & {
+  roles: RoleOption[];
+  default_role_id: number;
+  projects: ProjectOption[];
 };
 
 export type OrgMember = {
@@ -20,38 +26,21 @@ export type OrgMember = {
   first_name: string;
   last_name: string;
   is_active: boolean;
+  allowed_actions: ("change_role" | "remove" | "reset_access" | "reset_password")[];
   role_id: number | null;
   role_name: string;
   membership_type: MembershipType;
   has_token: boolean;
   token_count: number;
-  project_grants: ProjectGrant[];
-  denied_project_ids: number[];
 };
 
 export type RoleByProject = Record<number, number | null>;
 
-export function buildRoleByProject(
-  member: Pick<OrgMember, "membership_type" | "role_id" | "project_grants" | "denied_project_ids">,
-  orgProjects: { id: number }[],
-): RoleByProject {
-  const map: RoleByProject = {};
-  if (member.membership_type === "full") {
-    orgProjects.forEach((project) => { map[project.id] = member.role_id; });
-  }
-  member.project_grants.forEach((grant) => { map[grant.project_id] = grant.role_id; });
-  member.denied_project_ids.forEach((projectId) => { map[projectId] = null; });
-  return map;
+export function assignmentOptions(roles: RoleOption[], targets: RoleChoices[]) {
+  return roles.map(({ id, name }) => ({
+    value: String(id), label: name, disabled: !targets.length || targets.some((target) => !target.role_ids.includes(id)),
+  }));
 }
-
-// Platform role ids. Reader/Writer/Maintainer/Owner are the roles an org admin
-// assigns; API_Importer is intentionally omitted from the management UI.
-export const ROLE_OPTIONS = [
-  { id: 5, name: "Reader" },
-  { id: 2, name: "Writer" },
-  { id: 3, name: "Maintainer" },
-  { id: 4, name: "Owner" },
-] as const;
 
 export type InvitePayload = {
   email: string;
@@ -61,18 +50,9 @@ export type InvitePayload = {
   project_grants?: { project_id: number; role_id: number }[];
 };
 
-// "existing_user_added_no_email": the email already belongs to an active user
-// elsewhere on the platform — they're added to this org with their existing
-// credentials, no email is sent. Callers must not show a generic "invitation
-// sent" success message for this outcome.
-export type InviteStatus = "invited" | "existing_user_added_no_email";
-
-export type InviteResult = {
-  user_id: number;
-  username: string;
-  email: string;
-  invite_status: InviteStatus;
-};
+export type InviteResult =
+  | { outcome: "invited"; invitation_id: number; email: string }
+  | { outcome: "added"; user_id: number; email: string };
 
 const membersKey = (orgId: number) => ["org-members", orgId];
 
@@ -80,11 +60,21 @@ export function useOrgMembers(orgId?: number) {
   return useQuery({
     queryKey: membersKey(orgId ?? 0),
     enabled: !!orgId,
-    queryFn: async () => {
-      const payload = await fetchJson<OrgMember[] | { results?: OrgMember[] }>(
-        getRoute("org_members_url", { org_id: orgId! }),
-      );
-      return normalizeList(payload);
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    queryFn: () => fetchJson<OrgMember[]>(getRoute("org_members_url", { org_id: orgId! })),
+  });
+}
+
+export function useMembershipOptions(orgId: number, userId?: number) {
+  return useQuery({
+    queryKey: [...membersKey(orgId), "options", userId],
+    enabled: orgId > 0,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    queryFn: () => {
+      const url = getRoute("org_member_options_url", { org_id: orgId });
+      return fetchJson<MembershipOptions>(userId === undefined ? url : url + "?user_id=" + userId);
     },
   });
 }
@@ -100,24 +90,31 @@ function useMembersMutation<TVars, TResult = unknown>(
   });
 }
 
-export function useInviteMember(orgId: number) {
-  return useMembersMutation<InvitePayload, InviteResult>(orgId, (payload) =>
-    fetchJson<InviteResult>(getRoute("org_members_url", { org_id: orgId }), {
+export function useAddUser(orgId: number, platformUrl?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: InvitePayload) => fetchJson<InviteResult>(platformUrl || getRoute("org_members_url", { org_id: orgId }), {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+    onSuccess: (result) => queryClient.invalidateQueries({
+      queryKey: result.outcome === "added" ? membersKey(orgId) : ["invitations"],
+    }),
+  });
+}
+
+export function useAssignMember(orgId: number, userId: number) {
+  return useMembersMutation<Omit<InvitePayload, "email">>(orgId, (payload) =>
+    fetchJson(getRoute("org_member_detail_url", { org_id: orgId, user_id: userId }), {
+      method: "POST", body: JSON.stringify(payload),
     }),
   );
 }
 
-// The backend distinguishes a real invite from silently adding an
-// already-active user with no email sent — callers must not show the same
-// generic "success" message for both, or a no-email add reads as if an
-// invite email went out when it didn't.
 export function inviteResultMessage(result: InviteResult): string {
-  if (result.invite_status === "existing_user_added_no_email") {
-    return `${result.email} already has an account and was added with their existing credentials — no email was sent.`;
-  }
-  return "Invitation sent.";
+  return result.outcome === "added"
+    ? `${result.email} already has an account. Access granted immediately. No email was sent.`
+    : `Invitation created for ${result.email}. Check delivery in Invitations.`;
 }
 
 export function useChangeMemberRole(orgId: number) {

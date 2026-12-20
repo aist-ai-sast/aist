@@ -15,23 +15,31 @@ afterEach(() => {
 
 const mockPerms = (over: Partial<ReturnType<typeof usePermissions>>) => {
   (usePermissions as ReturnType<typeof vi.fn>).mockReturnValue({
-    canWrite: false,
-    canOperateProject: false,
-    canComment: false,
-    canEnable: false,
-    canManageAccess: false,
+    actions: [],
     isLoading: false,
     ...over,
   });
 };
 
-describe("PermissionGate manage_access", () => {
+describe("PermissionGate", () => {
+  it("keeps edits scoped to one of two projects even for an organization manager", () => {
+    mockPerms({ actions: ["org_manage"] });
+    render(<>
+      <PermissionGate action="finding_edit" projectActions={["finding_edit"]}>Edit Payments</PermissionGate>
+      <PermissionGate action="finding_edit" projectActions={[]}>Edit Reporting</PermissionGate>
+      <PermissionGate action="finding_edit">Edit unresolved project</PermissionGate>
+    </>);
+    expect(screen.getByText("Edit Payments")).toBeTruthy();
+    expect(screen.queryByText("Edit Reporting")).toBeNull();
+    expect(screen.queryByText("Edit unresolved project")).toBeNull();
+  });
+
   beforeEach(() => vi.clearAllMocks());
 
   it("hides children from a user who cannot manage access (e.g. Reader)", () => {
-    mockPerms({ canManageAccess: false });
+    mockPerms({ actions: [] });
     render(
-      <PermissionGate action="manage_access">
+      <PermissionGate action="org_manage">
         <button>Manage members</button>
       </PermissionGate>,
     );
@@ -39,9 +47,9 @@ describe("PermissionGate manage_access", () => {
   });
 
   it("shows children to a manager (Owner/Maintainer/superuser)", () => {
-    mockPerms({ canManageAccess: true });
+    mockPerms({ actions: ["org_manage"] });
     render(
-      <PermissionGate action="manage_access">
+      <PermissionGate action="org_manage">
         <button>Manage members</button>
       </PermissionGate>,
     );
@@ -51,7 +59,7 @@ describe("PermissionGate manage_access", () => {
   it("renders loadingFallback while permissions load", () => {
     mockPerms({ isLoading: true });
     render(
-      <PermissionGate action="manage_access" loadingFallback={<span>loading</span>}>
+      <PermissionGate action="org_manage" loadingFallback={<span>loading</span>}>
         <button>Manage members</button>
       </PermissionGate>,
     );
@@ -62,9 +70,9 @@ describe("PermissionGate manage_access", () => {
 
 describe("server-rendered resource decisions", () => {
   it("withholds a command denied for this project without requiring portal auth context", () => {
-    const { rerender } = render(<PermissionGate action="operate_project" decision={false}><button>Cancel work</button></PermissionGate>);
+    const { rerender } = render(<PermissionGate action="project_operate" decision={false}><button>Cancel work</button></PermissionGate>);
     expect(screen.queryByRole("button", { name: "Cancel work" })).toBeNull();
-    rerender(<PermissionGate action="operate_project" decision={true}><button>Cancel work</button></PermissionGate>);
+    rerender(<PermissionGate action="project_operate" decision={true}><button>Cancel work</button></PermissionGate>);
     expect(screen.getByRole("button", { name: "Cancel work" })).toBeTruthy();
   });
 });

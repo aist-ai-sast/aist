@@ -60,7 +60,7 @@ function RiskAcceptBanner({ enabled }: { enabled: boolean }) {
         <path d="M12 3 5 6v6c0 4.2 2.8 8.1 7 9 4.2-.9 7-4.8 7-9V6l-7-3Z" />
         <path d="M12 8v4M12 16h.01" />
       </svg>
-      Full risk acceptance is not enabled for this product. Contact your product owner to enable it.
+      Full risk acceptance is not enabled for every selected product. Check your selection.
     </div>
   );
 }
