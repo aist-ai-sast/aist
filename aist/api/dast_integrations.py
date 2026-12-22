@@ -12,11 +12,11 @@ from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 
 from aist.api.common import VpnLinkField
 from aist.api.org_integrations import OrgIntegrationSerializer
 from aist.api.schema import AISTApiTag
+from aist.api.throttling import SharedScopedRateThrottle
 from aist.authz import Action, AISTAPIView, Audience, ResourcePolicy
 from aist.execution.observability import AuditContext, audit_event
 from aist.integrations.dast_config import DastConfigError, DastOnboardingBundle
@@ -146,7 +146,7 @@ class OrganizationDastIntegrationImportAPI(AISTAPIView):
     def get_throttles(self):
         if self.request.method in SAFE_METHODS:
             return []
-        return [ScopedRateThrottle()]
+        return [SharedScopedRateThrottle()]
 
     authz = ResourcePolicy(
         resource=Organization,
@@ -238,7 +238,7 @@ class DastIntegrationOnboardingDetailAPI(AISTAPIView):
     def get_throttles(self):
         if self.request.method in SAFE_METHODS:
             return []
-        return [ScopedRateThrottle()]
+        return [SharedScopedRateThrottle()]
 
     authz = _PLATFORM_DAST_INTEGRATION_POLICY
     serializer_class = DastIntegrationOnboardingSerializer

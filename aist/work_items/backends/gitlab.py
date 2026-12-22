@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import gitlab
 import gitlab.exceptions
+import requests
 
 from aist.models import WorkItemStatusCategory
 from aist.work_items.backends.base import RemoteIssueInfo, WorkItemBackend, WorkItemSyncError
@@ -15,8 +16,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("aist.work_items")
 
+# GitLab refusals and transport failures, including a request the outbound policy refuses.
+_GITLAB_FAILURES = (gitlab.exceptions.GitlabError, requests.RequestException)
+
 # GitLab issue state → our category
-_STATE_TO_CATEGORY: dict[str, str] = {
+_STATE_TO_CATEGORY: dict[str, WorkItemStatusCategory] = {
     "opened": WorkItemStatusCategory.OPEN,
     "closed": WorkItemStatusCategory.DONE,
 }
@@ -40,14 +44,18 @@ class GitlabIssuesBackend(WorkItemBackend):
       (leave blank for gitlab.com)
     """
 
+    def connection_url(self) -> str:
+        return super().connection_url() or "https://gitlab.com"
+
     def _build_client(self):
-        url = (self.provider.base_url or "").rstrip("/") or "https://gitlab.com"
         token = (self.provider.api_token or "").strip()
         if not token:
             msg = "WorkItemProvider.api_token must be set for GITLAB providers"
             raise WorkItemSyncError(msg)
 
-        return gitlab.Gitlab(url, private_token=token, session=self._make_proxied_session())
+        return gitlab.Gitlab(
+            self.connection_url(), private_token=token, session=self._make_proxied_session(), keep_base_url=True,
+        )
 
     def _get_project(self, gl):
         cfg = self.provider.provider_config or {}
@@ -57,9 +65,10 @@ class GitlabIssuesBackend(WorkItemBackend):
             raise WorkItemSyncError(msg)
         try:
             return gl.projects.get(project_id)
-        except gitlab.exceptions.GitlabGetError as exc:
-            msg = f"GitLab project '{project_id}' not found: {exc}"
-            raise WorkItemSyncError(msg) from exc
+        except _GITLAB_FAILURES as exc:
+            logger.warning("GitLab project %s lookup failed (provider %s): %s", project_id, self.provider.pk, exc)
+            msg = f"GitLab project '{project_id}' not found"
+            raise WorkItemSyncError.for_status(msg, getattr(exc, "response_code", None)) from exc
 
     def validate_credentials(self) -> bool:
         try:
@@ -79,9 +88,10 @@ class GitlabIssuesBackend(WorkItemBackend):
             # issue IID is the project-scoped number
             issue_iid = int(issue_id.lstrip("#"))
             issue = project.issues.get(issue_iid)
-        except (ValueError, gitlab.exceptions.GitlabGetError) as exc:
-            msg = f"GitLab issue '{issue_id}' not found: {exc}"
-            raise WorkItemSyncError(msg) from exc
+        except (ValueError, *_GITLAB_FAILURES) as exc:
+            logger.warning("GitLab issue %s lookup failed (provider %s): %s", issue_id, self.provider.pk, exc)
+            msg = f"GitLab issue '{issue_id}' not found"
+            raise WorkItemSyncError.for_status(msg, getattr(exc, "response_code", None)) from exc
 
         state: str = issue.state
         # GitLab marks closed issues; check `closed_as` (available in newer versions)

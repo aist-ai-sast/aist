@@ -14,7 +14,11 @@ from django.utils import timezone
 from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product, Product_Type, Product_Type_Member, Role, SLA_Configuration
 
-from aist.api.report_import import PipelineImportRequestSerializer, PipelineImportValidateRequestSerializer
+from aist.api.report_import import (
+    PipelineImportAPI,
+    PipelineImportRequestSerializer,
+    PipelineImportValidateRequestSerializer,
+)
 from aist.models import (
     AISTProject,
     DastProjectBinding,
@@ -107,7 +111,8 @@ class ReportImportSerializerTestCase(TestCase):
         )
 
     def serializer_context(self) -> dict:
-        return {"request": SimpleNamespace(user=self.user)}
+        # The views pass their declared write action; preview and import declare the same one.
+        return {"request": SimpleNamespace(user=self.user), "action": PipelineImportAPI.authz.write}
 
 
 class PipelineImportValidateRequestSerializerTests(ReportImportSerializerTestCase):

@@ -76,18 +76,48 @@ class InvitationTests(OrgMembersApiBase):
         self.assertEqual(self.owner.post(self.list_url, data, format="json").status_code, 204)
         self.assertEqual(self.client.post(self.entry, {**self.password, "token": token}).status_code, 403)
 
-    def test_automatic_revocation_does_not_identify_a_member_of_another_organization(self):
+    def test_a_second_organization_invitation_stays_open_for_the_new_account(self):
         self.invite()
         token = self.link()
         other = self._client(self.owner_b)
         self.invite(client=other, organization=self.org_b)
+        other_token = self.link()
         self.assertContains(self.client.post(self.entry, {"token": token, **self.password}), "Your account is ready")
         user = User.objects.get(email=self.address)
-        row = other.get(reverse("aist_api:org_invitations", args=[self.org_b.pk])).json()["results"][0]
-        self.assertEqual(row["status"], "revoked")
-        self.assertEqual(row["decided_by"], "")
-        self.assertIsNone(Invitation.objects.get(organization=self.org_b).decided_by_id)
         self.assertEqual(self.owner.get(self.list_url).json()["results"][0]["decided_by"], user.username)
+        self.assertEqual(Invitation.objects.get(organization=self.org_b).status, Invitation.Status.PENDING)
+
+        signed_out = Client().post(self.entry, {"token": other_token})
+        self.assertContains(signed_out, "Sign in to accept")
+        self.client.force_login(user)
+        self.assertContains(self.client.post(self.entry, {"token": other_token, "decision": "join"}), "You joined Org B")
+        self.assertTrue(Product_Type_Member.objects.filter(product_type=self.pt_b, user=user).exists())
+
+    def test_an_account_without_an_email_is_asked_to_sign_out(self):
+        self.invite("addressee@example.test")
+        token = self.link()
+        nameless = User.objects.create_user("nameless-account", "")
+        self.client.force_login(nameless)
+
+        response = self.client.post(self.entry, {"token": token, "decision": "join"})
+
+        self.assertContains(response, "Sign out and continue")
+
+    def test_the_invitee_may_decline_and_another_account_is_asked_to_sign_out(self):
+        self.invite(self.owner_b.email)
+        token = self.link()
+        self.client.force_login(self.reader_a)
+        other = self.client.post(self.entry, {"token": token, "decision": "join"})
+        self.assertContains(other, "Sign out and continue")
+        self.assertFalse(Product_Type_Member.objects.filter(product_type=self.pt_a, user=self.owner_b).exists())
+
+        signed_out = self.client.post(self.entry, {"token": token, "decision": "sign_out"})
+        self.assertContains(signed_out, "Sign in to accept")
+        self.client.force_login(self.owner_b)
+        self.assertContains(self.client.post(self.entry, {"token": token, "decision": "decline"}), "Invitation declined")
+        self.assertEqual(Invitation.objects.get(email=self.owner_b.email).status, Invitation.Status.DECLINED)
+        self.assertContains(self.client.post(self.entry, {"token": token}), "unavailable", status_code=403)
+        self.assertFalse(Product_Type_Member.objects.filter(product_type=self.pt_a, user=self.owner_b).exists())
 
     def test_lost_authority_and_expiry_do_not_grant_access(self):
         record = self.invite()
@@ -114,7 +144,7 @@ class InvitationTests(OrgMembersApiBase):
         self.assertEqual(self.client.get(self.list_url).json()["count"], 0)
         self.assertEqual(self.client.get(reverse("admin_invitation_data")).json()["count"], 1)
         data = {"token": self.link(), **self.password}
-        self.assertContains(self.client.post(self.entry, data), "private window", status_code=403)
+        self.assertContains(self.client.post(self.entry, data), "Sign out and continue")
         self.assertContains(Client().post(self.entry, data), "Your account is ready")
         self.assertTrue(User.objects.get(email=self.address).is_superuser)
 

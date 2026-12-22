@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from dojo.models import SEVERITIES, Finding
 from encrypted_model_fields.fields import EncryptedCharField
 
-from aist.models.organizations import Organization, vpn_link_violations
+from aist.models.organizations import Organization, bind_connection, vpn_link_violations
 
 
 class WorkItemProviderType(models.TextChoices):
@@ -19,6 +21,19 @@ class WorkItemProviderType(models.TextChoices):
     LINEAR = "LINEAR", "Linear"
     AZURE_DEVOPS = "AZURE_DEVOPS", "Azure DevOps"
     GENERIC = "GENERIC", "Generic (URL only)"
+
+
+class WorkItemProviderQuerySet(models.QuerySet):
+
+    def for_url(self, url: str) -> WorkItemProvider | None:
+        """The first provider of this queryset whose address has the host of ``url``, or None."""
+        host = (urlsplit(url or "").hostname or "").lower()
+        if not host:
+            return None
+        for provider in self.exclude(base_url=""):
+            if (urlsplit(provider.base_url).hostname or "").lower() == host:
+                return provider
+        return None
 
 
 class WorkItemProvider(models.Model):
@@ -67,6 +82,8 @@ class WorkItemProvider(models.Model):
     created = models.DateTimeField(auto_now_add=True)
     updated = models.DateTimeField(auto_now=True)
 
+    objects = WorkItemProviderQuerySet.as_manager()
+
     class Meta:
         unique_together = [("organization", "name")]
         ordering = ["organization", "name"]
@@ -81,6 +98,23 @@ class WorkItemProvider(models.Model):
         violations = vpn_link_violations(self.vpn_integration, organization_id=self.organization_id)
         if violations:
             raise ValidationError({"vpn_integration": violations[0].label})
+
+    def apply_connection(self, base_url: object, token: str | None, *, vpn_integration_id: int | None) -> None:
+        """
+        Take ``base_url``, ``token`` and the VPN route as this provider's connection; see :func:`bind_connection`.
+
+        Moving the stored token to another address or route needs the token again. Raises
+        IntegrationDestinationError for an address that is not text or names a refused destination.
+        """
+        self.api_token = bind_connection(
+            previous={"base_url": self.base_url, "vpn_integration": self.vpn_integration_id},
+            new={"base_url": base_url, "vpn_integration": vpn_integration_id},
+            addresses=("base_url",),
+            stored_secret=self.api_token or "",
+            new_secret=token,
+        )
+        self.base_url = (base_url or "").strip()
+        self.vpn_integration_id = vpn_integration_id
 
 
 class TicketCreationSettings(models.Model):

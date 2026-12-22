@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from django.contrib.auth.decorators import login_required
-from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
@@ -13,10 +13,17 @@ from aist.services.pipeline_logs import (
     pipeline_logs_download_response,
     pipeline_logs_full_response,
     pipeline_logs_progressive_response,
-    stream_logs_sse_redis_response,
     stream_logs_sse_response,
 )
-from aist.views._common import ERR_PIPELINE_NOT_FOUND
+from aist.utils.http import request_still_authorized
+
+
+def _still_views(request: HttpRequest, pipeline_id):
+    """While the stream is open: the session is live and the account may still view the pipeline."""
+    return request_still_authorized(
+        request,
+        lambda user: get_authorized_aist_pipelines(Permissions.Product_View, user=user).filter(id=pipeline_id).exists(),
+    )
 
 
 @login_required
@@ -95,21 +102,4 @@ def stream_logs_sse(request, pipeline_id: str):
         id=pipeline_id,
     )
 
-    return stream_logs_sse_response(pipeline)
-
-
-@csrf_exempt
-@login_required
-@require_http_methods(["GET"])
-def stream_logs_sse_redis_based(request: HttpRequest, pipeline_id: str) -> HttpResponse:
-    """
-    SSE endpoint for pipeline logs.
-    1) Replays last N lines from Redis Stream for quick backlog.
-    2) Subscribes to Redis Pub/Sub and streams new lines immediately.
-    """
-    pipeline = get_authorized_aist_pipelines(Permissions.Product_View, user=request.user).only("id").filter(
-        id=pipeline_id,
-    ).first()
-    if not pipeline:
-        raise Http404(ERR_PIPELINE_NOT_FOUND)
-    return stream_logs_sse_redis_response(pipeline)
+    return stream_logs_sse_response(pipeline, still_authorized=_still_views(request, pipeline.id))

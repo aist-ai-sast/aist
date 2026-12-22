@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.db import IntegrityError, transaction
 from django.test import Client
 from django.urls import reverse
@@ -20,20 +20,22 @@ from dojo.models import (
 )
 from rest_framework.test import APIClient
 
-from aist.models import Organization
+from aist.models import AISTApiToken, ApiTokenScope, Organization
 from aist.test.project_fixtures import create_project
 from aist.test.test_api import AISTApiBase
+from aist.utils.cache import QUEUE_CACHE_ALIAS
 
 
 class AISTAccountAPITests(AISTApiBase):
     def setUp(self):
         super().setUp()
         # This class alone makes a dozen+ real POSTs to auth_login, which is
-        # rate-limited by ScopedRateThrottle (aist_auth_login, 10/min default).
-        # The throttle cache persists across test methods within the same
-        # run, so without clearing it here, later tests intermittently see a
+        # rate-limited (aist_auth_login, 10/min default) in the shared cache.
+        # The counters persist across test methods within the same run, so
+        # without clearing them here, later tests intermittently see a
         # spurious 429 instead of the status they're actually asserting on.
         cache.clear()
+        caches[QUEUE_CACHE_ALIAS].clear()
 
     def test_auth_login_rejects_invalid_credentials(self):
         client = Client(enforce_csrf_checks=True)
@@ -412,11 +414,51 @@ class AISTAccountAPITests(AISTApiBase):
         response = self.client.post(reverse("aist_api:auth_logout"), format="json")
         self.assertEqual(response.status_code, 204)
 
-    @patch("aist.api.account.remove_all_sessions")
-    def test_auth_logout_all_uses_single_session_mechanism(self, remove_all_sessions):
-        response = self.client.post(reverse("aist_api:auth_logout_all"), format="json")
+    def test_logout_all_ends_every_session_and_revokes_every_api_token(self):
+        organization = Organization.objects.create(
+            name="Logout-all org", product_type=Product_Type.objects.create(name="Logout-all PT"),
+        )
+        _token, raw = AISTApiToken.issue(
+            user=self.user, organization=organization, name="ci", scope=ApiTokenScope.READ_ONLY,
+        )
+        other_device = Client()
+        other_device.force_login(self.user)
+        token_client = APIClient()
+        token_client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(token_client.get(reverse("aist_api:me")).status_code, 200)
+        this_device = Client()
+        this_device.force_login(self.user)
+
+        response = this_device.post(reverse("aist_api:auth_logout_all"))
+
         self.assertEqual(response.status_code, 204)
-        remove_all_sessions.assert_called_once()
+        self.assertIn(other_device.get(reverse("aist_api:me")).status_code, {401, 403})
+        self.assertIn(token_client.get(reverse("aist_api:me")).status_code, {401, 403})
+
+    def test_changing_the_password_revokes_api_tokens_and_keeps_only_this_session(self):
+        organization = Organization.objects.create(
+            name="Change-password org", product_type=Product_Type.objects.create(name="Change-password PT"),
+        )
+        _token, raw = AISTApiToken.issue(
+            user=self.user, organization=organization, name="minted", scope=ApiTokenScope.READ_WRITE,
+        )
+        token_client = APIClient()
+        token_client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+        other_device = Client()
+        other_device.force_login(self.user)
+        this_device = Client()
+        this_device.force_login(self.user)
+
+        response = this_device.post(
+            reverse("aist_api:me_change_password"),
+            data={"current_password": "pass", "new_password": "N3w!Passphrase-2026", "new_password_confirm": "N3w!Passphrase-2026"},
+            content_type="application/json",
+        )
+
+        self.assertIn(response.status_code, {200, 204}, response.content[:300])
+        self.assertIn(token_client.get(reverse("aist_api:me")).status_code, {401, 403})
+        self.assertIn(other_device.get(reverse("aist_api:me")).status_code, {401, 403})
+        self.assertEqual(this_device.get(reverse("aist_api:me")).status_code, 200)
 
     def test_login_rotates_csrf_token(self):
         # Django's login() calls rotate_token(), which changes the CSRF cookie.

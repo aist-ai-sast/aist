@@ -453,12 +453,8 @@ export const ORG_INTEGRATION_DESCRIPTORS: {
       <VpnCredentialFields
         vpnSecret={form.vpn_secret}
         status={editing?.vpn_secret}
-        config={form.config}
         onChange={(key, value) =>
           setForm((prev) => ({ ...prev, vpn_secret: { ...prev.vpn_secret, [key]: value } }))
-        }
-        onConfigChange={(key, value) =>
-          setForm((prev) => ({ ...prev, config: { ...prev.config, [key]: value } }))
         }
       />
     ),

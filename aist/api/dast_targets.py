@@ -4,9 +4,9 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 
 from aist.api.schema import AISTApiTag
+from aist.api.throttling import SharedScopedRateThrottle
 from aist.authz import Action, AISTAPIView, Audience, ResourcePolicy
 from aist.execution.observability import AuditContext, audit_event
 from aist.integrations.dast_capability_sync import schedule_dast_capability_sync
@@ -153,7 +153,7 @@ class DastIntegrationCapabilitySyncAPI(AISTAPIView):
     # Synchronizing pulls the catalog from the tenant-supplied gateway URL, so this is an
     # outbound call an operator can trigger on demand. Same bound as the other probe endpoints.
     throttle_scope = "aist_dast_gateway_probe"
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SharedScopedRateThrottle]
 
     authz = ResourcePolicy(
         resource=OrgIntegration,

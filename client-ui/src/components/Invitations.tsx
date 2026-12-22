@@ -11,7 +11,7 @@ import SelectField from "./SelectField";
 
 type Invitation = {
   id: number; allowed_actions: ("resend" | "revoke")[]; revision: number; email: string; invited_by: string; created: string; expires_at: string;
-  access: string; scope: string; status: "pending" | "expired" | "accepted" | "revoked"; delivery: "queued" | "sent" | "failed"; decided_by: string; decided_at: string | null;
+  access: string; scope: string; status: "pending" | "expired" | "accepted" | "revoked" | "declined"; delivery: "queued" | "sent" | "failed"; decided_by: string; decided_at: string | null;
   project_grants: { project_id: number; role_id: number; role_name: string; name: string }[];
 };
 type Result = { results: Invitation[]; count: number; page: number };
@@ -53,7 +53,7 @@ export default function Invitations(props: { orgId: number } | { listUrl: string
     <Space wrap>
       <Input aria-label="Search email" prefix={<SearchOutlined />} placeholder="Search email" allowClear
         value={filters.q} onChange={(event) => update({ q: event.target.value })} />
-      {select("status", ["pending", "accepted", "expired", "revoked"], "All statuses")}
+      {select("status", ["pending", "accepted", "expired", "revoked", "declined"], "All statuses")}
       {admin && select("scope", ["organization", "platform"], "All scopes")}
     </Space>
     {(list.isError || change.isError) && <Alert type="error" showIcon role="alert" message={toUserMessage(list.error || change.error)}

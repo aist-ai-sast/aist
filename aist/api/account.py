@@ -16,10 +16,10 @@ from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
-from single_session.signals import remove_all_sessions
 
 from aist.api.schema import AISTApiTag
+from aist.api.throttling import SharedScopedRateThrottle
+from aist.authentication import SESSION_ONLY_AUTHENTICATION
 from aist.authz import PUBLIC, AISTAPIView, manageable_integration_types
 from aist.authz.accounts import (
     account_actions,
@@ -29,6 +29,7 @@ from aist.authz.accounts import (
 )
 from aist.authz.permissions import is_administrator
 from aist.authz.policy import ResourceActions
+from aist.members.accounts import end_credentials
 from aist.queries import organization_memberships
 
 User = get_user_model()
@@ -151,6 +152,7 @@ class AISTChangePasswordSerializer(serializers.Serializer):
         form: PasswordChangeForm = self.context["password_form"]
         user = form.save()
         update_session_auth_hash(request, user)
+        end_credentials(user, keep_session_key=request.session.session_key)
         return user
 
 
@@ -194,6 +196,8 @@ class AISTSetPasswordSerializer(serializers.Serializer):
     def save(self, **kwargs):
         user = self.context["target_user"]
         self.context["set_password_form"].save()
+        # A password set from a reset link replaces whatever was possibly compromised.
+        end_credentials(user)
         # The user has now set their own password; clear any forced-reset flag.
         contact_info, _ = UserContactInfo.objects.get_or_create(user=user)
         if contact_info.force_password_reset:
@@ -234,7 +238,8 @@ class AISTMeAPI(AISTAPIView):
 
 class AISTMeChangePasswordAPI(AISTAPIView):
     authz = PUBLIC
-    throttle_classes = [ScopedRateThrottle]
+    authentication_classes = SESSION_ONLY_AUTHENTICATION
+    throttle_classes = [SharedScopedRateThrottle]
     throttle_scope = "aist_change_password"
 
     @extend_schema(
@@ -255,7 +260,8 @@ class AISTMeChangePasswordAPI(AISTAPIView):
 class AISTAuthLoginAPI(AISTAPIView):
     authz = PUBLIC
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    authentication_classes = SESSION_ONLY_AUTHENTICATION
+    throttle_classes = [SharedScopedRateThrottle]
     throttle_scope = "aist_auth_login"
 
     @extend_schema(
@@ -267,8 +273,9 @@ class AISTAuthLoginAPI(AISTAPIView):
     def post(self, request):
         serializer = AISTAuthLoginSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
+        # The Django request, so a lockout recorded during authentication reaches the lockout middleware.
         user = authenticate(
-            request=request,
+            request=request._request,
             username=serializer.validated_data["username"],
             password=serializer.validated_data["password"],
         )
@@ -287,7 +294,8 @@ class AISTSetPasswordAPI(AISTAPIView):
 
     authz = PUBLIC
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    authentication_classes = SESSION_ONLY_AUTHENTICATION
+    throttle_classes = [SharedScopedRateThrottle]
     throttle_scope = "aist_auth_set_password"
 
     @extend_schema(
@@ -306,6 +314,7 @@ class AISTSetPasswordAPI(AISTAPIView):
 
 class AISTAuthLogoutAPI(AISTAPIView):
     authz = PUBLIC
+    authentication_classes = SESSION_ONLY_AUTHENTICATION
 
     @extend_schema(
         tags=[AISTApiTag.AUTH.value],
@@ -322,17 +331,17 @@ class AISTAuthLogoutAPI(AISTAPIView):
 
 class AISTAuthLogoutAllAPI(AISTAPIView):
     authz = PUBLIC
+    authentication_classes = SESSION_ONLY_AUTHENTICATION
 
     @extend_schema(
         tags=[AISTApiTag.AUTH.value],
-        summary="Logout all sessions for current user",
+        summary="Logout all sessions and revoke all API tokens of the current user",
         request=None,
-        responses={204: OpenApiResponse(description="Logged out from all sessions")},
+        responses={204: OpenApiResponse(description="Logged out from all sessions; API tokens revoked")},
     )
     def post(self, request):
-        user = request.user
+        end_credentials(request.user)
         raw_request = getattr(request, "_request", request)
-        remove_all_sessions(sender=type(user), user=user, request=raw_request)
         if hasattr(raw_request, "session"):
             logout(raw_request)
         return Response(status=status.HTTP_204_NO_CONTENT)

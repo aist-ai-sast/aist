@@ -64,6 +64,7 @@ class LaunchParamsScmCredentialBase(TestCase):
             organization=self.organization,
             integration_type="GITLAB",
             name="Launch params GitLab",
+            config={"base_url": "https://gitlab.example.com"},
             secret=GITLAB_PAT,
         )
         self.repository = RepositoryInfo.objects.create(

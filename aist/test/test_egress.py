@@ -15,7 +15,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from aist.integrations import egress
-from aist.models import OrgIntegrationType, RepositoryInfo, ScmType
+from aist.models import OrgIntegration, OrgIntegrationType, RepositoryInfo, ScmGitlabBinding, ScmType
 from aist.tasks.egress import prewarm_egress, reap_egress
 from aist.test.source_version_fixtures import FakeScmHost
 
@@ -183,9 +183,16 @@ class RepositoryReadProxyTests(SimpleTestCase):
     """`RepositoryInfo.read_file` routes through the egress proxy only when given one."""
 
     def _repository(self):
-        return RepositoryInfo(
+        repository = RepositoryInfo(
             type=ScmType.GITLAB, repo_owner="acme", repo_name="widgets", base_url="https://gitlab.internal.example",
         )
+        repository.gitlab_binding = ScmGitlabBinding(
+            scm=repository,
+            org_integration=OrgIntegration(
+                integration_type=OrgIntegrationType.GITLAB, config={"base_url": "https://gitlab.internal.example"},
+            ),
+        )
+        return repository
 
     def test_passes_proxies_when_proxy_url_set(self):
         with FakeScmHost(body=b"data") as host:

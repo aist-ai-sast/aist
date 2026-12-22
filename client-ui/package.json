@@ -33,7 +33,7 @@
     "cmdk": "1.1.1",
     "date-fns": "2.30.0",
     "deep-chat": "2.5.1",
-    "dompurify": "3.0.11",
+    "dompurify": "3.5.2",
     "echarts": "^5.5.1",
     "echarts-for-react": "^3.0.2",
     "fast-json-patch": "3.1.1",

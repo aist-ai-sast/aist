@@ -12,12 +12,23 @@ const DEFAULT_MAX_RETRIES = 2;
 
 // The blob endpoint answers 502 with one of these codes when the SCM itself refused
 // or failed the fetch (as opposed to the file being absent, which is a 404).
-type ScmErrorCode = "scm_auth_failed" | "scm_unavailable";
+type ScmErrorCode = "scm_auth_failed" | "scm_unavailable" | "scm_source_unreadable" | "scm_destination_refused";
+
+const SCM_ERROR_CODES: readonly ScmErrorCode[] = [
+  "scm_auth_failed",
+  "scm_unavailable",
+  "scm_source_unreadable",
+  "scm_destination_refused",
+];
 
 const SCM_ERROR_MESSAGES: Record<ScmErrorCode, string> = {
   scm_auth_failed:
     "The repository rejected the organization's SCM integration token. Ask an organization admin to update it in the integration settings.",
   scm_unavailable: "The source repository is temporarily unavailable. Try again later.",
+  scm_source_unreadable:
+    "This repository is not connected to an SCM integration, so its files cannot be read. Ask an organization admin to bind it to an integration.",
+  scm_destination_refused:
+    "The SCM integration's address is not allowed for outbound requests. Ask an organization admin to check the integration settings.",
 };
 
 function scmErrorCode(error: unknown): ScmErrorCode | null {
@@ -32,7 +43,7 @@ function scmErrorCode(error: unknown): ScmErrorCode | null {
     }
   }
   const code = (payload as { code?: unknown } | null)?.code;
-  return code === "scm_auth_failed" || code === "scm_unavailable" ? code : null;
+  return SCM_ERROR_CODES.find((known) => known === code) ?? null;
 }
 
 type SnippetParams = {
@@ -56,7 +67,8 @@ export function useFileSnippet({ sourceFileLink, line, context = 3, enabled: ena
       if (isSourceWarmingError(error)) return failureCount < WARMING_MAX_RETRIES;
       // A rejected credential stays rejected until an admin rotates it; retrying only
       // repeats the failed authentication against the SCM.
-      if (scmErrorCode(error) === "scm_auth_failed") return false;
+      const code = scmErrorCode(error);
+      if (code !== null && code !== "scm_unavailable") return false;
       return failureCount < DEFAULT_MAX_RETRIES;
     },
     retryDelay: (_failureCount, error) =>

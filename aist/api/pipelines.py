@@ -44,13 +44,15 @@ from aist.services.pipeline_logs import (
     stream_logs_sse_response,
 )
 from aist.utils.export import export_ai_results_response
-from aist.utils.http import sse_response
+from aist.utils.http import request_still_authorized, sse_response
 from aist.utils.pipeline import (
     is_terminal_pipeline_status,
     stop_pipeline,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from django.http import StreamingHttpResponse
 
 logger = logging.getLogger(__name__)
@@ -516,6 +518,15 @@ class PipelineLogsDownloadAPI(AISTAPIView):
         return pipeline_logs_download_response(pipeline)
 
 
+def _still_reads(view: AISTAPIView, pipeline_id) -> Callable[[], bool]:
+    """While the view's stream is open: its credential is live and its read policy still admits the pipeline."""
+    def readable(user) -> bool:
+        return queryset_for_action(
+            resource=view.authz.resource, action=view.authz.read, user=user,
+        ).filter(id=pipeline_id).exists()
+    return request_still_authorized(view.request, readable)
+
+
 class PipelineLogsStreamAPI(AISTAPIView):
     authz = ResourcePolicy(resource=AISTPipeline, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
 
@@ -525,7 +536,7 @@ class PipelineLogsStreamAPI(AISTAPIView):
     )
     def get(self, request, pipeline_id: str):
         pipeline = self.resolve(id=pipeline_id)
-        return stream_logs_sse_response(pipeline)
+        return stream_logs_sse_response(pipeline, still_authorized=_still_reads(self, pipeline.id))
 
 
 class PipelineLogsStreamRedisAPI(AISTAPIView):
@@ -539,7 +550,7 @@ class PipelineLogsStreamRedisAPI(AISTAPIView):
         pipeline = self.authorized_queryset().only("id").filter(id=pipeline_id).first()
         if not pipeline:
             return Response({"detail": "Pipeline not found"}, status=status.HTTP_404_NOT_FOUND)
-        return stream_logs_sse_redis_response(pipeline)
+        return stream_logs_sse_redis_response(pipeline, still_authorized=_still_reads(self, pipeline.id))
 
 
 class PipelineStatusStreamAPI(AISTAPIView):

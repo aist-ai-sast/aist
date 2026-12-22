@@ -135,6 +135,9 @@ run_e2e_tests() {
   export NGINX_VERSION=${NGINX_VERSION:-alpine}
   export DD_DATABASE_USER=${DD_DATABASE_USER:-aist}
   export DD_DATABASE_PASSWORD=${DD_DATABASE_PASSWORD:-aist}
+  # The Compose files require these; a throwaway test stack gets random ones.
+  export DD_SECRET_KEY=${DD_SECRET_KEY:-$(openssl rand -hex 32)}
+  export DD_CREDENTIAL_AES_256_KEY=${DD_CREDENTIAL_AES_256_KEY:-$(openssl rand -hex 16)}
   export DD_TEST_DATABASE_NAME=${DD_TEST_DATABASE_NAME:-test_aist}
   export DD_TEST_DATABASE_URL=${DD_TEST_DATABASE_URL:-postgresql://$DD_DATABASE_USER:$DD_DATABASE_PASSWORD@postgres:5432/$DD_TEST_DATABASE_NAME}
   export DD_DATABASE_HOST_PORT=${DD_DATABASE_HOST_PORT:-55432}

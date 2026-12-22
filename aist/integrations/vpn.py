@@ -5,8 +5,6 @@ from __future__ import annotations
 import logging
 import re
 import shlex
-import shutil
-import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -161,44 +159,14 @@ def split_ovpn_pem_blocks(ovpn_content: str) -> tuple[str, dict[str, str]]:
 
 def probe_vpn(integration: OrgIntegration) -> tuple[bool, str]:
     """
-    Validate a VPN integration by pinging the VPN server endpoint.
+    Validate a VPN integration's stored profile: it must name a VPN server.
 
-    Uses config.ping_target if set; otherwise parses the 'remote' directive from
-    the .ovpn content.  Does NOT establish a VPN tunnel — this is a lightweight
-    reachability check only.
+    The probe sends nothing over the network: the tunnel is exercised by the operation that uses it,
+    and a server probe would tell the organization whether any address it names answers.
     """
     vpn_secret = getattr(integration, "vpn_secret", None)
     if not vpn_secret or not vpn_secret.ovpn_content:
         return False, "No VPN configuration stored. Upload an .ovpn file first."
-
-    config = integration.config or {}
-    ping_target = config.get("ping_target") or OvpnProfile.parse(vpn_secret.ovpn_content).remote_host
-    if not ping_target:
-        return False, (
-            "Cannot determine server address. "
-            "Set config.ping_target or add a 'remote <host>' directive in the .ovpn content."
-        )
-
-    try:
-        ping_bin = shutil.which("ping")
-        if ping_bin is None:
-            return False, "Ping binary is not available on the server."
-        result = subprocess.run(
-            [ping_bin, "-c", "1", "-W", "5", ping_target],
-            capture_output=True,
-            timeout=10,
-            check=False,
-        )
-        is_reachable = result.returncode == 0
-        detail = (
-            f"{ping_target} is reachable."
-            if is_reachable
-            else f"{ping_target} unreachable (ping returned {result.returncode})."
-        )
-    except subprocess.TimeoutExpired:
-        return False, f"Ping to {ping_target} timed out."
-    except Exception as exc:
-        logger.exception("VPN reachability check failed for %s", ping_target)
-        return False, f"Reachability check failed ({type(exc).__name__}) — see server logs."
-    else:
-        return is_reachable, detail
+    if not OvpnProfile.parse(vpn_secret.ovpn_content).remote_host:
+        return False, "The profile names no VPN server; add a 'remote <host>' directive."
+    return True, "The profile names a VPN server; the tunnel is tested when an operation uses it."

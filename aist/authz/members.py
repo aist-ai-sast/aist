@@ -172,14 +172,19 @@ class MembershipPolicy:
         return managed_projects(self.actor).filter(product__prod_type=self.organization.product_type_id)
 
     def membership_scope(self):
+        """The organization's members the actor manages; a platform administrator is never one of them."""
         scope = managed_organizations(self.actor).filter(pk=self.organization.pk)
-        return Product_Type_Member.objects.filter(product_type_id__in=scope.values("product_type_id"))
+        return Product_Type_Member.objects.filter(
+            product_type_id__in=scope.values("product_type_id"),
+        ).exclude(user__is_superuser=True)
 
     def members(self):
         org = self.organization
         owners = owned_organizations(self.actor)
         grants = Product_Member.objects.filter(product__prod_type=org.product_type_id, user_id=OuterRef("user_id"))
+        denials = ProjectAccessDenial.objects.filter(project__product__prod_type=org.product_type_id, user_id=OuterRef("user_id"))
         protected = grants.filter(role_id=Roles.Owner).exclude(product_id__in=owner_projects(self.actor).values("product_id"))
+        managed = self.projects()
         groups = Product_Type_Group.objects.filter(product_type=org.product_type_id, group__users=OuterRef("user_id"))
         others = Product_Type_Member.objects.filter(product_type=org.product_type_id, role_id=Roles.Owner).exclude(user_id=OuterRef("user_id"))
         return self.membership_scope().select_related(
@@ -191,7 +196,9 @@ class MembershipPolicy:
             other_owner=Exists(others),
             restricted=Exists(OrgMemberAccessScope.objects.filter(organization=org, user_id=OuterRef("user_id"), restricted=True)),
             has_grants=Exists(grants),
-            has_denials=Exists(ProjectAccessDenial.objects.filter(project__product__prod_type=org.product_type_id, user_id=OuterRef("user_id"))),
+            has_denials=Exists(denials),
+            unmanaged_grant=Exists(grants.exclude(product_id__in=managed.values("product_id"))),
+            unmanaged_denial=Exists(denials.exclude(project__in=managed)),
         )
 
     def allowed_actions(self, member):
@@ -243,6 +250,8 @@ class MembershipPolicy:
             return PermissionDenied("You cannot reset your own project access.")
         if not (member.restricted or member.has_grants or member.has_denials):
             return ValidationError("This member already has full access.")
+        if member.unmanaged_grant or member.unmanaged_denial:
+            return PermissionDenied("Only a member who manages every project with an override can reset this access.")
         return self._grant_removal_error(member)
 
     @staticmethod

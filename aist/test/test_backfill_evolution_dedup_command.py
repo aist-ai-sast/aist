@@ -110,7 +110,7 @@ class FetchFileLinesTests(_SourceVersionsBase):
             self.assertIsNone(_fetch_file_lines(pv.id, "../../acme/payroll/main/.env"))
         self.assertEqual(host.requests, [])
 
-    def test_public_github_repository_is_read_from_its_raw_url(self):
+    def test_public_github_repository_is_read_from_its_raw_content_host(self):
         pv = self._github_version()
 
         with FakeScmHost(body=SOURCE.encode()) as host:

@@ -14,7 +14,6 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import requests
 from django.conf import settings
-from requests.adapters import HTTPAdapter
 from rest_framework.exceptions import ValidationError
 from urllib3.util.retry import Retry
 
@@ -30,7 +29,7 @@ from aist.integrations.dast_endpoint_policy import (
     DastEndpointPolicy,
     DastEndpointPolicyError,
 )
-from aist.integrations.dast_http_adapter import PinnedGatewayAdapter
+from aist.integrations.dast_http_adapter import dast_gateway_adapter
 from aist.integrations.dast_queue_contract import GATEWAY_API_PREFIX, validate_onboarding_href, validate_relative_href
 from aist.integrations.dast_target_onboarding_contract import OnboardingMethod
 
@@ -180,7 +179,8 @@ class DastGatewayClient:
             respect_retry_after_header=True,
             raise_on_status=False,
         )
-        adapter = HTTPAdapter(max_retries=retry) if trusted_vpn else PinnedGatewayAdapter(endpoint, max_retries=retry)
+        adapter = dast_gateway_adapter(endpoint, trusted_vpn=trusted_vpn, max_retries=retry)
+        self._session.mount("http://", adapter)
         self._session.mount("https://", adapter)
 
     def ping(self) -> DastGatewayPing:

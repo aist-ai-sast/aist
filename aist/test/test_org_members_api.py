@@ -15,9 +15,9 @@ from urllib.parse import urlsplit
 
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.core.cache import cache
+from django.core.cache import caches
 from django.db import connections, transaction
-from django.test import TestCase, TransactionTestCase
+from django.test import Client, TestCase, TransactionTestCase
 from django.urls import reverse
 from dojo.authorization.roles_permissions import Permissions, Roles
 from dojo.models import (
@@ -45,6 +45,7 @@ from aist.models import (
 )
 from aist.queries import get_authorized_aist_products
 from aist.test.project_fixtures import grant_group_membership
+from aist.utils.cache import QUEUE_CACHE_ALIAS
 
 User = get_user_model()
 
@@ -220,34 +221,49 @@ class InviteTests(OrgMembersApiBase):
             response = self._client(self.owner_a).post(self._members_url(self.org_a), {
                 "email": "new@example.com", "role_id": Roles.Reader.value,
             }, format="json")
-        self.assertEqual(response.json()["outcome"], "invited")
+        self.assertIn("invitation_id", response.json())
         self.assertFalse(User.objects.filter(email="new@example.com").exists())
         self.assertEqual(Invitation.objects.get(email="new@example.com").delivery, "sent")
         user = self._activate(response)
         self.assertTrue(user.has_usable_password())
         self.assertTrue(Product_Type_Member.objects.filter(product_type=self.pt_a, user=user).exists())
 
-    def test_invite_existing_user_does_not_email_or_duplicate(self):
+    def test_an_existing_account_is_invited_and_joins_only_after_accepting(self):
         with self.captureOnCommitCallbacks(execute=True):
             resp = self._client(self.owner_a).post(
                 self._members_url(self.org_a),
                 {"email": self.owner_b.email, "role_id": Roles.Reader.value},
                 format="json",
             )
-        self.assertEqual(resp.json()["outcome"], "added")
-        self.assertEqual(
-            Product_Type_Member.objects.filter(product_type=self.pt_a, user=self.owner_b).count(), 1,
-        )
-        self.assertEqual(mail.outbox, [])
+        self.assertEqual(resp.status_code, 201)
+        self.assertIn("invitation_id", resp.json())
+        self.assertFalse(Product_Type_Member.objects.filter(product_type=self.pt_a, user=self.owner_b).exists())
+        token = urlsplit(invitation_link(mail.outbox[-1])).fragment
 
-    def test_removed_account_requires_admin_restore(self):
-        client = self._client(self.owner_a)
-        client.delete(self._member_url(self.org_a, self.reader_a))
-        response = client.post(self._members_url(self.org_a), {"email": self.reader_a.email, "role_id": Roles.Reader.value}, format="json")
+        self.client.force_login(self.owner_b)
+        self.assertContains(self.client.post(reverse("accept_invitation"), {"token": token}), "Join")
+        joined = self.client.post(reverse("accept_invitation"), {"token": token, "decision": "join"})
+
+        self.assertContains(joined, "You joined Org A")
+        member = Product_Type_Member.objects.get(product_type=self.pt_a, user=self.owner_b)
+        self.assertEqual(member.role_id, Roles.Reader.value)
+
+    def test_an_existing_member_of_the_organization_is_refused(self):
+        response = self._client(self.owner_a).post(
+            self._members_url(self.org_a), {"email": self.reader_a.email, "role_id": Roles.Reader.value}, format="json",
+        )
         self.assertEqual(response.status_code, 400)
-        self.reader_a.refresh_from_db()
-        self.assertFalse(self.reader_a.is_active)
         self.assertFalse(Invitation.objects.filter(email=self.reader_a.email).exists())
+
+    def test_removing_the_last_membership_keeps_the_account_active_and_reinvitable(self):
+        client = self._client(self.owner_a)
+        self.assertEqual(client.delete(self._member_url(self.org_a, self.reader_a)).status_code, 204)
+        self.reader_a.refresh_from_db()
+        self.assertTrue(self.reader_a.is_active)
+        self.assertFalse(Product_Type_Member.objects.filter(user=self.reader_a).exists())
+        response = client.post(self._members_url(self.org_a), {"email": self.reader_a.email, "role_id": Roles.Reader.value}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertIn("invitation_id", response.json())
 
     def test_removal_does_not_deactivate_orphaned_superuser(self):
         # Superuser access doesn't derive from org membership — losing their
@@ -336,7 +352,7 @@ class InviteTests(OrgMembersApiBase):
         self.assertEqual(resp.status_code, 400)
         self.assertFalse(Invitation.objects.exists())
 
-    def test_existing_account_result_only_discloses_new_membership(self):
+    def test_the_answer_does_not_reveal_whether_an_account_exists(self):
         never_seen_before = self._client(self.owner_a).post(
             self._members_url(self.org_a),
             {"email": "definitely-new@example.com", "role_id": Roles.Reader.value},
@@ -347,12 +363,62 @@ class InviteTests(OrgMembersApiBase):
             {"email": self.owner_b.email, "role_id": Roles.Reader.value},
             format="json",
         )
-        self.assertEqual(set(never_seen_before.json()), {"outcome", "email", "invitation_id"})
-        self.assertEqual(set(already_exists_elsewhere.json()), {"outcome", "email", "user_id"})
-        self.assertTrue(Product_Type_Member.objects.filter(product_type=self.pt_a, user=self.owner_b).exists())
+        self.assertEqual((never_seen_before.status_code, already_exists_elsewhere.status_code), (201, 201))
+        for response in (never_seen_before, already_exists_elsewhere):
+            self.assertEqual(set(response.json()), {"email", "invitation_id"})
+            self.assertIn("invitation_id", response.json())
+        self.assertFalse(Product_Type_Member.objects.filter(product_type=self.pt_a, user=self.owner_b).exists())
+
+    def test_a_platform_administrator_never_becomes_an_organization_member(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            invited = self._client(self.owner_a).post(
+                self._members_url(self.org_a), {"email": self.superuser.email, "role_id": Roles.Reader.value}, format="json",
+            )
+        self.assertEqual(invited.status_code, 201)
+        token = urlsplit(invitation_link(mail.outbox[-1])).fragment
+
+        assigned = self._client(self.superuser).post(
+            self._member_url(self.org_a, self.superuser), {"role_id": Roles.Reader.value}, format="json",
+        )
+        self.client.force_login(self.superuser)
+        joined = self.client.post(reverse("accept_invitation"), {"token": token, "decision": "join"})
+
+        self.assertEqual(assigned.status_code, 400)
+        self.assertContains(joined, "platform administrator cannot be an organization member", status_code=409)
+        self.assertFalse(Product_Type_Member.objects.filter(user=self.superuser).exists())
+
+    def test_promoting_a_member_to_platform_administrator_ends_their_memberships(self):
+        Product_Member.objects.create(product=self.proj_a1.product, user=self.reader_a, role=self.role_writer)
+        admin_client = Client()
+        admin_client.force_login(self.superuser)
+        url = reverse("view_user", args=[self.reader_a.pk])
+
+        admin_client.post(url, profile_data(admin_client.get(url), self.reader_a, is_superuser="on"))
+
+        self.reader_a.refresh_from_db()
+        self.assertTrue(self.reader_a.is_superuser)
+        self.assertFalse(Product_Type_Member.objects.filter(user=self.reader_a).exists())
+        self.assertFalse(Product_Member.objects.filter(user=self.reader_a).exists())
+        listed = self._client(self.owner_a).get(self._members_url(self.org_a)).json()
+        self.assertNotIn(self.reader_a.pk, [row["user_id"] for row in listed])
+
+    def test_a_platform_administrator_left_with_a_membership_is_not_an_organization_member(self):
+        Product_Type_Member.objects.create(product_type=self.pt_a, user=self.superuser, role=self.role_reader)
+
+        listed = self._client(self.owner_a).get(self._members_url(self.org_a)).json()
+        changed = self._client(self.owner_a).patch(
+            self._member_url(self.org_a, self.superuser), {"role_id": Roles.Owner.value}, format="json",
+        )
+
+        self.assertNotIn(self.superuser.pk, [row["user_id"] for row in listed])
+        self.assertEqual(changed.status_code, 400)
+        self.assertIn("not an organization-level member", str(changed.json()))
+        self.assertEqual(
+            Product_Type_Member.objects.get(product_type=self.pt_a, user=self.superuser).role_id, self.role_reader.id,
+        )
 
     def test_resending_uses_the_same_email_budget_as_new_invitations(self):
-        cache.clear()
+        caches[QUEUE_CACHE_ALIAS].clear()
         client = self._client(self.owner_a)
         invitation = client.post(self._members_url(self.org_a), {
             "email": "retry@example.com", "role_id": Roles.Reader.value,
@@ -816,6 +882,30 @@ class ResetAccessTests(OrgMembersApiBase):
         resp = self._client(self.reader_a).post(self._reset_access_url(self.org_a, self.reader_a))
         self.assertEqual(resp.status_code, 404)
 
+    def test_a_maintainer_cannot_reset_overrides_on_a_project_it_does_not_manage(self):
+        ProjectAccessDenial.objects.create(user=self.maintainer_a, project=self.proj_a1)
+        OrgMemberAccessScope.objects.create(organization=self.org_a, user=self.reader_a, restricted=True)
+        grant = Product_Member.objects.create(user=self.reader_a, product=self.proj_a1.product, role=self.role_writer)
+        manager = self._client(self.maintainer_a)
+
+        members = manager.get(self._members_url(self.org_a)).data
+        actions = next(row["allowed_actions"] for row in members if row["user_id"] == self.reader_a.pk)
+        resp = manager.post(self._reset_access_url(self.org_a, self.reader_a))
+
+        self.assertNotIn("reset_access", actions)
+        self.assertEqual(resp.status_code, 403)
+        self.assertTrue(Product_Member.objects.filter(pk=grant.pk).exists())
+        self.assertTrue(OrgMemberAccessScope.objects.filter(organization=self.org_a, user=self.reader_a, restricted=True).exists())
+
+    def test_a_maintainer_who_manages_every_overridden_project_resets_access(self):
+        OrgMemberAccessScope.objects.create(organization=self.org_a, user=self.reader_a, restricted=True)
+        Product_Member.objects.create(user=self.reader_a, product=self.proj_a1.product, role=self.role_writer)
+
+        resp = self._client(self.maintainer_a).post(self._reset_access_url(self.org_a, self.reader_a))
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(Product_Member.objects.filter(user=self.reader_a, product__prod_type=self.pt_a).exists())
+
     def test_reset_access_for_non_member_rejected(self):
         resp = self._client(self.owner_a).post(self._reset_access_url(self.org_a, self.outsider))
         self.assertEqual(resp.status_code, 400)
@@ -1057,23 +1147,23 @@ class InviteRaceTests(TransactionTestCase):
             self.assertEqual(first.result(timeout=20), 204)
             return second.result(timeout=20)
 
-    def test_final_removals_in_different_organizations_disable_account(self):
+    def test_final_removals_in_different_organizations_keep_the_account_active(self):
         user = User.objects.create_user("shared", "shared@example.test", "pass")
         for product_type in (self.pt_x, self.pt_y):
             Product_Type_Member.objects.create(product_type=product_type, user=user, role=self.role_reader)
         self.assertEqual(self._concurrent_membership_changes(user, add_in_y=False), 204)
         user.refresh_from_db()
         self.assertFalse(Product_Type_Member.objects.filter(user=user).exists())
-        self.assertFalse(user.is_active)
+        self.assertTrue(user.is_active)
 
-    def test_last_removal_and_another_assignment_preserve_account_membership_consistency(self):
+    def test_last_removal_and_a_concurrent_invitation_leave_an_active_invitee(self):
         user = User.objects.create_user("transfer", "transfer@example.test", "pass")
         Product_Type_Member.objects.create(product_type=self.pt_x, user=user, role=self.role_reader)
-        result = self._concurrent_membership_changes(user, add_in_y=True)
-        self.assertIn(result, (201, 400))
+        self.assertEqual(self._concurrent_membership_changes(user, add_in_y=True), 201)
         user.refresh_from_db()
-        self.assertEqual(user.is_active, result == 201)
-        self.assertEqual(Product_Type_Member.objects.filter(user=user, product_type=self.pt_y).exists(), user.is_active)
+        self.assertTrue(user.is_active)
+        self.assertFalse(Product_Type_Member.objects.filter(user=user).exists())
+        self.assertTrue(Invitation.objects.filter(email=user.email, organization=self.org_y, status=Invitation.Status.PENDING).exists())
 
     def test_concurrent_invites_for_same_new_email_stay_scoped(self):
         barrier = threading.Barrier(2)
@@ -1264,7 +1354,7 @@ class RateLimitTests(OrgMembersApiBase):
 
     def setUp(self):
         super().setUp()
-        cache.clear()
+        caches[QUEUE_CACHE_ALIAS].clear()
 
     def test_invite_email_is_throttled_per_actor(self):
         client = self._client(self.owner_a)
@@ -1370,11 +1460,16 @@ class AuditTrailTests(OrgMembersApiBase):
         user = self._activate(response)
         Product_Type_Member.objects.create(product_type=self.pt_b, user=user, role=self.role_reader)
         client.delete(self._member_url(self.org_a, user))
-        client.post(
-            self._members_url(self.org_a),
-            {"email": "churn@example.com", "role_id": Roles.Reader.value},
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            client.post(
+                self._members_url(self.org_a),
+                {"email": "churn@example.com", "role_id": Roles.Reader.value},
+                format="json",
+            )
+        # The existing account rejoins only by accepting the new invitation.
+        token = urlsplit(invitation_link(mail.outbox[-1])).fragment
+        self.client.force_login(user)
+        self.client.post(reverse("accept_invitation"), {"token": token, "decision": "join"})
         entries = OrgMembershipHistory.objects.filter(target_user=user, organization=self.org_a).order_by("created")
         self.assertEqual(
             list(entries.values_list("action", flat=True)),

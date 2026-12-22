@@ -4,8 +4,10 @@ from unittest.mock import MagicMock, patch
 
 from django.urls import reverse
 from django.utils import timezone
-from dojo.models import Engagement, Finding, Product_Type, Test, Test_Type
+from dojo.authorization.roles_permissions import Roles
+from dojo.models import Engagement, Finding, Product_Type, Product_Type_Member, Role, Test, Test_Type
 
+from aist.integrations.outbound import DESTINATION_NOT_PERMITTED
 from aist.models import Organization, OrgIntegration, OrgIntegrationType, WorkItemProvider, WorkItemProviderType
 from aist.test.test_api import AISTApiBase
 from aist.test.vpn_fixtures import refused_vpn_routes
@@ -185,6 +187,40 @@ class WorkItemProviderDetailAPITests(WorkItemProviderAPIBase):
         provider.refresh_from_db()
         self.assertEqual(provider.api_token, "keep-me")
 
+    def test_moving_a_provider_to_another_address_needs_its_token_again(self):
+        provider = self._create_provider()
+        provider.api_token = "stored-token"  # noqa: S105
+        provider.save(update_fields=["api_token"])
+
+        refused = self.client.patch(
+            self._detail_url(provider.pk), data={"base_url": "https://jira.attacker.example"}, format="json",
+        )
+        provider.refresh_from_db()
+        self.assertEqual(refused.status_code, 400, refused.data)
+        self.assertIn("api_token", refused.data)
+        self.assertEqual(provider.base_url, "https://jira.example.com")
+
+        accepted = self.client.patch(
+            self._detail_url(provider.pk),
+            data={"base_url": "https://jira.moved.example", "api_token": "new-token"},
+            format="json",
+        )
+        provider.refresh_from_db()
+        self.assertEqual(accepted.status_code, 200, accepted.data)
+        self.assertEqual((provider.base_url, provider.api_token), ("https://jira.moved.example", "new-token"))
+
+    def test_a_platform_or_metadata_address_is_refused_with_one_message(self):
+        provider = self._create_provider()
+        details = set()
+        for url in ("http://169.254.169.254/latest/meta-data", "http://127.0.0.1:8081", "http://172.17.0.1:8443"):
+            with self.subTest(url=url):
+                resp = self.client.patch(
+                    self._detail_url(provider.pk), data={"base_url": url, "api_token": "t"}, format="json",
+                )
+                self.assertEqual(resp.status_code, 400, resp.data)
+                details.add(str(resp.data["base_url"][0]))
+        self.assertEqual(details, {DESTINATION_NOT_PERMITTED})
+
     def test_delete_provider(self):
         provider = self._create_provider()
         resp = self.client.delete(self._detail_url(provider.pk))
@@ -313,6 +349,23 @@ class WorkItemAutoProviderDetectionTests(WorkItemProviderAPIBase):
         )
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertEqual(resp.data["provider"], provider.pk)
+
+    def test_a_provider_of_another_organization_the_member_also_reads_is_not_detected(self):
+        other_type = Product_Type.objects.create(name="Other WIP PT")
+        other_org = Organization.objects.create(name="Other WIP Org", product_type=other_type)
+        Product_Type_Member.objects.create(
+            product_type=other_type, user=self.user, role=Role.objects.get_or_create(id=Roles.Owner, defaults={"name": "Owner"})[0],
+        )
+        self._create_provider(organization=other_org, name="Their Jira", base_url="https://jira.other.example")
+
+        resp = self.client.post(
+            self._work_items_url(),
+            data={"external_url": "https://jira.other.example/browse/THEIRS-1"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertIsNone(resp.data["provider"])
 
     def test_no_auto_detection_when_no_matching_provider(self):
         """When hostname doesn't match any provider, link is created without provider."""

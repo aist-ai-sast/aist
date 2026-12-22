@@ -20,12 +20,13 @@ from rest_framework.parsers import JSONParser
 from aist.api.members import (
     AdminInvitationQuerySerializer,
     InvitationActionSerializer,
+    InvitationIssuedSerializer,
     PlatformInviteSerializer,
     invitation_page,
 )
 from aist.authz.members import managed_organizations
 from aist.authz.permissions import require_administrator
-from aist.members.accounts import lock_address
+from aist.members.accounts import lock_address, release_tenant_memberships
 from aist.members.email import send_action_email
 from aist.members.invitations import add_user, manage_invitation, revoke_pending
 from aist.models import GoogleAccountPolicy, Invitation, OrgMembershipHistory
@@ -53,7 +54,8 @@ def platform_invitations(request, *, create=False):
         if create:
             serializer = PlatformInviteSerializer(data=payload)
             serializer.is_valid(raise_exception=True)
-            return JsonResponse(add_user(actor=request.user, organization=None, proposal=Invitation(**serializer.validated_data)), status=201)
+            issued = add_user(actor=request.user, organization=None, proposal=Invitation(**serializer.validated_data))
+            return JsonResponse(InvitationIssuedSerializer(issued).data, status=201)
         serializer = InvitationActionSerializer(data=payload)
         serializer.is_valid(raise_exception=True)
         manage_invitation(records, actor=request.user, **serializer.validated_data)
@@ -94,7 +96,13 @@ class AccountForm(EditDojoUserForm):
         if values.get("is_superuser"):
             if not self.instance.is_superuser and not self.policy.link_expires_at and not instance_google_enabled():
                 self.add_error("is_superuser", "Configure the platform Google client first to keep sign-in available.")
-        elif "sign_in_policy" in self.fields and not values.get("sign_in_policy"):
+        elif (
+            "sign_in_policy" in self.fields
+            and self.fields["sign_in_policy"].queryset.exists()
+            and not values.get("sign_in_policy")
+        ):
+            # A demoted administrator with no membership has nothing to choose yet; the choice is asked
+            # for once one is assigned.
             self.add_error("sign_in_policy", "Choose the organization that will manage Google sign-in.")
         return values
 
@@ -117,6 +125,8 @@ def _save_account(request, profile, contact, old_email):
         profile.policy.organization = organization
         profile.policy.save(update_fields=["organization"])
     profile.save()
+    if user.is_superuser:
+        release_tenant_memberships(user)
     contact.instance.user = user
     contact.save()
     if contact.cleaned_data.get("reset_api_token"):

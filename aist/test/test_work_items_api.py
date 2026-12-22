@@ -359,6 +359,36 @@ class WorkItemLinkCRUDTests(WorkItemBaseTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("external_url", response.data)
 
+    def test_a_manual_link_that_is_not_an_http_address_is_refused(self):
+        for url in ("ftp://files.example.com/SEC-1", "javascript:alert(1)//https://x.example"):
+            with self.subTest(url=url):
+                response = self.client.post(self._links_url(), {"external_url": url}, format="json")
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("external_url", response.data)
+        self.assertFalse(WorkItemLink.objects.filter(finding=self.finding).exists())
+
+    @patch("aist.api.work_items.sync_work_item_link.delay")
+    def test_a_link_on_a_providers_host_is_attached_to_that_provider_of_the_findings_organization(self, mock_sync):
+        other_org = Organization.objects.create(name="Other Host Org", product_type=Product_Type.objects.create(name="Other Host PT"))
+        WorkItemProvider.objects.create(
+            organization=other_org, provider_type=WorkItemProviderType.JIRA, name="Other Jira",
+            base_url="https://jira.example.com",
+        )
+        own = WorkItemProvider.objects.create(
+            organization=self.org, provider_type=WorkItemProviderType.JIRA, name="Own Jira",
+            base_url="https://JIRA.example.com/",
+        )
+
+        response = self.client.post(
+            self._links_url(), {"external_key": "SEC-9", "external_url": "https://jira.example.com/browse/SEC-9"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["provider"], own.pk)
+        mock_sync.assert_called_once()
+
     @patch("aist.api.work_items.sync_work_item_link.delay")
     def test_create_link_with_provider(self, mock_sync):
         provider = WorkItemProvider.objects.create(

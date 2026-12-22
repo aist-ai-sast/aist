@@ -4,15 +4,23 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
-import requests
-
+from aist.integrations.outbound import outbound_session
 from aist.models.organizations import resolve_bound_vpn
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from aist.models import WorkItemLink, WorkItemProvider
+    import requests
+
+    from aist.models import WorkItemLink, WorkItemProvider, WorkItemStatusCategory
+
+
+def web_url(value: str) -> str:
+    """``value`` when it is an absolute http(s) address, otherwise empty: a tracker link opened in a browser."""
+    parts = urlsplit(value or "")
+    return value if parts.scheme in {"http", "https"} and parts.netloc else ""
 
 
 @dataclass(frozen=True)
@@ -42,7 +50,11 @@ class RemoteIssueRef:
 
     external_id: str
     external_key: str
+    # An absolute http(s) address or empty, whatever the tracker answered.
     external_url: str
+
+    def __post_init__(self):
+        object.__setattr__(self, "external_url", web_url(self.external_url))
 
 
 @dataclass
@@ -51,12 +63,15 @@ class RemoteIssueInfo:
     """Normalised issue information returned by any backend."""
 
     raw_status: str
-    # One of WorkItemStatusCategory values: OPEN / IN_PROGRESS / DONE / CANCELLED / UNKNOWN
-    status_category: str
+    status_category: WorkItemStatusCategory
     title: str
+    # An absolute http(s) address or empty, whatever the tracker answered.
     external_url: str = ""
     # Extra backend-specific fields (e.g. assignee, priority) — not stored, just for reference
     extra: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        self.external_url = web_url(self.external_url)
 
 
 class WorkItemBackend(ABC):
@@ -76,19 +91,13 @@ class WorkItemBackend(ABC):
         self.provider = provider
         self.proxy_url = proxy_url
 
-    def _proxies(self) -> dict | None:
-        """Return a requests-compatible proxies dict, or None when no proxy is set."""
-        if not self.proxy_url:
-            return None
-        return {"http": self.proxy_url, "https": self.proxy_url}
+    def connection_url(self) -> str:
+        """The tracker address this backend's requests go to: the provider's configured ``base_url``."""
+        return (self.provider.base_url or "").rstrip("/")
 
     def _make_proxied_session(self) -> requests.Session:
-        """Return a requests.Session pre-configured with the proxy (if any)."""
-        session = requests.Session()
-        proxies = self._proxies()
-        if proxies:
-            session.proxies.update(proxies)
-        return session
+        """A session that sends only to :meth:`connection_url`, through the VPN proxy when one is up."""
+        return outbound_session(self.connection_url(), proxy_url=self.proxy_url)
 
     @contextmanager
     def scoped_context(self, execution_id: str):
@@ -144,4 +153,13 @@ class WorkItemBackend(ABC):
 
 class WorkItemSyncError(Exception):
 
-    """Raised when a backend cannot fetch issue status (network, auth, not-found…)."""
+    """
+    Raised when a backend cannot fetch issue status (network, auth, not-found…).
+
+    The message is shown to anyone who can read the finding, so it names the operation and the
+    HTTP status only; what the tracker answered goes to the log.
+    """
+
+    @classmethod
+    def for_status(cls, operation: str, status: int | None = None) -> WorkItemSyncError:
+        return cls(f"{operation} (HTTP {status})." if status else f"{operation}.")

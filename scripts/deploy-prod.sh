@@ -63,9 +63,9 @@ echo "== Migration state =="
 "${compose[@]}" exec -T uwsgi \
   python3 manage.py migrate --check
 
-echo "== Generic execution runtime checks =="
+echo "== Generic execution runtime and deployment secret checks =="
 "${compose[@]}" exec -T uwsgi \
-  python3 manage.py check --deploy --tag aist_execution
+  python3 manage.py check --deploy --tag aist_execution --tag aist_deployment
 
 echo "== Nginx config test =="
 "${compose[@]}" exec -T nginx nginx -t

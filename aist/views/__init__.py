@@ -15,7 +15,6 @@ from aist.views.pipeline_logs import (
     pipeline_logs_progressive,
     pipeline_logs_raw,
     stream_logs_sse,
-    stream_logs_sse_redis_based,
 )
 from aist.views.pipeline_progress import (
     deduplication_progress_json,
@@ -72,5 +71,4 @@ __all__ = [
     "start_pipeline",
     "stop_pipeline_view",
     "stream_logs_sse",
-    "stream_logs_sse_redis_based",
 ]

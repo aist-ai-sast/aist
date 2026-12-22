@@ -7,7 +7,8 @@ import { getRoutes } from "../lib/routes";
 import { useToast } from "../components/ToastProvider";
 
 export default function LoginPage({ onSuccess }: { onSuccess: () => void }) {
-  const [username, setUsername] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("email") ?? "");
+  const [hashParams] = useState(() => new URLSearchParams(window.location.hash.slice(1)));
+  const [username, setUsername] = useState(() => hashParams.get("email") ?? "");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const toast = useToast();
@@ -68,7 +69,13 @@ export default function LoginPage({ onSuccess }: { onSuccess: () => void }) {
               setLoading(true);
               try {
                 const account = await loginWithSession(username, password);
-                if (account.allowed_actions.includes("open_admin") && window.location.hash.startsWith("#email=")) {
+                const invitation = hashParams.get("invitation");
+                const invitationUrl = getRoutes()?.accept_invitation_url;
+                if (invitation && invitationUrl) {
+                  window.location.replace(`${invitationUrl}#${invitation}`);
+                  return;
+                }
+                if (account.allowed_actions.includes("open_admin") && hashParams.has("email")) {
                   window.location.replace("/aist-admin/dashboard");
                   return;
                 }

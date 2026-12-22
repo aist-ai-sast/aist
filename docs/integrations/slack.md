@@ -13,11 +13,10 @@ reached.
 4. In **Organization → Integrations**, create and validate a Slack integration
    with the bot token.
 
-The organization token is stored encrypted. When an organization Slack
-integration is unavailable, a deployment-wide Slack token may be used if the
-operator configured one. Organizations that require strict credential
-separation should configure their own integration and avoid relying on that
-deployment fallback.
+The organization token is stored encrypted. A Slack pipeline action posts only
+with the token of the project's organization; when the organization has no
+active Slack integration, the action posts nothing. A deployment-wide Slack
+token is never used for an organization's pipeline.
 
 Slack delivery is direct and does not currently use an organization VPN.
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from mimetypes import guess_type
 from pathlib import Path
 
 import requests
@@ -15,7 +14,8 @@ from aist.api.bootstrap import _import_sast_pipeline_package  # noqa: F401
 from aist.api.schema import AISTApiTag
 from aist.authz import Action, AISTAuthzMixin, ResourcePolicy
 from aist.integrations import egress
-from aist.integrations.scm_errors import ScmFetchError
+from aist.integrations.outbound import OutboundError
+from aist.integrations.scm_errors import ScmFetchError, SourceUnreadableError
 from aist.models import AISTProjectVersion
 from aist.models.projects import SourceFileNotFoundError
 
@@ -27,13 +27,22 @@ ERR_SCM_AUTH_FAILED = (
     "update it in the organization's integration settings."
 )
 ERR_SCM_UNAVAILABLE = "The source code repository is temporarily unavailable. Try again later."
+ERR_SCM_SOURCE_UNREADABLE = (
+    "AIST cannot read this repository: no integration names its server. Bind the project to an SCM integration."
+)
+ERR_SCM_DESTINATION_REFUSED = "AIST refused to contact this repository's server: its address is not permitted."
 SCM_AUTH_FAILED_CODE = "scm_auth_failed"
 SCM_UNAVAILABLE_CODE = "scm_unavailable"
+SCM_SOURCE_UNREADABLE_CODE = "scm_source_unreadable"
+SCM_DESTINATION_REFUSED_CODE = "scm_destination_refused"
 
 logger = logging.getLogger(__name__)
 
 # Seconds the UI should wait before retrying while a cold VPN egress warms up.
 WARMING_RETRY_AFTER_SECONDS = 3
+
+# A served source file can run no script and load nothing, even if a browser renders it.
+BLOB_CONTENT_SECURITY_POLICY = "sandbox; default-src 'none'"
 
 
 class _NoBodySerializer(serializers.Serializer):
@@ -77,7 +86,10 @@ class ProjectVersionFileBlobAPI(AISTAuthzMixin, generics.GenericAPIView):
         responses={
             200: OpenApiResponse(
                 response=OpenApiTypes.BINARY,
-                description="Raw file content (binary stream)",
+                description=(
+                    "Raw file content as an `application/octet-stream` attachment with a sandboxing "
+                    "Content-Security-Policy"
+                ),
             ),
             202: OpenApiResponse(
                 description='The VPN egress tunnel is warming: `{"status": "warming", "retry_after": <seconds>}`',
@@ -85,8 +97,10 @@ class ProjectVersionFileBlobAPI(AISTAuthzMixin, generics.GenericAPIView):
             404: OpenApiResponse(description="Project version or file not found, or the path is refused"),
             502: OpenApiResponse(
                 description=(
-                    'SCM rejected the fetch: `code` is "scm_auth_failed" (integration credentials '
-                    'rejected, 401/403 upstream) or "scm_unavailable" (any other upstream failure)'
+                    'The repository could not be read: `code` is "scm_auth_failed" (integration credentials '
+                    'rejected, 401/403 upstream), "scm_unavailable" (any other upstream failure), '
+                    '"scm_source_unreadable" (no integration names the repository\'s server) or '
+                    '"scm_destination_refused" (the server\'s address is not permitted)'
                 ),
             ),
         },
@@ -104,8 +118,15 @@ class ProjectVersionFileBlobAPI(AISTAuthzMixin, generics.GenericAPIView):
             stream = project_version.open_source_file(subpath, proxy_url=proxy_url)
         except SourceFileNotFoundError as exc:
             raise Http404(str(exc)) from exc
+        except SourceUnreadableError:
+            body = {"detail": ERR_SCM_SOURCE_UNREADABLE, "code": SCM_SOURCE_UNREADABLE_CODE}
+            return Response(body, status=status.HTTP_502_BAD_GATEWAY)
         except ScmFetchError as exc:
             return self._scm_error_response(project_version, exc)
+        except OutboundError:
+            logger.warning("SCM file fetch refused by the outbound policy: project_version_id=%s", project_version.id)
+            body = {"detail": ERR_SCM_DESTINATION_REFUSED, "code": SCM_DESTINATION_REFUSED_CODE}
+            return Response(body, status=status.HTTP_502_BAD_GATEWAY)
         except (requests.ConnectionError, requests.Timeout):
             if proxy_url is None:
                 raise  # public SCM: no tunnel to warm
@@ -118,10 +139,16 @@ class ProjectVersionFileBlobAPI(AISTAuthzMixin, generics.GenericAPIView):
                 status=status.HTTP_202_ACCEPTED,
                 headers={"Retry-After": str(WARMING_RETRY_AFTER_SECONDS)},
             )
-        filename = Path(subpath).name
-        return FileResponse(
-            stream, content_type=guess_type(filename)[0] or "application/octet-stream", filename=filename,
+        # Tenant bytes are never rendered by the browser: always a download, sandboxed if opened anyway.
+        response = FileResponse(
+            stream,
+            as_attachment=True,
+            content_type="application/octet-stream",
+            filename=Path(subpath).name,
         )
+        response["Content-Security-Policy"] = BLOB_CONTENT_SECURITY_POLICY
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @staticmethod
     def _scm_error_response(project_version, exc: ScmFetchError) -> Response:

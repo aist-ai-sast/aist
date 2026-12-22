@@ -1,35 +1,18 @@
-from urllib.parse import urlsplit
-
-from requests.adapters import HTTPAdapter
 from requests.exceptions import InvalidURL
 
 from aist.integrations.dast_endpoint_policy import ValidatedDastEndpoint
+from aist.integrations.outbound import Origin, PinnedOriginAdapter
 
 
-class PinnedGatewayAdapter(HTTPAdapter):
+def dast_gateway_adapter(endpoint: ValidatedDastEndpoint, *, trusted_vpn: bool, **kwargs) -> PinnedOriginAdapter:
+    """
+    The transport that keeps every request on the approved gateway origin.
 
-    """Connect to an approved IP while checking TLS against the configured gateway name."""
-
-    def __init__(self, endpoint: ValidatedDastEndpoint, **kwargs):
-        if not endpoint.addresses:
-            msg = "A direct DAST transport requires approved addresses"
-            raise InvalidURL(msg)
-        self.endpoint = endpoint
-        super().__init__(**kwargs)
-
-    def get_connection_with_tls_context(self, request, verify, proxies=None, cert=None):
-        if not self.endpoint.matches_origin(request.url):
-            msg = "Request does not belong to the configured DAST gateway"
-            raise InvalidURL(msg)
-        if proxies:
-            msg = "A direct DAST transport cannot use a proxy"
-            raise InvalidURL(msg)
-        host_params, pool_kwargs = self.build_connection_pool_key_attributes(request, verify, cert)
-        host_params["host"] = self.endpoint.addresses[0]
-        pool_kwargs["assert_hostname"] = self.endpoint.hostname
-        pool_kwargs["server_hostname"] = self.endpoint.hostname
-        return self.poolmanager.connection_from_host(**host_params, pool_kwargs=pool_kwargs)
-
-    def add_headers(self, request, **kwargs):
-        super().add_headers(request, **kwargs)
-        request.headers["Host"] = urlsplit(self.endpoint.url).netloc
+    Directly it connects to the addresses the DAST endpoint policy approved, checking TLS against
+    the gateway name; through a trusted VPN the session's proxy carries the request.
+    """
+    if not trusted_vpn and not endpoint.addresses:
+        msg = "A direct DAST transport requires approved addresses"
+        raise InvalidURL(msg)
+    addresses = () if trusted_vpn else endpoint.addresses
+    return PinnedOriginAdapter(Origin.of(endpoint.url), lambda: addresses, **kwargs)

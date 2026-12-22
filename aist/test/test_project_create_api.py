@@ -5,7 +5,14 @@ from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product, Product_Type, Product_Type_Member, Role
 from rest_framework.test import APIClient
 
-from aist.models import AISTProject, AISTProjectScript, AISTProjectVersion, Organization, VersionType
+from aist.models import (
+    AISTPipeline,
+    AISTProject,
+    AISTProjectScript,
+    AISTProjectVersion,
+    Organization,
+    VersionType,
+)
 from aist.test.project_fixtures import as_legacy_version_without_script
 from aist.test.test_api import AISTApiBase
 
@@ -164,6 +171,16 @@ class AISTProjectCreateAPITests(AISTApiBase):
 
         self.assertEqual(deleted.status_code, 204)
         self.assertFalse(AISTProject.objects.filter(pk=self.project.pk).exists())
+
+    def test_deleting_a_project_that_has_pipelines_is_a_conflict_with_a_readable_reason(self):
+        AISTPipeline.objects.create(id="pipeline-kept", project=self.project, project_version=self.pv)
+        url = reverse("aist_admin_api:project_detail", kwargs={"project_id": self.project.id})
+
+        response = self.administrator_client("project-deleter").delete(url)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("1 other record still refers to it", response.json()["detail"])
+        self.assertTrue(AISTProject.objects.filter(pk=self.project.pk).exists())
 
     def test_create_empty_project_conflict_when_aist_project_exists(self):
         org = Organization.objects.create(name="Org Existing", product_type=self.prod_type)

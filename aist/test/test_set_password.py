@@ -9,14 +9,17 @@ from __future__ import annotations
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
-from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.core.cache import caches
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
+from dojo.models import Product_Type
 from rest_framework.test import APIClient
 
 from aist.members.email import send_set_password_email
+from aist.models import AISTApiToken, ApiTokenScope, Organization
+from aist.utils.cache import QUEUE_CACHE_ALIAS
 
 User = get_user_model()
 
@@ -25,7 +28,7 @@ STRONG_PASSWORD = "Str0ng!Passw0rd"  # noqa: S105  (test fixture)
 
 class SetPasswordEndpointTests(TestCase):
     def setUp(self):
-        cache.clear()  # reset the aist_auth_set_password throttle between tests
+        caches[QUEUE_CACHE_ALIAS].clear()  # reset the aist_auth_set_password throttle between tests
         self.user = User.objects.create_user("invitee", "invitee@example.com", "old-pass")
         self.client = APIClient()  # anonymous
         self.url = reverse("aist_api:auth_set_password")
@@ -50,6 +53,34 @@ class SetPasswordEndpointTests(TestCase):
         self.assertEqual(resp.status_code, 204)
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password(STRONG_PASSWORD))
+
+    def test_a_password_set_from_a_reset_link_ends_every_token_and_session(self):
+        organization = Organization.objects.create(
+            name="Reset org", product_type=Product_Type.objects.create(name="Reset PT"),
+        )
+        _token, raw = AISTApiToken.issue(
+            user=self.user, organization=organization, name="ci", scope=ApiTokenScope.READ_ONLY,
+        )
+        token_client = APIClient()
+        token_client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+        session_client = Client()
+        session_client.force_login(self.user)
+        self.assertEqual(token_client.get(reverse("aist_api:me")).status_code, 200)
+
+        resp = self.client.post(
+            self.url,
+            {
+                "uid": self._uid(),
+                "token": self._token(),
+                "new_password": STRONG_PASSWORD,
+                "new_password_confirm": STRONG_PASSWORD,
+            },
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, 204)
+        self.assertIn(token_client.get(reverse("aist_api:me")).status_code, {401, 403})
+        self.assertIn(session_client.get(reverse("aist_api:me")).status_code, {401, 403})
 
     def test_invalid_token_rejected(self):
         resp = self.client.post(

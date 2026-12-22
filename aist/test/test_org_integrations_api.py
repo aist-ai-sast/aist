@@ -267,7 +267,9 @@ class OrgIntegrationDetailAPITests(AISTApiBase):
         self.assertNotIn("glpat-initial", str(resp.data))
 
     def test_patch_updates_config(self):
-        resp = self.client.patch(self.url, {"config": {"base_url": "https://gitlab2.example.com"}}, format="json")
+        resp = self.client.patch(
+            self.url, {"config": {"base_url": "https://gitlab2.example.com"}, "secret": "glpat-moved"}, format="json",
+        )
         self.assertEqual(resp.status_code, 200)
         self.integration.refresh_from_db()
         self.assertEqual(self.integration.config["base_url"], "https://gitlab2.example.com")
@@ -872,7 +874,7 @@ class OrgIntegrationVPNLinkTests(AISTApiBase):
         resp = self.client.post(self.list_url, {
             "integration_type": "GITLAB",
             "name": "Corp GitLab",
-            "config": {"base_url": "https://gitlab.corp.com"},
+            "config": {"base_url": "https://gitlab.corp.example"},
             "vpn_integration": self.vpn.pk,
         }, format="json")
         self.assertEqual(resp.status_code, 201)
@@ -1367,7 +1369,7 @@ class ValidateWorkItemProviderHelperTests(AISTApiBase):
     def _validate(self, provider):
         with (
             patch("aist.utils.vpn.vpn_sidecar_context", side_effect=self._sidecar),
-            patch("aist.work_items.backends.jira.JIRA") as jira,
+            patch("aist.work_items.backends.jira.GuardedJira") as jira,
         ):
             return validate_provider(provider), jira
 
@@ -1376,7 +1378,7 @@ class ValidateWorkItemProviderHelperTests(AISTApiBase):
 
         self.assertEqual((valid, detail), (True, ""))
         self.assertEqual(self.sidecar_routes, [None])
-        self.assertIsNone(jira.call_args.kwargs["proxies"])
+        self.assertIsNone(jira.call_args.kwargs["proxy_url"])
 
     def test_a_provider_behind_a_vpn_reaches_jira_through_its_sidecar(self):
         vpn = OrgIntegration.objects.create(organization=self.org, integration_type=OrgIntegrationType.VPN, name="Office VPN")
@@ -1385,7 +1387,7 @@ class ValidateWorkItemProviderHelperTests(AISTApiBase):
 
         self.assertTrue(valid)
         self.assertEqual(self.sidecar_routes, [vpn.pk])
-        self.assertEqual(jira.call_args.kwargs["proxies"], {"http": self.SIDECAR_PROXY, "https": self.SIDECAR_PROXY})
+        self.assertEqual(jira.call_args.kwargs["proxy_url"], self.SIDECAR_PROXY)
 
     def test_a_provider_type_without_a_tracker_backend_is_reported_unsupported(self):
         valid, detail = validate_provider(self._provider(provider_type="GENERIC"))

@@ -22,13 +22,24 @@ ROOT_URLCONF = "aist_site.urls"
 WSGI_APPLICATION = "aist_site.wsgi.application"
 ASGI_APPLICATION = "aist_site.asgi.application"
 
-# Keep the configured backend order and enforce AIST policy on both local identifiers.
-AUTHENTICATION_BACKENDS = tuple(
+# Keep the configured backend order and enforce AIST policy on both local identifiers. The
+# lockout backend runs first, so every password channel that calls authenticate() is counted.
+AUTHENTICATION_BACKENDS = ("axes.backends.AxesStandaloneBackend", *(
     backend
     for configured in AUTHENTICATION_BACKENDS  # noqa: F405
     for backend in (("aist.auth_backends.EmailBackend", "aist.sso.backends.PasswordBackend")
                     if configured == "django.contrib.auth.backends.ModelBackend" else (configured,))
-)
+))
+# An account is locked after AXES_FAILURE_LIMIT failed passwords, counted per account (whichever
+# username or email spelling was typed) across every channel, and unlocks after AXES_COOLOFF_TIME
+# (or when an administrator resets it).
+AXES_FAILURE_LIMIT = 10
+AXES_LOCKOUT_PARAMETERS = ["username"]
+AXES_USERNAME_CALLABLE = "aist.members.accounts.lockout_username"
+AXES_COOLOFF_TIME = timedelta(minutes=int(os.environ.get("DD_AIST_LOGIN_LOCKOUT_MINUTES", "30")))
+AXES_RESET_ON_SUCCESS = True
+# The lockout is per account by design; per-address limits are the login throttle's job.
+SILENCED_SYSTEM_CHECKS = [*SILENCED_SYSTEM_CHECKS, "axes.W006"]  # noqa: F405
 
 
 for _middleware in reversed(
@@ -60,6 +71,9 @@ extra_apps = [
 ]
 if extra_apps:
     INSTALLED_APPS = [*extra_apps, *INSTALLED_APPS]  # noqa: F405
+INSTALLED_APPS = [*INSTALLED_APPS, "axes"]
+# Turns a lockout recorded during authenticate() into its response; it belongs last.
+MIDDLEWARE = [*MIDDLEWARE, "axes.middleware.AxesMiddleware"]
 
 # Organization OAuth clients live in encrypted integrations. Env credentials are
 # the instance fallback for personal Gmail addresses without an organization client.
@@ -192,17 +206,24 @@ SPECTACULAR_SETTINGS = {
     "TITLE": "AIST API v2",
     "DESCRIPTION": "AIST REST API. Prefetch related parameters/responses not yet in the schema.",
 }
+# No API accepts a password on every request: HTTP Basic is not an authentication method.
+REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"] = tuple(  # noqa: F405
+    authenticator for authenticator in REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]  # noqa: F405
+    if authenticator != "dojo.user.authentication.DojoBasicAuthentication"
+)
 # AIST scoped personal access tokens. Added LAST so it only runs after the stock
-# Session/Basic/Token authenticators decline — the internal superuser service
+# Session/Token authenticators decline — the internal superuser service
 # token (stock DRF Token) is never shadowed. Read/write scope is enforced by
 # AistTokenScopeMiddleware (not a DRF permission, which AIST views override).
 REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"] += ("aist.authentication.ScopedTokenAuthentication",)  # noqa: F405
+# nginx reaches uWSGI over the uwsgi protocol and passes the client address as REMOTE_ADDR, so no
+# X-Forwarded-For hop is trusted for throttling; set it to the number of proxies in front of nginx.
+REST_FRAMEWORK["NUM_PROXIES"] = int(os.environ.get("DD_AIST_NUM_PROXIES", "0"))  # noqa: F405
+# The longest a personal access token may live; a token created without an expiry gets this one.
+AIST_API_TOKEN_MAX_LIFETIME = timedelta(days=365)
 AIST_AUTH_LOGIN_THROTTLE_RATE = env("DD_AIST_AUTH_LOGIN_THROTTLE_RATE", default="10/min")  # noqa: F405
-# Set-password (invite/reset link completion) is a distinct, unauthenticated action from
-# login — it used to share the "aist_auth_login" scope/bucket, which let one IP's failed
-# logins exhaust the budget for an unrelated set-password attempt (and vice versa) from
-# the same NAT/address. Split so the two can't cannibalize each other; still IP-keyed
-# (both are pre-auth), so this doesn't by itself defeat NAT-sharing abuse, only scope bleed.
+# Set-password has its own IP-keyed bucket, so failed logins from one address cannot spend
+# its budget, and the reverse.
 AIST_AUTH_SET_PASSWORD_THROTTLE_RATE = env("DD_AIST_AUTH_SET_PASSWORD_THROTTLE_RATE", default="10/min")  # noqa: F405
 # Authenticated actions below are keyed by user (DRF's ScopedRateThrottle falls back to
 # IP only when unauthenticated), so these bound each actor's own usage:
@@ -214,8 +235,8 @@ AIST_RESET_PASSWORD_EMAIL_THROTTLE_RATE = env("DD_AIST_RESET_PASSWORD_EMAIL_THRO
 AIST_CHANGE_PASSWORD_THROTTLE_RATE = env("DD_AIST_CHANGE_PASSWORD_THROTTLE_RATE", default="10/min")  # noqa: F405
 # Report import (any registered scan_type) fans out to DefaultImporter + Celery and
 # creates Test/Finding/AISTProjectVersion rows plus a storage write per call — bound how
-# many imports one user can fire per hour. One shared scope covers the read-only preview
-# and confirmed import endpoints.
+# many imports one user can fire per hour. One shared scope covers the preview and the
+# confirmed import, which require the same right.
 AIST_PIPELINE_IMPORT_THROTTLE_RATE = env("DD_AIST_PIPELINE_IMPORT_THROTTLE_RATE", default="20/hour")  # noqa: F405
 # Writing a DAST connection, validating it, or synchronizing its catalog each reaches out to a
 # tenant-supplied gateway URL. Without a bound, an organization admin could loop a cheap write

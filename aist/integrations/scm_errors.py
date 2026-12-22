@@ -22,3 +22,12 @@ class ScmFetchError(Exception):
     @property
     def is_auth_failure(self) -> bool:
         return self.status_code in SCM_AUTH_FAILURE_STATUSES
+
+
+class SourceUnreadableError(ScmFetchError):
+
+    """AIST has no address it may read this repository from: no integration names its server."""
+
+    def __init__(self):
+        Exception.__init__(self, "No integration names a server to read this repository from")
+        self.status_code = 0

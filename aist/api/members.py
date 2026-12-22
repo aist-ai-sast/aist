@@ -10,10 +10,10 @@ from django.core.paginator import Paginator
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 
 from aist.api.common import StrictInput
 from aist.api.schema import AISTApiTag
+from aist.api.throttling import SharedScopedRateThrottle
 from aist.authz import Action, AISTAPIView, ResourcePolicy
 from aist.authz.members import InvitationAccess, InvitationAction, MemberAction
 from aist.members.invitations import (
@@ -88,6 +88,14 @@ class AISTMemberRoleSerializer(serializers.Serializer):
 # ---------------------------------------------------------------------------
 
 
+class InvitationIssuedSerializer(serializers.Serializer):
+
+    """The invitation an add-user request issued."""
+
+    invitation_id = serializers.IntegerField()
+    email = serializers.EmailField()
+
+
 class _OrgMembersBaseAPI(AISTAPIView):
 
     """
@@ -108,7 +116,7 @@ class _InvitationWriteAPI(_OrgMembersBaseAPI):
     throttle_scope = "aist_invite_email"
 
     def get_throttles(self):
-        return [ScopedRateThrottle()] if self.request.method == "POST" else []
+        return [SharedScopedRateThrottle()] if self.request.method == "POST" else []
 
 
 class AISTOrgMemberListCreateAPI(_InvitationWriteAPI):
@@ -127,14 +135,14 @@ class AISTOrgMemberListCreateAPI(_InvitationWriteAPI):
         summary="Invite / add an organization member",
         parameters=[OpenApiParameter("org_id", int, OpenApiParameter.PATH)],
         request=AISTMemberInviteSerializer,
-        responses={201: OpenApiResponse(description="Member invited")},
+        responses={201: InvitationIssuedSerializer},
     )
     def post(self, request, org_id: int):
         organization = self.resolve(pk=org_id)
         serializer = AISTMemberInviteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        result = add_user(actor=request.user, organization=organization, proposal=Invitation(**serializer.validated_data))
-        return Response(result, status=status.HTTP_201_CREATED)
+        issued = add_user(actor=request.user, organization=organization, proposal=Invitation(**serializer.validated_data))
+        return Response(InvitationIssuedSerializer(issued).data, status=status.HTTP_201_CREATED)
 
 
 class AccessOptionsQuery(StrictInput):
@@ -280,7 +288,7 @@ class AISTOrgMemberDetailAPI(_OrgMembersBaseAPI):
 
 
 class AISTOrgMemberResetPasswordAPI(_OrgMembersBaseAPI):
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SharedScopedRateThrottle]
     throttle_scope = "aist_reset_password_email"
 
     @extend_schema(

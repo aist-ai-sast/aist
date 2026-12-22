@@ -97,15 +97,11 @@ function VpnSecretField({
 export default function VpnCredentialFields({
   vpnSecret,
   status,
-  config,
   onChange,
-  onConfigChange,
 }: {
   vpnSecret: VpnSecretPayload;
   status: VpnSecretStatus | undefined;
-  config: Record<string, string | undefined>;
   onChange: (key: keyof VpnSecretPayload, value: string) => void;
-  onConfigChange: (key: string, value: string) => void;
 }) {
   return (
     <>
@@ -187,22 +183,6 @@ export default function VpnCredentialFields({
           value={vpnSecret.vpn_password ?? ""}
           onChange={(e) => onChange("vpn_password", e.target.value)}
         />
-      </label>
-      <div className="text-[11px] uppercase tracking-[0.15em] text-slate-500 sm:col-span-2">
-        Connectivity Check
-      </div>
-      <label className="text-xs text-slate-400 sm:col-span-2">
-        Ping target IP
-        <span className="ml-1 text-slate-500">(optional)</span>
-        <TextInput
-          className="mt-1"
-          placeholder="10.0.0.1"
-          value={config.ping_target ?? ""}
-          onChange={(e) => onConfigChange("ping_target", e.target.value)}
-        />
-        <p className="mt-1 text-[11px] text-slate-500">
-          Used by the Validate button to check VPN connectivity after tunnel is established.
-        </p>
       </label>
     </>
   );

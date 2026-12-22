@@ -10,7 +10,7 @@ endpoints are throttled.
 
 from unittest.mock import patch
 
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.urls import reverse
 
 from aist.integrations.dast_validation import (
@@ -25,6 +25,7 @@ from aist.models import (
     OrgIntegrationType,
 )
 from aist.test.test_api import AISTApiBase
+from aist.utils.cache import QUEUE_CACHE_ALIAS
 
 _CONFIG = {
     "gateway_url": "https://dast.example.internal",
@@ -39,9 +40,10 @@ class DastGatewayProbeLimitTests(AISTApiBase):
 
     def setUp(self):
         super().setUp()
-        # The throttle cache is process-wide, so a prior test could otherwise push this one
+        # The throttle counters outlive a test, so a prior test could otherwise push this one
         # straight to a spurious 429.
         cache.clear()
+        caches[QUEUE_CACHE_ALIAS].clear()
         self.organization = Organization.objects.create(
             name="Probe limit org",
             product_type=self.prod_type,

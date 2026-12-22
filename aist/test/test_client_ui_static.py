@@ -91,8 +91,8 @@ class ClientPortalAuthFlowTests(TestCase):
         client = Client()
         client.force_login(user)
 
-        response = client.post("/auth/logout-all/")
-        self.assertIn(response.status_code, (200, 302))
+        response = client.post(reverse("aist_api:auth_logout_all"))
+        self.assertEqual(response.status_code, 204)
 
         profile = client.get("/api/v2/aist/me/")
         self.assertIn(profile.status_code, (401, 403))
@@ -107,8 +107,8 @@ class ClientPortalAuthFlowTests(TestCase):
         first_client.force_login(user)
         second_client.force_login(user)
 
-        response = second_client.post("/auth/logout-all/")
-        self.assertIn(response.status_code, (200, 302))
+        response = second_client.post(reverse("aist_api:auth_logout_all"))
+        self.assertEqual(response.status_code, 204)
 
         first_profile = first_client.get("/api/v2/aist/me/")
         second_profile = second_client.get("/api/v2/aist/me/")

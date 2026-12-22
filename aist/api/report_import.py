@@ -14,9 +14,9 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 
 from aist.api.schema import AISTApiTag
+from aist.api.throttling import SharedScopedRateThrottle
 from aist.authz import Action, AISTAPIView, ResourcePolicy, queryset_for_action
 from aist.integrations.dast_report import (
     DastReportValidationError,
@@ -32,6 +32,7 @@ from aist.utils.pipeline import create_pipeline_object
 from aist.utils.report_import import (
     ReportImportError,
     discard_uploaded_report,
+    parse_report_tests,
     resolve_import_version,
     store_uploaded_report,
 )
@@ -48,76 +49,83 @@ class _ScanTypeFieldMixin:
 
 
 class _ProjectFieldMixin:
-    project_action: Action
+
+    """The target project is one the caller holds the view's declared action on (context ``action``); none without it."""
 
     def get_fields(self):
         fields = super().get_fields()
         request = self.context.get("request")
         if request and getattr(request, "user", None) and request.user.is_authenticated:
-            fields["project_id"].queryset = queryset_for_action(
-                resource=AISTProject,
-                action=self.project_action,
-                user=request.user,
+            action = self.context.get("action")
+            fields["project_id"].queryset = (
+                queryset_for_action(resource=AISTProject, action=action, user=request.user)
+                if action is not None
+                else AISTProject.objects.none()
             )
         return fields
 
 
 class _DastBindingFieldMixin:
-    project_action: Action
+
+    """The DAST binding is one the caller holds the view's declared action on (context ``action``); none without it."""
 
     def get_fields(self):
         fields = super().get_fields()
         request = self.context.get("request")
         if request and getattr(request, "user", None) and request.user.is_authenticated:
-            fields["binding_id"].queryset = queryset_for_action(
-                resource=DastProjectBinding,
-                action=self.project_action,
-                user=request.user,
+            action = self.context.get("action")
+            fields["binding_id"].queryset = (
+                queryset_for_action(resource=DastProjectBinding, action=action, user=request.user)
+                if action is not None
+                else DastProjectBinding.objects.none()
             )
         return fields
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        is_dast = attrs.get("scan_type") == DAST_SCAN_TYPE
+        if attrs.get("scan_type") == DAST_SCAN_TYPE:
+            return self._validate_dast(attrs)
+        return self._validate_scanner(attrs)
+
+    def _validate_scanner(self, attrs):
+        if attrs.get("binding") is not None:
+            raise serializers.ValidationError({"binding_id": "Bindings are valid only for DAST reports."})
+        if "commit_hash" in self.fields and not attrs.get("commit_hash"):
+            raise serializers.ValidationError({"commit_hash": "This field is required."})
+        return attrs
+
+    def _validate_dast(self, attrs):
         binding = attrs.get("binding")
         project = attrs.get("project")
-        commit_hash = attrs.get("commit_hash")
-        if is_dast:
-            if binding is None:
-                raise serializers.ValidationError({"binding_id": "An explicit DAST project binding is required."})
-            if binding.project_id != project.pk:
-                raise serializers.ValidationError({"binding_id": "DAST binding must belong to the selected project."})
-            if not binding.enabled:
-                raise serializers.ValidationError({"binding_id": "DAST binding must be enabled."})
-            # Only a target that declares a repository trigger needs one: its result is pinned to a
-            # commit, which has to come from a repository linked to this project. A target with no
-            # such requirement reports no source revision at all and its findings attach to the
-            # version standing for the target itself, so demanding a repository would lock every
-            # perimeter import out of a project that legitimately has none.
-            if binding.requires_source_repository and project.repository_id is None:
-                raise serializers.ValidationError(
-                    {"project_id": "This DAST target is source-bound, so the project needs a linked repository."},
-                )
-            if commit_hash:
-                raise serializers.ValidationError({"commit_hash": "DAST source commits come only from the report."})
-            try:
-                report = _validated_manual_dast_report(attrs["file"], binding)
-                routes = resolve_dast_report_routes(report, binding)
-                check_dast_route_permissions(
-                    routes, launch_binding=binding, user=self.context["request"].user, action=self.project_action,
-                )
-            except DastReportValidationError as exc:
-                raise serializers.ValidationError({"detail": str(exc)}) from exc
-            except PermissionError as exc:
-                raise PermissionDenied(str(exc)) from exc
-            attrs["dast_report"] = report
-            attrs["dast_routes"] = routes
-
-        else:
-            if binding is not None:
-                raise serializers.ValidationError({"binding_id": "Bindings are valid only for DAST reports."})
-            if "commit_hash" in self.fields and not commit_hash:
-                raise serializers.ValidationError({"commit_hash": "This field is required."})
+        if binding is None:
+            raise serializers.ValidationError({"binding_id": "An explicit DAST project binding is required."})
+        if binding.project_id != project.pk:
+            raise serializers.ValidationError({"binding_id": "DAST binding must belong to the selected project."})
+        if not binding.enabled:
+            raise serializers.ValidationError({"binding_id": "DAST binding must be enabled."})
+        # Only a target that declares a repository trigger needs one: its result is pinned to a
+        # commit, which has to come from a repository linked to this project. A target with no
+        # such requirement reports no source revision at all and its findings attach to the
+        # version standing for the target itself, so demanding a repository would lock every
+        # perimeter import out of a project that legitimately has none.
+        if binding.requires_source_repository and project.repository_id is None:
+            raise serializers.ValidationError(
+                {"project_id": "This DAST target is source-bound, so the project needs a linked repository."},
+            )
+        if attrs.get("commit_hash"):
+            raise serializers.ValidationError({"commit_hash": "DAST source commits come only from the report."})
+        try:
+            report = _validated_manual_dast_report(attrs["file"], binding)
+            routes = resolve_dast_report_routes(report, binding)
+            check_dast_route_permissions(
+                routes, launch_binding=binding, user=self.context["request"].user, action=self.context["action"],
+            )
+        except DastReportValidationError as exc:
+            raise serializers.ValidationError({"detail": str(exc)}) from exc
+        except PermissionError as exc:
+            raise PermissionDenied(str(exc)) from exc
+        attrs["dast_report"] = report
+        attrs["dast_routes"] = routes
         return attrs
 
 
@@ -133,8 +141,6 @@ class PipelineImportValidateRequestSerializer(
     _ScanTypeFieldMixin,
     serializers.Serializer,
 ):
-    project_action = Action.PRODUCT_READ
-
     file = serializers.FileField()
     project_id = serializers.PrimaryKeyRelatedField(
         source="project",
@@ -179,8 +185,6 @@ class PipelineImportRequestSerializer(
     _ScanTypeFieldMixin,
     serializers.Serializer,
 ):
-    project_action = Action.PROJECT_OPERATE
-
     file = serializers.FileField()
     project_id = serializers.PrimaryKeyRelatedField(
         source="project",
@@ -228,10 +232,10 @@ class PipelineImportValidateAPI(AISTAPIView):
     """Parse an upload and return its preview."""
 
     parser_classes = [MultiPartParser]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SharedScopedRateThrottle]
     throttle_scope = "aist_pipeline_import"
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PRODUCT_READ)
-    token_read_only = True
+    # Previewing parses a report into the target project's import flow: the same right as importing.
+    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
 
     @extend_schema(
         request=PipelineImportValidateRequestSerializer,
@@ -248,28 +252,29 @@ class PipelineImportValidateAPI(AISTAPIView):
         ),
     )
     def post(self, request, *args, **kwargs) -> Response:
-        serializer = PipelineImportValidateRequestSerializer(data=request.data, context={"request": request})
+        serializer = PipelineImportValidateRequestSerializer(
+            data=request.data, context={"request": request, "action": self.authz.write},
+        )
         serializer.is_valid(raise_exception=True)
 
         scan_type = serializer.validated_data["scan_type"]
         uploaded_file = serializer.validated_data["file"]
+        binding = serializer.validated_data.get("binding")
         validated_report = None
+        if scan_type == DAST_SCAN_TYPE:
+            validated_report = serializer.validated_data["dast_report"]
+            parser_inputs = validated_report.open_sections()
+            actual_source_commit = validated_report.source_commit_for(binding.source_repo_key)
+        else:
+            uploaded_file.seek(0)
+            parser_inputs = [uploaded_file]
+            actual_source_commit = None
         try:
-            binding = serializer.validated_data.get("binding")
-            if scan_type == DAST_SCAN_TYPE:
-                validated_report = serializer.validated_data["dast_report"]
-                parser_inputs = validated_report.open_sections()
-                actual_source_commit = validated_report.source_commit_for(binding.source_repo_key)
-            else:
-                uploaded_file.seek(0)
-                parser_inputs = [uploaded_file]
-                actual_source_commit = None
-            parser = factory.get_parser(scan_type)
-            tests = [test for parser_input in parser_inputs for test in parser.get_tests(scan_type, parser_input)]
-            test = tests[0] if tests else None
-            findings = [finding for parsed_test in tests for finding in parsed_test.findings]
-        except (DastReportValidationError, TypeError, ValueError) as exc:
+            tests = parse_report_tests(factory.get_parser(scan_type), scan_type, parser_inputs)
+        except ReportImportError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        test = tests[0] if tests else None
+        findings = [finding for parsed_test in tests for finding in parsed_test.findings]
 
         out = PipelineImportPreviewSerializer({
             "findings_count": len(findings),
@@ -300,7 +305,7 @@ class PipelineImportAPI(AISTAPIView):
     """Persist an already-validated report upload and fabricate a pipeline from it (async)."""
 
     parser_classes = [MultiPartParser]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SharedScopedRateThrottle]
     throttle_scope = "aist_pipeline_import"
     authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
 
@@ -319,7 +324,9 @@ class PipelineImportAPI(AISTAPIView):
         ),
     )
     def post(self, request, *args, **kwargs) -> Response:
-        serializer = PipelineImportRequestSerializer(data=request.data, context={"request": request})
+        serializer = PipelineImportRequestSerializer(
+            data=request.data, context={"request": request, "action": self.authz.write},
+        )
         serializer.is_valid(raise_exception=True)
 
         project = serializer.validated_data["project"]

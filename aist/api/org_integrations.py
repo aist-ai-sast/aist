@@ -7,16 +7,15 @@ from typing import TYPE_CHECKING, Any
 from celery import states
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-from django.db.models.deletion import ProtectedError
 from django.http import Http404
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, extend_schema_field
 from rest_framework import serializers, status
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 
 from aist.api.common import VpnLinkField
 from aist.api.schema import AISTApiTag
+from aist.api.throttling import SharedScopedRateThrottle
 from aist.authz import (
     Action,
     AISTAPIView,
@@ -41,6 +40,8 @@ from aist.models import (
     AISTProject,
     DastCapabilitySyncStatus,
     DastIntegrationValidationState,
+    IntegrationConnectionError,
+    IntegrationDestinationError,
     Organization,
     OrgIntegration,
     OrgIntegrationBuildEnvVar,
@@ -66,6 +67,11 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 # Serializers
 # ---------------------------------------------------------------------------
+
+# The VPN secret fields that authenticate the client to a server.
+_VPN_CREDENTIAL_FIELDS = ("vpn_password", "client_key", "tls_auth_key")
+# The VPN secret fields that decide which server, proxy and certificate the credentials are presented to.
+_VPN_SERVER_IDENTITY_FIELDS = ("ovpn_content", "ca_cert", "client_cert", "client_key", "tls_auth_key", "tls_key_type")
 
 
 class OrgIntegrationVPNSecretSerializer(serializers.ModelSerializer):
@@ -139,7 +145,22 @@ class OrgIntegrationVPNSecretSerializer(serializers.ModelSerializer):
             for field, value in extracted.items():
                 if field not in attrs or field == "tls_key_type":
                     attrs[field] = value
+        self._require_credentials_for_identity_change(attrs)
         return attrs
+
+    def _require_credentials_for_identity_change(self, attrs):
+        """A new profile, certificate or key needs every stored credential entered again, never reused."""
+        stored = self.instance
+        if stored is None:
+            return
+        if not any(field in attrs and attrs[field] != getattr(stored, field) for field in _VPN_SERVER_IDENTITY_FIELDS):
+            return
+        stored_credentials = [field for field in _VPN_CREDENTIAL_FIELDS if getattr(stored, field)]
+        missing = [field for field in stored_credentials if not attrs.get(field)]
+        if missing:
+            raise serializers.ValidationError(
+                dict.fromkeys(missing, "A new VPN profile, certificate or key needs this credential entered again."),
+            )
 
     def update(self, instance, validated_data):
         # On PATCH: preserve fields not explicitly provided in the request body,
@@ -368,6 +389,7 @@ class OrgIntegrationSerializer(serializers.ModelSerializer):
         if self.instance is None:
             require_manageable_integration_type(self.context["request"].user, itype)
         spec = _spec_for(itype)
+        self._apply_connection(attrs, itype)
         if spec.validate_attrs is not None:
             spec.validate_attrs(self, attrs)
         for owner in _INTEGRATION_TYPE_SPECS.values():
@@ -409,7 +431,8 @@ class OrgIntegrationSerializer(serializers.ModelSerializer):
         string — the shared shape behind Gerrit's username, Gitea's base_url, and DAST's
         gateway_url requirements.
         """
-        if not (self._effective_config(attrs).get(key) or "").strip():
+        value = self._effective_config(attrs).get(key)
+        if not isinstance(value, str) or not value.strip():
             raise serializers.ValidationError({"config": message})
 
     def _validate_gerrit_attrs(self, attrs):
@@ -431,6 +454,36 @@ class OrgIntegrationSerializer(serializers.ModelSerializer):
                 conflicting = conflicting.exclude(pk=self.instance.pk)
             if conflicting.exists():
                 raise serializers.ValidationError({"integration_type": "This organization already has a Google Auth integration. Edit that integration."})
+
+    def _apply_connection(self, attrs, itype):
+        """
+        Settle the config, secret and VPN route this request leaves the integration with.
+
+        :meth:`OrgIntegration.apply_connection` owns the rule; ``attrs`` then carries the config
+        and the secret to store. A secret absent from the request keeps the stored one.
+        """
+        if itype is None:
+            return
+        current = self.instance
+        candidate = OrgIntegration(
+            pk=current.pk if current else None,
+            integration_type=itype,
+            config=current.config if current else {},
+            secret=current.secret if current else "",
+            vpn_integration_id=current.vpn_integration_id if current else None,
+        )
+        secret = attrs.get("secret") if current is None or "secret" in self.initial_data else None
+        vpn = attrs.get("vpn_integration", candidate.vpn_integration)
+        try:
+            candidate.apply_connection(
+                attrs.get("config", candidate.config), secret, vpn_integration_id=vpn.pk if vpn else None,
+            )
+        except IntegrationDestinationError as exc:
+            raise serializers.ValidationError({"config": str(exc)}) from exc
+        except IntegrationConnectionError as exc:
+            raise serializers.ValidationError({"secret": str(exc)}) from exc
+        attrs["config"] = candidate.config
+        attrs["secret"] = candidate.secret
 
     def _validate_gitea_attrs(self, attrs):
         """Gitea is always self-hosted — there is no public default like gitlab.com."""
@@ -522,9 +575,6 @@ class OrgIntegrationSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         spec = _spec_for(instance.integration_type)
         before = spec.snapshot(self, instance) if spec.snapshot is not None else None
-        # On PATCH: if secret is not provided at all, keep existing value.
-        if "secret" not in self.initial_data:
-            validated_data.pop("secret", None)
         nested_writes = self._pop_nested_writes(validated_data)
         instance = super().update(instance, validated_data)
         if spec.after_update is not None:
@@ -675,6 +725,16 @@ class ProjectIntegrationOverrideSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(msg)
         return value
 
+    def validate_config_override(self, value):
+        """A project override never names the system the organization's secret is sent to."""
+        integration_type = self.instance.integration_type if self.instance is not None else None
+        forbidden = set(OrgIntegrationType(integration_type).connection_fields) if integration_type else set()
+        named = sorted(forbidden & set(value or {}))
+        if named:
+            msg = f"A project override cannot set {', '.join(named)}."
+            raise serializers.ValidationError(msg)
+        return value
+
 
 # ---------------------------------------------------------------------------
 # Org-level integration views
@@ -753,7 +813,7 @@ class OrgIntegrationDetailAPI(AISTAPIView):
     def get_throttles(self):
         if self.request.method in SAFE_METHODS:
             return []
-        return [ScopedRateThrottle()]
+        return [SharedScopedRateThrottle()]
 
     authz = ResourcePolicy(resource=OrgIntegration, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
 
@@ -823,13 +883,7 @@ class OrgIntegrationDetailAPI(AISTAPIView):
                     status=status.HTTP_409_CONFLICT,
                 )
         else:
-            try:
-                integration.delete()
-            except ProtectedError:
-                return Response(
-                    {"code": "INTEGRATION_HAS_DEPENDENCIES"},
-                    status=status.HTTP_409_CONFLICT,
-                )
+            integration.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -850,7 +904,7 @@ class OrgIntegrationValidateAPI(AISTAPIView):
     def get_throttles(self):
         if self.request.method in SAFE_METHODS:
             return []
-        return [ScopedRateThrottle()]
+        return [SharedScopedRateThrottle()]
 
     authz = ResourcePolicy(resource=OrgIntegration, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
 

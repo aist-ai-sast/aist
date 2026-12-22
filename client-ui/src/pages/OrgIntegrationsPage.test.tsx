@@ -649,7 +649,6 @@ describe("OrgIntegrationsPage — source control, VPN, Claude and notification i
     fireEvent.click(within(section).getByRole("button", { name: /edit/i }));
     expect(within(section).queryByText("VPN Integration")).not.toBeInTheDocument();
     fireEvent.change(within(section).getByLabelText("Username"), { target: { value: " ci-bot " } });
-    fireEvent.change(within(section).getByPlaceholderText("10.0.0.1"), { target: { value: "10.8.0.1" } });
     fireEvent.click(within(section).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(updateIntegrationMutateAsync).toHaveBeenCalledTimes(1));
@@ -658,7 +657,7 @@ describe("OrgIntegrationsPage — source control, VPN, Claude and notification i
     expect(payload).toEqual({
       integration_type: "VPN",
       name: "Office VPN",
-      config: { ping_target: "10.8.0.1" },
+      config: {},
       is_active: true,
       vpn_secret: { vpn_username: "ci-bot" },
     });

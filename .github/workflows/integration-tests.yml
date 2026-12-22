@@ -77,6 +77,9 @@ jobs:
       - name: Set field encryption key
         run: |
           echo "FIELD_ENCRYPTION_KEY=$(python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" >> "$GITHUB_ENV"
+          echo "DD_SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" >> "$GITHUB_ENV"
+          echo "DD_CREDENTIAL_AES_256_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')" >> "$GITHUB_ENV"
+          echo "DD_DATABASE_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')" >> "$GITHUB_ENV"
 
       - name: Start Dojo
         run: docker compose $COMPOSE_FILES up --no-deps -d postgres nginx celerybeat celeryworker mailhog uwsgi valkey

@@ -130,6 +130,19 @@ describe("useFileSnippet", () => {
     expect(mockedFetchFileContent).toHaveBeenCalledTimes(1);
   });
 
+  it("explains a repository that is not bound to an integration and does not retry it", async () => {
+    mockedFetchFileContent.mockReset();
+    mockedFetchFileContent.mockRejectedValue(scmError("scm_source_unreadable"));
+    const { result } = renderHook(
+      () => useFileSnippet({ sourceFileLink: "/unbound.txt", line: 5 }),
+      { wrapper: ({ children }) => withQueryClient(children) },
+    );
+
+    await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 3000 });
+    expect(result.current.scmErrorMessage).toMatch(/not connected to an SCM integration/);
+    expect(mockedFetchFileContent).toHaveBeenCalledTimes(1);
+  });
+
   it("explains a temporarily unavailable SCM", async () => {
     mockedFetchFileContent.mockReset();
     mockedFetchFileContent.mockRejectedValue(scmError("scm_unavailable"));

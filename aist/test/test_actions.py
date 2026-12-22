@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from dojo.models import Engagement, Finding, Product, Product_Type, SLA_Configuration, Test, Test_Type
+from dojo.models import Engagement, Finding, Product, Product_Type, SLA_Configuration, System_Settings, Test, Test_Type
 
 from aist.actions import EmailAction, SlackAction, WriteLogAction
 from aist.models import (
@@ -185,6 +185,25 @@ class ActionsTests(TestCase):
         )
         SlackAction(action).run(pipeline=self.pipeline, new_status=AISTStatus.FINISHED)
         self.assertTrue(mock_post.called)
+
+    @patch("aist.actions.AISTSlackNotificationManager.send_message_with_file")
+    @patch("aist.actions.AISTSlackNotificationManager.post_message_with_token")
+    def test_an_organization_without_slack_never_posts_through_the_platform_token(self, mock_post, mock_file):
+        platform_slack_credential = "xoxb-platform"
+        settings_row = System_Settings.objects.first() or System_Settings.objects.create()
+        settings_row.slack_token = platform_slack_credential
+        settings_row.save()
+        self.assertTrue(System_Settings.objects.filter(slack_token=platform_slack_credential).exists())
+        self.slack_integration.delete()
+        action = self._make_action(
+            AISTLaunchConfigAction.ActionType.PUSH_TO_SLACK,
+            {"channels": ["#alerts"], "include_ai_csv": False},
+        )
+
+        SlackAction(action).run(pipeline=self.pipeline, new_status=AISTStatus.FINISHED)
+
+        mock_post.assert_not_called()
+        mock_file.assert_not_called()
 
     @patch("aist.actions.AISTSlackNotificationManager.post_message_with_token")
     def test_a_branch_name_cannot_become_a_slack_mention(self, mock_post):

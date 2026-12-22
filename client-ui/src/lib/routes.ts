@@ -1,5 +1,6 @@
 type RouteMap = {
   login_url: string;
+  accept_invitation_url: string;
   google_login_url: string;
   login_api_url: string;
   set_password_api_url: string;

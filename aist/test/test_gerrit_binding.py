@@ -27,7 +27,7 @@ class GerritBindingTests(TestCase):
             organization=org,
             integration_type="GERRIT",
             name="Test Gerrit",
-            config={"username": "svc-user"},
+            config={"username": "svc-user", "base_url": "https://gerrit.example.com"},
             secret="httppass",  # noqa: S106 -- test fixture
         )
         self.binding = ScmGerritBinding.objects.create(scm=self.repo, org_integration=self.integration)
@@ -57,14 +57,14 @@ class GerritBindingTests(TestCase):
             binding.build_clone_url(repo),
             "https://svc-user:httppass@gerrit.example.com/a/All-Projects",
         )
-        self.assertIn("/a/projects/All-Projects/", binding.build_raw_url(repo, "main", "f.c"))
+        self.assertIn("/a/projects/All-Projects/", binding.file_url(repo, "main", "f.c"))
 
     def test_build_clone_url_embeds_credentials_on_plain_http_host(self):
         # Self-hosted Gerrit is frequently reachable only over http:// on an
         # internal network — credentials must still be embedded, not silently
         # dropped (regression: a hardcoded "https://" replace was a no-op here).
-        self.repo.base_url = "http://gerrit.internal:8080"
-        self.repo.save(update_fields=["base_url"])
+        self.integration.config = {"username": "svc-user", "base_url": "http://gerrit.internal:8080"}
+        self.integration.save(update_fields=["config"])
         url = self.binding.build_clone_url(self.repo)
         self.assertEqual(
             url,
@@ -78,8 +78,8 @@ class GerritBindingTests(TestCase):
         self.binding.org_integration.config = {}
         self.assertIsNone(self.binding.build_clone_url(self.repo))
 
-    def test_build_raw_url_targets_gerrit_content_endpoint(self):
-        url = self.binding.build_raw_url(self.repo, "main", "src/a.c")
+    def test_file_url_targets_gerrit_content_endpoint(self):
+        url = self.binding.file_url(self.repo, "main", "src/a.c")
         self.assertEqual(
             url,
             "https://gerrit.example.com/a/projects/platform%2Fbuild%2Fsoong"
@@ -100,7 +100,17 @@ class GerritBindingTests(TestCase):
             data = self.repo.read_file("main", "src/a.c")
 
         self.assertEqual(data, b"int main() {}")
-        self.assertEqual(host.last.url, self.binding.build_raw_url(self.repo, "main", "src/a.c"))
+        self.assertEqual(host.last.url, self.binding.file_url(self.repo, "main", "src/a.c"))
+
+    def test_reads_go_to_the_integration_even_when_the_repository_reported_another_host(self):
+        self.repo.base_url = "https://attacker.example"
+        self.repo.save(update_fields=["base_url"])
+
+        with FakeScmHost(body=b"aW50IG1haW4oKSB7fQ==") as host:
+            self.repo.read_file("main", "src/a.c")
+
+        self.assertTrue(host.last.url.startswith("https://gerrit.example.com/a/projects/"))
+        self.assertTrue(self.repo.clone_url.startswith("https://svc-user:httppass@gerrit.example.com/"))
 
     def test_read_file_returns_none_on_404(self):
         with FakeScmHost(status_code=404):

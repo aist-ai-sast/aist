@@ -42,6 +42,8 @@ from aist.models.launching import (
     PipelineLaunchRequestState,
 )
 from aist.models.organizations import (
+    IntegrationConnectionError,
+    IntegrationDestinationError,
     Organization,
     OrgIntegration,
     OrgIntegrationBuildEnvVar,
@@ -143,6 +145,8 @@ __all__ = [
     "GoogleAccessRequest",
     "GoogleAccountPolicy",
     "GoogleRequestStatus",
+    "IntegrationConnectionError",
+    "IntegrationDestinationError",
     "Invitation",
     "LaunchSchedule",
     "LocalTriageBatch",

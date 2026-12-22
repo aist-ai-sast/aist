@@ -7,7 +7,9 @@ from pathlib import Path
 import yaml
 from django.conf import settings
 from django.core.checks import Error, Tags, register
+from django.core.exceptions import ImproperlyConfigured
 from django.db import OperationalError, ProgrammingError
+from dojo.checks import SHIPPED_CREDENTIAL_KEYS, SHIPPED_SECRET_KEYS
 from dojo.models import Global_Role
 
 from aist.execution.contracts import PipelineExecutionKind
@@ -153,3 +155,47 @@ def validate_execution_runtime(app_configs, **kwargs):
             ),
         ]
     return []
+
+
+AIST_DEPLOYMENT_CHECK_TAG = "aist_deployment"
+
+# Values published with AIST beyond the embedded platform's own shipped keys: the field-encryption key in
+# its settings and the database password the Compose files used to fall back to.
+_PUBLISHED_FIELD_ENCRYPTION_KEYS = frozenset({"8fXhDgOkQXCi2TjuPcomS0swNpj6ynTVuT3H2QrwZlk="})
+_PUBLISHED_DATABASE_PASSWORDS = frozenset({"defectdojo"})
+
+
+def _configured_secret(name: str) -> str:
+    """A secret setting's value; reading an empty SECRET_KEY raises, so that reads as empty."""
+    try:
+        return getattr(settings, name, "") or ""
+    except ImproperlyConfigured:
+        return ""
+
+
+@register(AIST_DEPLOYMENT_CHECK_TAG, deploy=True)
+def refuse_published_secrets(app_configs, **kwargs):
+    """Fail deployment while a key or the database password is empty or published, or a configured GitHub App has no webhook secret."""
+    secrets = (
+        ("DD_SECRET_KEY", _configured_secret("SECRET_KEY"), SHIPPED_SECRET_KEYS),
+        ("DD_CREDENTIAL_AES_256_KEY", _configured_secret("CREDENTIAL_AES_256_KEY"), SHIPPED_CREDENTIAL_KEYS),
+        ("FIELD_ENCRYPTION_KEY", _configured_secret("FIELD_ENCRYPTION_KEY"), _PUBLISHED_FIELD_ENCRYPTION_KEYS),
+        ("DD_DATABASE_PASSWORD", settings.DATABASES["default"].get("PASSWORD") or "", _PUBLISHED_DATABASE_PASSWORDS),
+    )
+    errors = [
+        Error(
+            f"{name} is empty or a value published with AIST.",
+            hint=f"Set a unique random {name} in the deployment environment.",
+            id="aist.E011",
+        )
+        for name, value, published in secrets
+        if not value or value in published
+    ]
+    github_app = getattr(settings, "GITHUB_APP", None) or {}
+    if github_app.get("APP_ID") and not github_app.get("WEBHOOK_SECRET"):
+        errors.append(Error(
+            "The GitHub App is configured without WEBHOOK_SECRET, so its webhook cannot be authenticated.",
+            hint="Set WEBHOOK_SECRET to the secret configured on the GitHub App.",
+            id="aist.E012",
+        ))
+    return errors

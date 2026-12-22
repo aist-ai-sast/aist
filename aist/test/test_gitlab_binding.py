@@ -25,6 +25,7 @@ class GitlabBindingTests(TestCase):
             organization=org,
             integration_type="GITLAB",
             name="Test GitLab",
+            config={"base_url": "https://gitlab.example.com"},
             secret="token",  # noqa: S106
         )
         self.binding = ScmGitlabBinding.objects.create(scm=self.repo, org_integration=self.integration)
@@ -42,10 +43,16 @@ class GitlabBindingTests(TestCase):
         # Self-hosted GitLab is sometimes reachable only over http:// on an
         # internal network — the token must still be embedded, not silently
         # dropped (regression: a hardcoded "https://" replace was a no-op here).
-        self.repo.base_url = "http://gitlab.internal:8929"
-        self.repo.save(update_fields=["base_url"])
+        self.integration.config = {"base_url": "http://gitlab.internal:8929"}
+        self.integration.save(update_fields=["config"])
         url = self.binding.build_clone_url(self.repo)
         self.assertEqual(url, "http://oauth2:token@gitlab.internal:8929/group/repo.git")
+
+    def test_clone_url_ignores_the_address_the_repository_reported(self):
+        self.repo.base_url = "https://attacker.example"
+        self.repo.save(update_fields=["base_url"])
+
+        self.assertEqual(self.repo.clone_url, "https://oauth2:token@gitlab.example.com/group/repo.git")
 
     @patch("aist.models.scm.gitlab.Gitlab")
     def test_get_project_info_returns_attributes(self, mock_gitlab):
@@ -86,13 +93,14 @@ class GitlabBindingTests(TestCase):
         self.assertEqual(session.proxies.get("http"), proxy)
 
     @patch("aist.models.scm.gitlab.Gitlab")
-    def test_get_project_info_without_proxy_url_has_no_session(self, mock_gitlab):
-        """When proxy_url is None (default), no session kwarg is passed."""
+    def test_get_project_info_without_proxy_url_connects_directly_to_the_integration(self, mock_gitlab):
         mock_project = Mock()
         mock_project.attributes = {"default_branch": "main"}
         mock_gitlab.return_value.projects.get.return_value = mock_project
 
         self.binding.get_project_info(self.repo)
 
-        _, kwargs = mock_gitlab.call_args
-        self.assertNotIn("session", kwargs)
+        args, kwargs = mock_gitlab.call_args
+        self.assertEqual(args[0], "https://gitlab.example.com")
+        self.assertEqual(dict(kwargs["session"].proxies), {})
+        self.assertFalse(kwargs["session"].trust_env)

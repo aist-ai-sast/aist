@@ -50,9 +50,7 @@ export type InvitePayload = {
   project_grants?: { project_id: number; role_id: number }[];
 };
 
-export type InviteResult =
-  | { outcome: "invited"; invitation_id: number; email: string }
-  | { outcome: "added"; user_id: number; email: string };
+export type InviteResult = { invitation_id: number; email: string };
 
 const membersKey = (orgId: number) => ["org-members", orgId];
 
@@ -97,9 +95,7 @@ export function useAddUser(orgId: number, platformUrl?: string) {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-    onSuccess: (result) => queryClient.invalidateQueries({
-      queryKey: result.outcome === "added" ? membersKey(orgId) : ["invitations"],
-    }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["invitations"] }),
   });
 }
 
@@ -112,9 +108,7 @@ export function useAssignMember(orgId: number, userId: number) {
 }
 
 export function inviteResultMessage(result: InviteResult): string {
-  return result.outcome === "added"
-    ? `${result.email} already has an account. Access granted immediately. No email was sent.`
-    : `Invitation created for ${result.email}. Check delivery in Invitations.`;
+  return `Invitation created for ${result.email}. Check delivery in Invitations.`;
 }
 
 export function useChangeMemberRole(orgId: number) {

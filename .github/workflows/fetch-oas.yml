@@ -32,6 +32,13 @@ jobs:
              docker pull aist/aist-nginx:${{ env.release_version }}-alpine
              docker images
 
+      - name: Set deployment secrets
+        run: |
+          echo "DD_SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" >> "$GITHUB_ENV"
+          echo "DD_CREDENTIAL_AES_256_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')" >> "$GITHUB_ENV"
+          echo "DD_DATABASE_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')" >> "$GITHUB_ENV"
+          echo "FIELD_ENCRYPTION_KEY=$(python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" >> "$GITHUB_ENV"
+
       - name: Start Dojo
         run: docker compose -f docker-compose.yml up --no-deps -d valkey postgres uwsgi nginx
         env:

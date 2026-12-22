@@ -15,15 +15,26 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 from dojo.decorators import dojo_ratelimit
 from rest_framework.exceptions import APIException
+from rest_framework.exceptions import ValidationError as DRFValidationError
 
 from aist.authz.permissions import require_administrator
 from aist.authz.policy import Action, queryset_for_action
-from aist.members.invitations import accept, access_label, from_token, invitation_projects, scope_label
+from aist.members.invitations import (
+    accept,
+    accept_existing,
+    access_label,
+    decline,
+    from_token,
+    has_account,
+    invitation_projects,
+    is_addressed_to,
+    scope_label,
+)
 from aist.models import Organization, OrgIntegrationType
 from aist.models.google_access import GoogleAccessRequest, GoogleRequestStatus
 from aist.sso.adapters import start_google
 from aist.sso.config import discover_google_client, google_enabled
-from aist.sso.decisions import GoogleAccessMode, GoogleDecision, InvitationMethod
+from aist.sso.decisions import GoogleAccessMode, GoogleDecision, InvitationDecision, InvitationMethod, InvitationPage
 from aist.sso.forms import (
     GoogleApprovalForm,
     GoogleDecisionForm,
@@ -198,41 +209,86 @@ def organization_policy(request, pk):
     })
 
 
+_INVITATION_TEMPLATE = "aist/sso/invitation.html"
+_ACCESS_CHANGED = "Access changed. Contact the sender to review this invitation."
+
+
+def _invitation_page(request, page: InvitationPage, *, status=200, **context):
+    return render(request, _INVITATION_TEMPLATE, {**context, "page": page, "pages": InvitationPage}, status=status)
+
+
 @never_cache
 @csrf_protect
 @sensitive_post_parameters("token", "new_password1", "new_password2")
 @require_http_methods(["GET", "POST"])
 @dojo_ratelimit(key="ip")
 def accept_invitation(request):
-    template = "aist/sso/invitation.html"
     if request.method == "GET":
-        return render(request, template)
+        return _invitation_page(request, InvitationPage.OPENING)
     token = request.POST.get("token", "")
-    context = {"token": token, "requirements": password_validators_help_texts(), "methods": InvitationMethod}
+    context = {"token": token, "requirements": password_validators_help_texts(), "methods": InvitationMethod,
+               "decisions": InvitationDecision}
     try:
         invite = from_token(token)
-        if request.user.is_authenticated:
-            msg = "You are signed in. Open the invitation in a private window to continue."
-            raise PermissionDenied(msg)
-        route = _available_google_route(invite)
         context.update(invite=invite, access=access_label(invite), scope=scope_label(invite),
-                       projects=invitation_projects([invite], actor=invite.invited_by).values(), google=bool(route))
-        method = request.POST.get("method")
-        if method == InvitationMethod.GOOGLE and route:
-            return start_google(request, route)
-        if method is not None and method != InvitationMethod.PASSWORD:
-            msg = "Choose an available sign-in method."
-            raise PermissionDenied(msg)
-        if method == InvitationMethod.PASSWORD:
-            _accept_password(invite, request.POST)
-            return render(request, template, {"accepted": invite.email})
-    except PermissionDenied as exc:
-        return render(request, template, {"error": str(exc)}, status=403)
-    except (APIException, IntegrityError):
-        return render(request, template, {"error": "Access changed. Contact the sender to review this invitation."}, status=409)
+                       projects=invitation_projects([invite], actor=invite.invited_by).values())
+        decision = request.POST.get("decision")
+        if request.user.is_authenticated and decision == InvitationDecision.SIGN_OUT:
+            logout(request)
+        if request.user.is_authenticated:
+            return _signed_in_invitation(request, context, invite, decision)
+        return _anonymous_invitation(request, context, invite)
     except ValidationError as exc:
-        context["errors"] = exc.message_dict
-    return render(request, template, context)
+        return _invitation_page(request, InvitationPage.CHOOSE_METHOD, errors=exc.message_dict, **context)
+    except (PermissionDenied, APIException, IntegrityError) as exc:
+        message, status = _refusal(exc)
+        return _invitation_page(request, InvitationPage.ERROR, status=status, error=message)
+
+
+def _refusal(exc) -> tuple[str, int]:
+    """The message and status an invitation refusal is shown with."""
+    if isinstance(exc, PermissionDenied):
+        return str(exc), 403
+    if isinstance(exc, DRFValidationError):
+        return _first_detail(exc.detail), 409
+    return _ACCESS_CHANGED, 409
+
+
+def _anonymous_invitation(request, context, invite):
+    """A visitor who is not signed in: an existing account signs in first; a new one chooses a sign-in method."""
+    if has_account(invite.email):
+        return _invitation_page(request, InvitationPage.EXISTING_ACCOUNT, **context)
+    route = _available_google_route(invite)
+    method = request.POST.get("method")
+    if method == InvitationMethod.GOOGLE and route:
+        return start_google(request, route)
+    if method is not None and method != InvitationMethod.PASSWORD:
+        msg = "Choose an available sign-in method."
+        raise PermissionDenied(msg)
+    if method == InvitationMethod.PASSWORD:
+        _accept_password(invite, request.POST)
+        return _invitation_page(request, InvitationPage.ACCEPTED, accepted=invite.email)
+    return _invitation_page(request, InvitationPage.CHOOSE_METHOD, google=bool(route), **context)
+
+
+def _signed_in_invitation(request, context, invite, decision):
+    """The signed-in invitee joins or declines; anyone else is asked to sign out."""
+    if not is_addressed_to(invite, request.user):
+        return _invitation_page(request, InvitationPage.OTHER_ACCOUNT, **context)
+    if decision == InvitationDecision.JOIN:
+        organization = accept_existing(request.user, invite.pk, invite.revision)
+        return _invitation_page(request, InvitationPage.JOINED, joined=organization.name)
+    if decision == InvitationDecision.DECLINE:
+        decline(request.user, invite.pk, invite.revision)
+        return _invitation_page(request, InvitationPage.DECLINED)
+    return _invitation_page(request, InvitationPage.MEMBER_CHOICE, **context)
+
+
+def _first_detail(detail):
+    """The first message of a DRF error detail, however it is nested."""
+    while isinstance(detail, (dict, list)):
+        detail = next(iter(detail.values()), "") if isinstance(detail, dict) else (detail[0] if detail else "")
+    return str(detail)
 
 
 def _available_google_route(invite):

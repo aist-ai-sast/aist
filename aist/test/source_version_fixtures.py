@@ -130,7 +130,7 @@ class SourceVersionMixin:
             organization=organization,
             integration_type=OrgIntegrationType.GERRIT,
             name="Corporate Gerrit",
-            config={"username": "svc-aist"},
+            config={"username": "svc-aist", "base_url": f"https://{host}"},
             secret=GERRIT_HTTP_PASSWORD,
             is_active=True,
         )

@@ -7,11 +7,10 @@ from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.utils import timezone
 from dojo.models import UserContactInfo
-from single_session.signals import remove_all_sessions
 
 from aist.authz.members import managed_organizations
 from aist.authz.permissions import require_administrator
-from aist.members.accounts import account_for, allocate_account, lock_address
+from aist.members.accounts import account_for, allocate_account, end_credentials, lock_address
 from aist.members.invitations import accept, active_invitations
 from aist.members.service import OrganizationMembershipService
 from aist.models import Organization
@@ -100,7 +99,7 @@ def _disable_password_sign_in(user):
     user.set_unusable_password()
     user.save(update_fields=["password"])
     UserContactInfo.objects.filter(user=user).update(force_password_reset=False)
-    remove_all_sessions(sender=type(user), user=user, request=None)
+    end_credentials(user)
 
 
 def _pending_request(request_id):

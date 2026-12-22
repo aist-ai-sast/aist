@@ -16,9 +16,9 @@ from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import APIException, NotFound
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 
 from aist.api.schema import AISTApiTag
+from aist.api.throttling import SharedScopedRateThrottle
 from aist.authz import Action, AISTAPIView, Audience, ResourcePolicy
 from aist.models import AISTPipeline
 from aist.services.dast_queue import (
@@ -178,10 +178,10 @@ class PipelineDastQueueAPI(AISTAPIView):
     """Read one page of a DAST run's queue, with the descriptor it is rendered from."""
 
     # Reading is cached under the gateway's own cadence, but `force` bypasses that cache, so the
-    # endpoint is still a way to reach a tenant-supplied host on demand and carries the same bound
-    # as the other gateway-facing endpoints.
+    # endpoint is still a way to reach a tenant-supplied host on demand; it shares the queue
+    # surface's bound with the command endpoint.
     throttle_scope = "aist_dast_queue"
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SharedScopedRateThrottle]
 
     authz = _PLATFORM_DAST_QUEUE_POLICY
 
@@ -216,7 +216,7 @@ class PipelineDastQueueCommandAPI(AISTAPIView):
     """Send one operator command to a DAST run's queue."""
 
     throttle_scope = "aist_dast_queue"
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SharedScopedRateThrottle]
 
     authz = _PLATFORM_DAST_QUEUE_POLICY
 
@@ -287,7 +287,7 @@ class PipelineDastQueueCommandOutcomeAPI(AISTAPIView):
     # collects one answer about twenty times. Sharing the gateway's bound would let an operator's
     # own polling spend what their next command needs.
     throttle_scope = "aist_dast_queue_poll"
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SharedScopedRateThrottle]
 
     authz = _PLATFORM_DAST_QUEUE_POLICY
 

@@ -88,7 +88,8 @@ export default defineConfig(({ mode }) => {
       outDir: "dist",
       emptyOutDir: true,
       manifest: "assets/manifest.json",
-      sourcemap: true,
+      // A production build publishes no source maps; any other mode keeps them for debugging.
+      sourcemap: mode !== "production",
       minify: false,
       rollupOptions: {
         input: { portal: "index.html", public: "src/public.ts" },

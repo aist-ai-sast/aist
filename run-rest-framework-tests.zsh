@@ -9,6 +9,10 @@ export DEFECT_DOJO_OS=${DEFECT_DOJO_OS:-debian}
 export DJANGO_VERSION=${DJANGO_VERSION:-debian}
 export DD_DATABASE_USER=defectdojo
 export DD_DATABASE_PASSWORD=defectdojo
+# The Compose files require these; a throwaway test stack gets random ones.
+export DD_SECRET_KEY=${DD_SECRET_KEY:-$(openssl rand -hex 32)}
+export DD_CREDENTIAL_AES_256_KEY=${DD_CREDENTIAL_AES_256_KEY:-$(openssl rand -hex 16)}
+export FIELD_ENCRYPTION_KEY=${FIELD_ENCRYPTION_KEY:-$(openssl rand -base64 32 | tr '+/' '-_')}
 export DD_DATABASE_NAME=test_defectdojo
 export DD_TEST_DATABASE_NAME=test_defectdojo
 export DD_APPEND_SLASH=False

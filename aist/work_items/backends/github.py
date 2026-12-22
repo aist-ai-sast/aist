@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import logging
+from functools import cached_property
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 import requests
 
 from aist.models import WorkItemStatusCategory
+from aist.models.organizations import GITHUB_API_URL
 from aist.work_items.backends.base import RemoteIssueInfo, WorkItemBackend, WorkItemSyncError
 from aist.work_items.backends.registry import register_backend
 
@@ -15,12 +17,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("aist.work_items")
 
-_GITHUB_API = "https://api.github.com"
+
 _TIMEOUT = 10  # seconds
 
 # GitHub issue state → our category.
 # ``state_reason`` refines "closed" into DONE vs CANCELLED ("not_planned").
-_STATE_TO_CATEGORY: dict[str, str] = {
+_STATE_TO_CATEGORY: dict[str, WorkItemStatusCategory] = {
     "open": WorkItemStatusCategory.OPEN,
     "closed": WorkItemStatusCategory.DONE,
 }
@@ -34,11 +36,11 @@ class GithubIssuesBackend(WorkItemBackend):
 
     Auth priority:
     1. ``api_token`` on the provider (PAT or fine-grained token).
-    2. GitHub App installation already linked to the organisation — zero extra
-       config needed if the org imported a project via the GitHub App.
+    2. The organization's GitHub App installation, only when ``base_url`` is blank:
+       an installation token goes only to its own installation's API.
 
-    ``base_url`` is optional. When blank, it is auto-discovered from any existing
-    ``ScmGithubBinding`` in the organisation (useful for GHES).
+    ``base_url`` is optional. When blank, requests go to the API of the organization's
+    GitHub App installation (useful for GHES), or github.com's.
 
     ``provider_config`` needs no ``repo_owner`` / ``repo_name`` — they are
     parsed from each link's ``external_url`` at sync time.
@@ -60,16 +62,17 @@ class GithubIssuesBackend(WorkItemBackend):
             .first()
         )
 
-    def _api_base(self) -> str:
-        base = (self.provider.base_url or "").rstrip("/")
+    def connection_url(self) -> str:
+        """
+        The provider's ``base_url``; when blank, the API of the organization's GitHub App installation.
+
+        An installation token is only ever sent to its own installation's API.
+        """
+        base = (self.provider.base_url or "").strip().rstrip("/")
         if base:
             return base
         binding = self._installation_binding()
-        if binding and binding.org_integration:
-            base_api_url = (binding.org_integration.config or {}).get("base_api_url", "")
-            if base_api_url:
-                return base_api_url.rstrip("/")
-        return _GITHUB_API
+        return binding.api_url() if binding else GITHUB_API_URL
 
     def _headers(self) -> dict[str, str]:
         base = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
@@ -77,13 +80,19 @@ class GithubIssuesBackend(WorkItemBackend):
         if token:
             base["Authorization"] = f"Bearer {token}"
             return base
-        # Fall back to existing GitHub App installation in the org
+        if (self.provider.base_url or "").strip():
+            # A configured address is the tenant's; the installation token belongs to the installation's API.
+            return base
         binding = self._installation_binding()
         if binding:
             install_headers = binding.get_auth_headers()
             if install_headers:
                 base.update(install_headers)
         return base
+
+    @cached_property
+    def _session(self) -> requests.Session:
+        return self._make_proxied_session()
 
     # ------------------------------------------------------------------
     # Repo / issue resolution
@@ -118,12 +127,7 @@ class GithubIssuesBackend(WorkItemBackend):
 
     def validate_credentials(self) -> bool:
         try:
-            resp = requests.get(
-                f"{self._api_base()}/user",
-                headers=self._headers(),
-                timeout=_TIMEOUT,
-                proxies=self._proxies(),
-            )
+            resp = self._session.get(f"{self.connection_url()}/user", headers=self._headers(), timeout=_TIMEOUT)
         except requests.RequestException:
             logger.debug("GitHub credential validation failed for provider %s", self.provider.pk, exc_info=True)
             return False
@@ -151,13 +155,14 @@ class GithubIssuesBackend(WorkItemBackend):
             msg = "WorkItemLink has no external_id or external_key to identify the issue number"
             raise WorkItemSyncError(msg)
 
-        url = f"{self._api_base()}/repos/{owner}/{repo}/issues/{issue_number}"
+        url = f"{self.connection_url()}/repos/{owner}/{repo}/issues/{issue_number}"
 
         try:
-            resp = requests.get(url, headers=self._headers(), timeout=_TIMEOUT, proxies=self._proxies())
+            resp = self._session.get(url, headers=self._headers(), timeout=_TIMEOUT)
         except requests.RequestException as exc:
-            msg = f"GitHub request failed: {exc}"
-            raise WorkItemSyncError(msg) from exc
+            logger.warning("GitHub issue request failed (provider %s): %s", self.provider.pk, exc)
+            msg = "GitHub issue request failed"
+            raise WorkItemSyncError.for_status(msg) from exc
 
         if resp.status_code == 404:
             msg = f"GitHub issue #{issue_number} not found in {owner}/{repo}"
@@ -166,8 +171,9 @@ class GithubIssuesBackend(WorkItemBackend):
             msg = "GitHub API returned 401 Unauthorized - check api_token or GitHub App installation"
             raise WorkItemSyncError(msg)
         if not resp.ok:
-            msg = f"GitHub API error {resp.status_code}: {resp.text[:200]}"
-            raise WorkItemSyncError(msg)
+            logger.warning("GitHub issue request refused (provider %s): %s", self.provider.pk, resp.text[:500])
+            msg = "GitHub issue request refused"
+            raise WorkItemSyncError.for_status(msg, resp.status_code)
 
         data = resp.json()
         state: str = data.get("state", "open")

@@ -46,6 +46,15 @@ sidecar owned by a pipeline execution.
    private access, select this VPN.
 5. Validate the consuming integration through the normal integration action.
 
+Validating the VPN integration itself checks that its profile names a VPN
+server; it sends nothing over the network, so it cannot be used to learn
+whether an address answers. The tunnel is tested by the operation that uses
+it. A new profile, CA certificate, client certificate, client key, TLS key, or
+TLS key type is accepted only with every stored credential (password, client
+key, TLS key) entered again in the same request, so a stored credential is
+never presented to a server, proxy, or CA the change introduces. Changing only
+the username or password keeps the rest.
+
 The selected route must be an active VPN integration of the consumer's own
 organization. AIST rejects any other choice when the consumer is saved, and it
 checks the same rule again before using the route: a route that was disabled or
@@ -86,9 +95,13 @@ OpenVPN options or server settings. The sidecar image is
   the platform network, so the organization's VPN server cannot reach the
   platform through the sidecar. The same rules apply over IPv6 when the
   platform network has IPv6; a sidecar that cannot apply them does not start.
-  The tunnel itself, the proxy, and
-  build or DAST containers that share the sidecar's network are not OpenVPN's
+  Build or DAST containers that share the sidecar's network are not OpenVPN's
   connections and are not affected.
+- **The proxy cannot reach the platform.** The sidecar's HTTP proxy, which
+  AIST uses for VPN-routed requests, runs as its own unprivileged user. It
+  cannot open a connection to the platform's container network, loopback, or
+  link-local addresses, so a name the organization's VPN DNS resolves to a
+  platform address is refused there; its replies to the platform worker pass.
 - **Script hooks never run.** The sidecar starts OpenVPN with script execution
   limited to its own built-in commands, and its command-line options override
   the profile's. OpenVPN refuses every user script hook, such as `up`, `down`,

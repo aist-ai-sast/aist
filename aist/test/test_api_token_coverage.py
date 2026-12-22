@@ -5,7 +5,8 @@ Endpoints are discovered from the URLconf / router at runtime (NOT hardcoded), s
 these tests keep holding as endpoints are added:
 
 - Every AIST API endpoint accepts a scoped token (ScopedTokenAuthentication is in
-  effect), with one documented exception (the superuser token overview).
+  effect), except the sign-in, password and token endpoints, which declare
+  SESSION_ONLY_AUTHENTICATION and must refuse a token.
 - No vendor admin API endpoint accepts a scoped token — the admin guard denies
   every ``/aist-admin/api/v2/...`` route for an ``aistpat_`` token.
 """
@@ -18,15 +19,15 @@ from django.test.client import RequestFactory
 from dojo.models import Product_Type
 
 from aist import api_urls
-from aist.api.tokens import AISTAdminApiTokenListAPI
-from aist.authentication import ScopedTokenAuthentication
+from aist.authentication import SESSION_ONLY_AUTHENTICATION, ScopedTokenAuthentication
 from aist.models import AISTApiToken, ApiTokenScope, Organization
 from aist_site.middleware import AistAdminGuardMiddleware
 
 User = get_user_model()
 
-# Endpoints intentionally NOT reachable by a scoped token (documented).
-_SCOPED_TOKEN_EXEMPT = {AISTAdminApiTokenListAPI}
+
+def _is_session_only(view_class) -> bool:
+    return tuple(getattr(view_class, "authentication_classes", ())) == SESSION_ONLY_AUTHENTICATION
 
 
 def _iter_aist_view_classes():
@@ -46,12 +47,12 @@ class AistApiTokenAcceptanceTests(TestCase):
         for view_class in view_classes:
             authenticators = view_class().get_authenticators()
             has_scoped = any(isinstance(auth, ScopedTokenAuthentication) for auth in authenticators)
-            if not has_scoped and view_class not in _SCOPED_TOKEN_EXEMPT:
+            if has_scoped == _is_session_only(view_class):
                 missing.append(view_class.__name__)
         self.assertEqual(
             missing, [],
-            f"These AIST endpoints do not accept scoped tokens (add ScopedTokenAuthentication "
-            f"or document an exemption): {missing}",
+            f"These AIST endpoints either refuse scoped tokens without declaring SESSION_ONLY_AUTHENTICATION, "
+            f"or declare it and still accept them: {missing}",
         )
 
 

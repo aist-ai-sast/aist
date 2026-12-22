@@ -262,7 +262,7 @@ export default function SettingsPage() {
                         setLoadingAllDevicesLogout(true);
                         try {
                           await logoutAllDevices();
-                          toast.push("Signed out from all devices.", "success");
+                          toast.push("Signed out from all devices and revoked your API tokens.", "success");
                           window.location.reload();
                         } finally {
                           setLoadingAllDevicesLogout(false);
@@ -272,7 +272,7 @@ export default function SettingsPage() {
                       <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
                         <path fill="currentColor" d="M12 2 1 21h22L12 2Zm1 15h-2v2h2v-2Zm0-7h-2v5h2v-5Z" />
                       </svg>
-                      Sign out all devices
+                      Sign out all devices and revoke API tokens
                     </button>
                   </div>
                 </div>

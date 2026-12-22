@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 def gerrit_rest(integration: OrgIntegration, session: requests.Session) -> tuple[pygerrit2.GerritRestAPI, str]:
     """Build a pygerrit2 REST client for an integration over the given session."""
-    base_url = ((integration.config or {}).get("base_url") or "").rstrip("/")
+    base_url = integration.connection_url() or ""
     username = ((integration.config or {}).get("username") or "").strip()
     password = (integration.secret or "").strip()
     auth = pygerrit2.HTTPBasicAuth(username, password) if username and password else None
@@ -52,10 +52,12 @@ def gitea_headers(integration: OrgIntegration) -> dict:
 
 def probe_gitlab(integration: OrgIntegration) -> tuple[bool, str]:
     """Authenticate the stored token against the GitLab instance, over the integration's route."""
-    base_url = (integration.config or {}).get("base_url") or "https://gitlab.com"
     try:
         with integration.scoped_session(execution_id=f"validate-{integration.pk}") as session:
-            gl = gitlab.Gitlab(base_url, private_token=integration.secret or None, session=session)
+            gl = gitlab.Gitlab(
+                integration.connection_url(), private_token=integration.secret or None, session=session,
+                keep_base_url=True,
+            )
             gl.auth()
     except Exception as exc:
         logger.exception("Integration[%s] GITLAB validation error", integration.pk)
@@ -71,7 +73,7 @@ def probe_github(integration: OrgIntegration) -> tuple[bool, str]:
 
 def probe_gerrit(integration: OrgIntegration) -> tuple[bool, str]:
     """Read the authenticated Gerrit account, over the integration's route."""
-    if not ((integration.config or {}).get("base_url") or "").strip():
+    if not integration.connection_url():
         return False, "Gerrit integration requires a base_url in config."
     try:
         with integration.scoped_session(execution_id=f"validate-{integration.pk}") as session:
@@ -91,7 +93,7 @@ def probe_gitea(integration: OrgIntegration) -> tuple[bool, str]:
     ``/api/v1/repos/search`` needs only the "read:repository" scope the integration uses;
     ``/api/v1/user`` would also need "read:user".
     """
-    base_url = ((integration.config or {}).get("base_url") or "").rstrip("/")
+    base_url = integration.connection_url()
     if not base_url:
         return False, "Gitea integration requires a base_url in config."
     try:

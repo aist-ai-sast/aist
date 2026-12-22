@@ -12,10 +12,11 @@ from django.utils import timezone
 from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product_Type_Member, Role
 from rest_framework.exceptions import ValidationError
+from rest_framework.test import APIClient
 
 from aist.members.invitations import add_user
 from aist.members.service import OrganizationMembershipService
-from aist.models import Invitation, Organization
+from aist.models import AISTApiToken, ApiTokenScope, Invitation, Organization
 from aist.models.google_access import GoogleAccessRequest, GoogleAccountPolicy, GoogleRequestStatus
 from aist.models.organizations import GoogleLoginMode
 from aist.sso.decisions import GoogleAccessMode, GoogleApproval
@@ -55,6 +56,21 @@ class GoogleAccessTests(TestCase):
         self.assertEqual(first.status, GoogleRequestStatus.PENDING)
         self.assertFalse(User.objects.filter(email=applicant.email).exists())
         self.assertFalse(Product_Type_Member.objects.exists())
+
+    def test_switching_an_existing_account_to_google_revokes_its_api_tokens(self):
+        user = User.objects.create_user("switching", self.identity.email, "pass")
+        token, raw = AISTApiToken.issue(user=user, organization=self.org, name="ci", scope=ApiTokenScope.READ_ONLY)
+        token_client = APIClient()
+        token_client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+        application = submit_request(self.identity, self.org.pk)
+
+        approve_request(application.pk, actor=self.admin, approval=GoogleApproval(
+            organization=self.org, access=GoogleAccessMode.FULL, role_id=Roles.Reader.value, link_existing=True,
+        ))
+
+        token.refresh_from_db()
+        self.assertIsNotNone(token.revoked_at)
+        self.assertIn(token_client.get(reverse("aist_api:me")).status_code, {401, 403})
 
     def test_approval_assigns_existing_rbac_without_password(self):
         application = submit_request(self.identity, self.org.pk)
@@ -308,12 +324,16 @@ class GoogleAccessTests(TestCase):
         service = OrganizationMembershipService(self.org, self.admin)
         with self.assertRaisesMessage(ValidationError, "Google sign-in"):
             service.reset_password(user_id=user.pk)
+        OrganizationMembershipService(self.org, self.admin).remove_member(user_id=user.pk)
         user.is_active = False
         user.save()
+        result = add_user(actor=self.admin, organization=self.org, proposal=Invitation(email=user.email, role_id=Roles.Reader.value))
+        self.assertTrue(Invitation.objects.filter(pk=result.invitation_id, email=user.email.lower()).exists())
         with self.assertRaisesMessage(ValidationError, "disabled"):
-            add_user(actor=self.admin, organization=self.org, proposal=Invitation(email=user.email, role_id=Roles.Reader.value))
+            service.assign_member(user, role_id=Roles.Reader.value)
         user.refresh_from_db()
         self.assertFalse(user.is_active)
+        self.assertFalse(Product_Type_Member.objects.filter(user=user).exists())
 
     def test_cannot_disable_own_password_by_preparing_own_account(self):
         with self.assertRaisesMessage(ValueError, "another administrator"):

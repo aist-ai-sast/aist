@@ -15,7 +15,12 @@ state, and an encrypted token when the provider requires one.
 A provider-backed link stores the external ticket identity, URL, title, raw
 status, normalized status category, last refresh time, and any refresh error. A
 manual link stores a URL and is never fetched. The provider and finding must
-belong to the same organization.
+belong to the same organization; a link created from a URL is matched to a
+provider of the finding's organization by host. A refresh error names what
+failed and the tracker's HTTP status, never the tracker's response. A ticket
+URL, whether the tracker answered it or a member entered it, is kept only when
+it is an absolute http(s) address. Changing a provider's base URL or its VPN
+route requires entering its token again.
 
 ## Supported providers
 

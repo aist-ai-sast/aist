@@ -27,7 +27,11 @@ def resolve_integration(project: AISTProject, integration_type: OrgIntegrationTy
 
     Returns None if no integration is configured for the org.
     """
-    from aist.models import OrgIntegration, ProjectIntegrationOverride  # noqa: PLC0415 avoid circular import
+    from aist.models import (  # noqa: PLC0415 avoid circular import
+        OrgIntegration,
+        OrgIntegrationType,
+        ProjectIntegrationOverride,
+    )
 
     override = (
         ProjectIntegrationOverride.objects.filter(
@@ -56,7 +60,12 @@ def resolve_integration(project: AISTProject, integration_type: OrgIntegrationTy
                 )
                 # fall through to org default below
             else:
-                effective_config = {**integration.config, **override.config_override}
+                # A project override never names the system the organization's secret goes to.
+                connection_fields = OrgIntegrationType(integration.integration_type).connection_fields
+                override_config = {
+                    key: value for key, value in (override.config_override or {}).items() if key not in connection_fields
+                }
+                effective_config = {**integration.config, **override_config}
                 return ResolvedIntegration(integration=integration, config=effective_config)
         # override exists but no org_integration (or cross-org detected) → fall through to org default
 

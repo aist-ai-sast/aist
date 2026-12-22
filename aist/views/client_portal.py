@@ -22,6 +22,7 @@ def _replace_str_placeholder(url: str, token: str, name: str) -> str:
 def build_routes() -> dict[str, Any]:
     return {
         "login_url": reverse("client_login"),
+        "accept_invitation_url": reverse("accept_invitation"),
         "google_login_url": reverse("google_access_start") if google_enabled() else "",
         "login_api_url": reverse("aist_api:auth_login"),
         "set_password_api_url": reverse("aist_api:auth_set_password"),

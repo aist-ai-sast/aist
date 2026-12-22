@@ -59,7 +59,7 @@ def _resolve_version_and_mark_uploading(
 def _import_report_as_test(project, version, scan_type: str, storage_name: str, uploader_id: int):
     repository = project.repository
     repo_params = RepoParams(
-        repo_url=repository.clone_url if repository else "",
+        repo_url=repository.web_url if repository else "",
         branch_tag=None,
         commit_hash=version.version,
         scm_type=(repository.type.lower() if repository else "generic"),

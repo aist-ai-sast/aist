@@ -6,19 +6,13 @@ import { inviteResultMessage, type InviteResult } from "./orgMembers";
 const BASE: InviteResult = {
   invitation_id: 1,
   email: "new.user@example.com",
-  outcome: "invited",
 };
 
 describe("inviteResultMessage", () => {
-  it("distinguishes creation from delivery", () => {
-    expect(inviteResultMessage(BASE)).toContain("Check delivery");
-  });
-
-  it("does not claim an email was sent when an existing user was silently added", () => {
-    const result: InviteResult = { email: BASE.email, user_id: 1, outcome: "added" };
-    const message = inviteResultMessage(result);
+  it("names the invitee and points to delivery rather than claiming the email arrived", () => {
+    const message = inviteResultMessage(BASE);
+    expect(message).toContain(BASE.email);
+    expect(message).toContain("Check delivery");
     expect(message).not.toBe("Invitation sent.");
-    expect(message).toContain(result.email);
-    expect(message.toLowerCase()).toContain("no email was sent");
   });
 });

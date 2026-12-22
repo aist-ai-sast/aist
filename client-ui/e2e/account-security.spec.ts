@@ -195,7 +195,7 @@ test("user can terminate all sessions from account settings", async ({ page }) =
 
   const [response] = await Promise.all([
     page.waitForResponse((item) => item.url().includes("/auth/logout-all/") && item.request().method() === "POST"),
-    page.getByRole("button", { name: "Sign out all devices" }).click(),
+    page.getByRole("button", { name: "Sign out all devices and revoke API tokens" }).click(),
   ]);
   expect(response.status()).toBe(204);
   await expect(page.getByRole("heading", { name: "Client Security Portal" })).toBeVisible();

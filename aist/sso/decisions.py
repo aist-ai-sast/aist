@@ -29,6 +29,30 @@ class InvitationMethod(TextChoices):
     PASSWORD = "password"  # noqa: S105
 
 
+class InvitationDecision(TextChoices):
+
+    """What a signed-in visitor does with an invitation."""
+
+    JOIN = "join"
+    DECLINE = "decline"
+    SIGN_OUT = "sign_out"
+
+
+class InvitationPage(TextChoices):
+
+    """The one state the invitation page shows."""
+
+    OPENING = "opening"
+    ERROR = "error"
+    ACCEPTED = "accepted"
+    JOINED = "joined"
+    DECLINED = "declined"
+    MEMBER_CHOICE = "member_choice"
+    OTHER_ACCOUNT = "other_account"
+    EXISTING_ACCOUNT = "existing_account"
+    CHOOSE_METHOD = "choose_method"
+
+
 class EditorMode(TextChoices):
     ACCESS = "access"
     REVIEW = "review"

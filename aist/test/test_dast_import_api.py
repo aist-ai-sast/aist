@@ -23,10 +23,12 @@ from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product, Product_Member, Product_Type, Product_Type_Member, Role, SLA_Configuration
 
 from aist.models import (
+    AISTApiToken,
     AISTPipeline,
     AISTProject,
     AISTProjectVersion,
     AISTStatus,
+    ApiTokenScope,
     DastProjectBinding,
     DastTarget,
     Organization,
@@ -195,14 +197,47 @@ class PipelineImportAPITests(TestCase):
                 self.assertNotIn("Portal", str(response.data))
         self.assertFalse(AISTPipeline.objects.exists())
 
-    def test_readable_destination_can_be_previewed_but_requires_write_for_import(self):
+    def test_a_destination_the_caller_only_reads_can_be_neither_previewed_nor_imported(self):
         destination, payload = self._sectioned_payload()
         reader, _ = Role.objects.get_or_create(id=Roles.Reader, defaults={"name": "Reader"})
         Product_Member.objects.create(product=destination.project.product, user=self.user, role=reader)
-        self.assertEqual(self._post_report(self._validate_url(), payload).status_code, 200)
-        response = self._post_report(self._import_url(), payload)
-        self.assertEqual(response.status_code, 403, response.data)
+        for url in (self._validate_url(), self._import_url()):
+            with self.subTest(url=url):
+                response = self._post_report(url, payload)
+                self.assertEqual(response.status_code, 403, response.data)
         self.assertFalse(AISTPipeline.objects.exists())
+
+    def test_a_reader_of_the_project_cannot_preview_an_import(self):
+        reader, _ = Role.objects.get_or_create(id=Roles.Reader, defaults={"name": "Reader"})
+        Product_Type_Member.objects.filter(product_type=self.prod_type, user=self.user).update(role=reader)
+
+        response = self._post_report(self._validate_url(), _report_payload())
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("project_id", response.data)
+
+    def test_a_read_only_token_cannot_preview_an_import(self):
+        _, raw = AISTApiToken.issue(
+            user=self.user, organization=self.organization, name="read-only preview", scope=ApiTokenScope.READ_ONLY,
+        )
+        client = Client(HTTP_AUTHORIZATION=f"Bearer {raw}")
+
+        response = client.post(self._validate_url(), {
+            "file": _upload(_report_payload()), "project_id": self.project.pk,
+            "binding_id": self.binding.pk, "scan_type": DAST_SCAN_TYPE,
+        })
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_a_report_no_parser_can_read_is_a_bad_request(self):
+        response = self.client.post(self._validate_url(), {
+            "file": SimpleUploadedFile("broken.json", b"{not json at all", content_type="application/json"),
+            "project_id": self.project.pk,
+            "scan_type": "Generic Findings Import",
+        })
+
+        self.assertEqual(response.status_code, 400, response.content[:300])
+        self.assertIn("could not be parsed", response.json()["detail"])
 
     @patch("aist.api.report_import.import_report.apply_async")
     def test_repeated_sectioned_upload_returns_the_same_pipeline(self, dispatch):

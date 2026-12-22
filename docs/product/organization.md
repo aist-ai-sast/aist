@@ -20,23 +20,29 @@ platform administrator; see
 ## Users and projects
 
 In **Users → Add user**, choose the organization role or set a role for each
-selected project. AIST applies these permissions at different times depending
-on the account.
+selected project. Every address receives an invitation, and the answer is the
+same whether or not an AIST account already uses it; access starts only when
+the recipient accepts.
 
-| Account | When access starts |
+| Account | How the recipient accepts |
 |---|---|
-| New | After the recipient accepts the invitation with Google or creates an AIST password for the invited email |
-| Active | Immediately, with the same credentials and no invitation |
-| Already a member | Edit the member's existing access |
-| Disabled | A platform administrator must restore the account before adding access |
+| New | Accepts the invitation with Google or creates an AIST password for the invited email |
+| Existing | Signs in as the invited email, then chooses **Join** or **Decline** on the invitation page |
+| Already a member | Refused; edit the member's existing access |
+| Disabled | Cannot sign in to accept; a platform administrator must restore the account first |
+| Platform administrator | Cannot become an organization member by any path; promotion to platform administrator ends the account's memberships, and organizations never list an administrator as a member |
+
+The invitation page asks a visitor signed in with another account to sign out
+first, and sends a signed-out visitor whose address already has an account to
+sign in and back to the invitation.
 
 **Invitations** shows delivery and acceptance separately. A sent message means
 the mail backend accepted it. A pending invitation grants no access. Links
 expire after seven days by default, configurable with `AIST_INVITATION_DAYS`.
 Resending replaces the link. Revoke a pending invitation to cancel it.
-After acceptance, manage the membership directly. When more than one invitation
-is pending for an address, accepting one closes the others. Add further
-memberships to the active account.
+After acceptance, manage the membership directly. Invitations from other
+organizations to the same address stay open; the account accepts each one
+separately.
 
 Only a superuser can invite a new superuser or promote an existing user in
 **AIST Admin → Users**. The account profile in Admin also controls email
@@ -66,7 +72,9 @@ restoring project access when restrictions are cleared.
 
 Removing a member clears that organization's project grants,
 denials, and access-mode row and revokes the member's active personal tokens for
-that organization. Tokens for other organizations are unaffected.
+that organization. Tokens for other organizations are unaffected. An account
+whose last membership is removed stays active and sees nothing until it accepts
+another invitation.
 
 Projects resolve project-capable organization configuration by integration type. Google
 Auth is organization-only and cannot be overridden by a project. A project can

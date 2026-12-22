@@ -4,7 +4,6 @@ from django_github_app.views import AsyncWebhookView
 from dojo.user.views import login_view, logout_view
 from dojo.utils import get_system_setting
 
-from aist.views.auth import logout_all_devices_view
 from aist.views.client_portal import client_portal_index
 from aist.views.summaries import dashboard_summary, pipeline_summary, product_summary
 from aist_site import views as aist_site_views
@@ -59,7 +58,6 @@ urlpatterns = [
     # Anonymous set-password page (emailed password reset link) — served by the SPA.
     re_path(r"^auth/set-password/[^/]+/[^/]+/?$", client_portal_index, name="client_set_password"),
     path("auth/logout/", logout_view, name="client_logout"),
-    path("auth/logout-all/", logout_all_devices_view, name="client_logout_all_devices"),
     path(
         "aist-admin/api/v2/oa3/swagger-ui/",
         RedirectView.as_view(url="/aist-admin/api/v2/oa3/swagger-ui/aist/", permanent=False),

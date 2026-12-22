@@ -118,7 +118,13 @@ class AISTApiToken(models.Model):
         scope: str,
         expires_at=None,
     ) -> tuple[AISTApiToken, str]:
-        """Create a token and return (instance, raw_secret_token). Raw is available only here."""
+        """
+        Create a token and return (instance, raw_secret_token). Raw is available only here.
+
+        A token issued without ``expires_at`` expires after ``AIST_API_TOKEN_MAX_LIFETIME``.
+        """
+        if expires_at is None:
+            expires_at = timezone.now() + settings.AIST_API_TOKEN_MAX_LIFETIME
         public_id = get_random_string(16)
         secret = get_random_string(40)
         token = cls.objects.create(

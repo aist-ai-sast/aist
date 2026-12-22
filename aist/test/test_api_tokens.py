@@ -12,7 +12,7 @@ import threading
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.http import JsonResponse
 from django.test import Client, TestCase, TransactionTestCase
 from django.test.client import RequestFactory
@@ -43,6 +43,7 @@ from aist.models import (
     PipelineLaunchRequest,
     PipelineLaunchRequestState,
 )
+from aist.utils.cache import QUEUE_CACHE_ALIAS
 from aist.utils.secrets import view_disables_masking
 from aist_site.middleware import AistResponseMaskingMiddleware, AistTokenScopeMiddleware
 
@@ -51,11 +52,11 @@ User = get_user_model()
 
 class TokenTestBase(TestCase):
     def setUp(self):
-        # A test earlier in the same run may have exhausted the aist_auth_login
-        # ScopedRateThrottle (10/min default) — its cache persists across test
-        # classes/modules within one run, so a real session-login test here
-        # (TokenCreateRealSessionTests) could otherwise see a spurious 429.
+        # A test earlier in the same run may have exhausted the aist_auth_login throttle
+        # (10/min default), whose counters live in the shared cache; a real session-login
+        # test here (TokenCreateRealSessionTests) could otherwise see a spurious 429.
         cache.clear()
+        caches[QUEUE_CACHE_ALIAS].clear()
         self.user = User.objects.create_user("alice", "alice@example.com", "pass")
         self.other = User.objects.create_user("bob", "bob@example.com", "pass")
         self.superuser = User.objects.create_superuser("root", "root@example.com", "pass")
@@ -165,26 +166,32 @@ class TokenScopeEnforcementTests(TokenTestBase):
 
     def test_read_only_token_allows_get(self):
         _t, raw = self._issue(user=self.user, name="ro", scope=ApiTokenScope.READ_ONLY)
-        resp = self._bearer(raw).get(reverse("aist_api:me_token_list_create"))
+        resp = self._bearer(raw).get(reverse("aist_api:me"))
         self.assertEqual(resp.status_code, 200)
 
     def test_read_only_token_blocks_write(self):
         _t, raw = self._issue(user=self.user, name="ro", scope=ApiTokenScope.READ_ONLY)
-        resp = self._bearer(raw).post(
-            reverse("aist_api:me_token_list_create"),
-            {"name": "another", "scope": ApiTokenScope.READ_ONLY, "organization_id": self.token_org.id},
-            format="json",
-        )
+        resp = self._bearer(raw).patch(reverse("aist_api:me"), {"first_name": "Mallory"}, format="json")
         self.assertEqual(resp.status_code, 403)
+        self.user.refresh_from_db()
+        self.assertNotEqual(self.user.first_name, "Mallory")
 
-    def test_read_write_token_allows_write(self):
-        _t, raw = self._issue(user=self.user, name="rw", scope=ApiTokenScope.READ_WRITE)
-        resp = self._bearer(raw).post(
+    def test_no_token_lists_creates_or_revokes_tokens(self):
+        token, raw = self._issue(user=self.user, name="rw", scope=ApiTokenScope.READ_WRITE)
+        client = self._bearer(raw)
+
+        listed = client.get(reverse("aist_api:me_token_list_create"))
+        created = client.post(
             reverse("aist_api:me_token_list_create"),
             {"name": "another", "scope": ApiTokenScope.READ_ONLY, "organization_id": self.token_org.id},
             format="json",
         )
-        self.assertEqual(resp.status_code, 201)
+        revoked = client.delete(reverse("aist_api:me_token_detail", kwargs={"token_id": token.id}))
+
+        self.assertIn(listed.status_code, {401, 403})
+        self.assertIn(created.status_code, {401, 403})
+        self.assertIn(revoked.status_code, {401, 403})
+        self.assertEqual(list(AISTApiToken.objects.filter(user=self.user).values_list("name", flat=True)), ["rw"])
 
 
 class TokenScopeEndpointDeclarationTests(TokenTestBase):
@@ -339,6 +346,30 @@ class TokenSelfServiceTests(TokenTestBase):
         )
         self.assertEqual(resp.status_code, 400)
 
+    def test_a_token_created_without_expiry_expires_after_a_year(self):
+        before = timezone.now()
+        resp = self._session(self.user).post(
+            reverse("aist_api:me_token_list_create"),
+            {"name": "no-expiry", "scope": ApiTokenScope.READ_ONLY, "organization_id": self.token_org.id},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        expires_at = AISTApiToken.objects.get(user=self.user, name="no-expiry").expires_at
+        self.assertGreaterEqual(expires_at, before + timedelta(days=365))
+        self.assertLessEqual(expires_at, timezone.now() + timedelta(days=365))
+
+    def test_an_expiry_beyond_a_year_is_refused(self):
+        resp = self._session(self.user).post(
+            reverse("aist_api:me_token_list_create"),
+            {"name": "too-long", "scope": ApiTokenScope.READ_ONLY,
+             "organization_id": self.token_org.id,
+             "expires_at": (timezone.now() + timedelta(days=366)).isoformat()},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("expires_at", resp.json())
+        self.assertFalse(AISTApiToken.objects.filter(name="too-long").exists())
+
     def test_cannot_delete_another_users_token(self):
         token, _raw = self._issue(user=self.user, name="mine", scope=ApiTokenScope.READ_ONLY)
         resp = self._session(self.other).delete(
@@ -482,37 +513,21 @@ class MultiOrgTokenTests(TokenTestBase):
         Product_Type_Member.objects.create(product_type=self.pt_a, user=self.user, role=self.role_owner)
         Product_Type_Member.objects.create(product_type=self.pt_b, user=self.user, role=self.role_reader)
 
-    def test_a_token_cannot_mint_a_token_for_another_organization(self):
-        """A leaked token stays confined to its own organization, even to create with."""
+    def test_a_leaked_token_mints_no_token_for_any_organization(self):
         _t, raw = self._issue(
             user=self.user, organization=self.org_a, name="ci", scope=ApiTokenScope.READ_WRITE,
         )
         client = self._bearer(raw)
 
-        response = client.post(
-            reverse("aist_api:me_token_list_create"),
-            {"name": "pivot", "scope": ApiTokenScope.READ_ONLY, "organization_id": self.org_b.id},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 400, response.content)
-        self.assertFalse(
-            AISTApiToken.objects.filter(user=self.user, organization=self.org_b).exists(),
-        )
-
-    def test_a_token_can_still_mint_one_for_its_own_organization(self):
-        _t, raw = self._issue(
-            user=self.user, organization=self.org_a, name="ci", scope=ApiTokenScope.READ_WRITE,
-        )
-        client = self._bearer(raw)
-
-        response = client.post(
-            reverse("aist_api:me_token_list_create"),
-            {"name": "sibling", "scope": ApiTokenScope.READ_ONLY, "organization_id": self.org_a.id},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 201, response.content)
+        for organization in (self.org_a, self.org_b):
+            with self.subTest(organization=organization.name):
+                response = client.post(
+                    reverse("aist_api:me_token_list_create"),
+                    {"name": "pivot", "scope": ApiTokenScope.READ_ONLY, "organization_id": organization.id},
+                    format="json",
+                )
+                self.assertIn(response.status_code, {401, 403}, response.content)
+        self.assertFalse(AISTApiToken.objects.filter(user=self.user, name="pivot").exists())
 
     def test_a_session_may_still_reach_every_visible_organization(self):
         """The narrowing is the token's, not the user's."""

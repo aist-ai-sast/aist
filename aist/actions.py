@@ -201,11 +201,10 @@ class SlackAction(BaseAction):
             channels = [channels]
         return [c for c in channels if c]
 
-    def _get_token(self, mgr: AISTSlackNotificationManager, *, pipeline: AISTPipeline) -> str | None:
+    def _get_token(self, *, pipeline: AISTPipeline) -> str | None:
+        """The project's organization Slack token; a project without one posts nothing, never via the platform's."""
         resolved = resolve_integration(pipeline.project, OrgIntegrationType.SLACK)
-        if resolved and resolved.integration.secret:
-            return resolved.integration.secret
-        return mgr.system_settings.slack_token
+        return resolved.integration.secret if resolved and resolved.integration.secret else None
 
     def _build_slack_message(
         self,
@@ -276,9 +275,9 @@ class SlackAction(BaseAction):
             return
 
         mgr = AISTSlackNotificationManager()
-        token = self._get_token(mgr, pipeline=pipeline)
+        token = self._get_token(pipeline=pipeline)
         if not token:
-            logger.warning("Slack token missing for action %s", self.action.id)
+            logger.warning("No Slack integration for the organization of action %s", self.action.id)
             return
 
         title = self.config.get("title") or self._build_default_title(

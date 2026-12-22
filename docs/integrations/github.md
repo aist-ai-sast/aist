@@ -51,8 +51,12 @@ a worker host.
 ## GitHub Issues
 
 Create a GitHub work-item provider for the organization. A dedicated personal
-or fine-grained token may be supplied. When no provider token is present, AIST
-can reuse an available GitHub App installation owned by the same organization.
+or fine-grained token may be supplied. When no provider token is present and
+the provider names no address, AIST can reuse an available GitHub App
+installation owned by the same organization; the installation token is sent
+only to that installation's API, never to an address configured on the
+provider. The GitHub API address of a GitHub integration cannot change after
+it is created.
 
 The repository is normally derived from each issue URL. GitHub issue state is
 normalized as follows:

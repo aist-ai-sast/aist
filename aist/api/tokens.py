@@ -5,10 +5,12 @@ Read-only vs read-write scope is enforced by ``AistTokenScopeMiddleware``. Each
 token is bound to exactly one organization, and authorization is re-evaluated
 from the owning user's current role inside that organization. A token can only
 narrow capability, never widen it: creating a ``read_write`` token requires
-write access in the selected organization.
+write access in the selected organization. Tokens are managed from a browser
+session only and live at most ``AIST_API_TOKEN_MAX_LIFETIME``.
 """
 from __future__ import annotations
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError
 from django.shortcuts import get_object_or_404
@@ -18,6 +20,7 @@ from rest_framework import serializers, status
 from rest_framework.response import Response
 
 from aist.api.schema import AISTApiTag
+from aist.authentication import SESSION_ONLY_AUTHENTICATION
 from aist.authz import PUBLIC, AISTAPIView
 from aist.authz.policy import write_token_organizations
 from aist.models import AISTApiToken, ApiTokenScope, Organization
@@ -27,10 +30,7 @@ User = get_user_model()
 
 
 def _tokens_for_request(request):
-    queryset = AISTApiToken.objects.filter(user=request.user)
-    if isinstance(request.auth, AISTApiToken):
-        queryset = queryset.filter(organization=request.auth.organization)
-    return queryset
+    return AISTApiToken.objects.filter(user=request.user)
 
 
 class AISTApiTokenSerializer(serializers.Serializer):
@@ -79,14 +79,21 @@ class AISTApiTokenCreateSerializer(serializers.Serializer):
         return attrs
 
     def validate_expires_at(self, value):
-        if value is not None and value <= timezone.now():
+        if value is None:
+            return value
+        now = timezone.now()
+        if value <= now:
             msg = "Expiry must be in the future."
+            raise serializers.ValidationError(msg)
+        if value > now + settings.AIST_API_TOKEN_MAX_LIFETIME:
+            msg = f"A token may live at most {settings.AIST_API_TOKEN_MAX_LIFETIME.days} days."
             raise serializers.ValidationError(msg)
         return value
 
 
 class AISTMeTokenListCreateAPI(AISTAPIView):
     authz = PUBLIC
+    authentication_classes = SESSION_ONLY_AUTHENTICATION
     # The create response returns the secret exactly once; opt out of response
     # masking so it is not blanked to ****. (The list response carries no secret.)
     disable_response_masking = True
@@ -132,6 +139,7 @@ class AISTMeTokenListCreateAPI(AISTAPIView):
 
 class AISTMeTokenDetailAPI(AISTAPIView):
     authz = PUBLIC
+    authentication_classes = SESSION_ONLY_AUTHENTICATION
 
     @extend_schema(
         tags=[AISTApiTag.TOKENS.value],

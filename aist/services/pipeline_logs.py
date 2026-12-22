@@ -25,6 +25,7 @@ from aist.utils.http import sse_response
 from aist.utils.pipeline import is_terminal_pipeline_status
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from datetime import date
     from pathlib import Path
 
@@ -239,7 +240,8 @@ def pipeline_logs_download_response(pipeline: AISTPipeline) -> HttpResponse:
     return resp
 
 
-def stream_logs_sse_response(pipeline: AISTPipeline) -> StreamingHttpResponse:
+def stream_logs_sse_response(pipeline: AISTPipeline, *, still_authorized: Callable[[], bool]) -> StreamingHttpResponse:
+    """The pipeline's log stream, sent while ``still_authorized`` answers True."""
     def event_stream():
         start = bridge_start = 0
         for _ in range(60 * 60 * 12):
@@ -255,7 +257,7 @@ def stream_logs_sse_response(pipeline: AISTPipeline) -> StreamingHttpResponse:
                 break
             time.sleep(0.3)
 
-    return sse_response(event_stream())
+    return sse_response(event_stream(), still_authorized)
 
 
 def _sse_data(payload: str) -> bytes:
@@ -310,7 +312,10 @@ def _redis_live_events(redis, channel: str):
             pubsub.close()
 
 
-def stream_logs_sse_redis_response(pipeline: AISTPipeline) -> StreamingHttpResponse:
+def stream_logs_sse_redis_response(
+    pipeline: AISTPipeline, *, still_authorized: Callable[[], bool],
+) -> StreamingHttpResponse:
+    """The pipeline's Redis log backlog and live lines, sent while ``still_authorized`` answers True."""
     redis = get_redis()
     channel = PUBSUB_CHANNEL_TPL.format(pipeline_id=pipeline.id)
 
@@ -318,4 +323,4 @@ def stream_logs_sse_redis_response(pipeline: AISTPipeline) -> StreamingHttpRespo
         yield from _redis_backlog(redis, pipeline.id)
         yield from _redis_live_events(redis, channel)
 
-    return sse_response(event_stream())
+    return sse_response(event_stream(), still_authorized)

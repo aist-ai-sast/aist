@@ -50,6 +50,19 @@ role-based access control (RBAC) and resource attributes:
 | Internal service principal | Pipeline and AI callbacks that are not tenant-user CRUD | `INTERNAL_SERVICE`: the same superuser check as platform-administrator endpoints; AIST PATs are rejected |
 | `PUBLIC` endpoint mode | Login, self-scoped account/token operations, callbacks with their own validation, or non-tenant reference data | Does **not** mean every endpoint is anonymous; its explicit authentication and validation still apply |
 
+Passwords are accepted by the sign-in endpoints (the AIST sign-in and the
+administrator sign-in page) and by the embedded platform's token endpoint under
+`/aist-admin/api/`, which only a signed-in platform administrator reaches; no API
+accepts HTTP Basic credentials. Sign-in, password and token endpoints accept only a
+browser session. After ten failed passwords for one account, counted across every
+sign-in channel, every client address and every username or email spelling of the
+account, it cannot sign in with a password for 30 minutes
+(`DD_AIST_LOGIN_LOCKOUT_MINUTES`) or until an administrator resets the lockout.
+AIST request throttles count in the cache shared by every web worker, keyed by the
+client address nginx reports rather than by a client-supplied `X-Forwarded-For`;
+the administrator sign-in page keeps the embedded platform's per-process rate
+limit, which does not block by default.
+
 `aist-service` is the provisioned internal-service account. Internal-service
 authorization checks the authenticated account's `is_superuser` property; it
 does not require that exact username. See
@@ -75,7 +88,7 @@ organization visible.
 | Edit finding fields, severity, status, notes, duplicate state, and bulk status | — | ✓ | ✓ | ✓ |
 | Close/reopen findings and approve risk acceptance | — | ✓ | ✓ | ✓ |
 | Create, update, or remove finding work-item links | — | ✓ | ✓ | ✓ |
-| Import a report into a project | — | — | ✓ | ✓ |
+| Preview or import a report into a project | — | — | ✓ | ✓ |
 | Delete a finished pipeline | — | — | ✓ | ✓ |
 | Edit project tags | — | — | ✓ | ✓ |
 | Manage project integration overrides, except for platform-administered integration types | — | — | ✓ | ✓ |
@@ -259,7 +272,11 @@ actor.
 
 Grant and revoke operations lock the target project row, so concurrent changes
 cannot leave both an allow grant and denial as the accidental outcome. Resetting
-a member to full access deliberately clears project grants and denials.
+a member to full access deliberately clears project grants and denials; only a
+member who manages every project carrying one of those overrides may reset it.
+An open pipeline log stream that is about to send a line more than 30 seconds
+after it last checked asks again whether its reader may still read the
+pipeline, and ends instead of sending once the answer is no.
 
 ### Group-derived roles
 
@@ -286,9 +303,18 @@ Token lifecycle and storage controls:
 - the plaintext token is returned exactly once at creation;
 - only a Django password-hasher digest, a public lookup identifier, and the last
   four secret characters are stored;
-- expiry is optional but, when configured, is checked on every authentication;
+- every token expires: at most 365 days after creation, and a token created
+  without an expiry gets the full 365 days; a token that had no expiry before the
+  upgrade expires 365 days after the upgrade; expiry is checked on every
+  authentication;
+- tokens are listed, created and deleted only from a browser session, so a PAT
+  cannot create, delete or outlive another token; changing or resetting the
+  password, signing out everywhere and switching to Google sign-in revoke every
+  token of the account;
 - the owner can delete their token; removing the owner from an organization
-  revokes every still-active PAT for that organization;
+  revokes every still-active PAT for that organization; signing out of all
+  sessions, setting a password from a reset link, and switching the account to
+  Google sign-in revoke all of the owner's PATs and end the owner's sessions;
 - a disabled account, expired token, or revoked token cannot authenticate;
 - authentication refreshes `last_used_at` on a best-effort one-minute interval.
   Concurrent requests may refresh it together.
@@ -356,8 +382,8 @@ This mapping explains design alignment; it is not evidence of certification.
 - AIST PATs are bearer tokens: they are not sender-constrained, do not carry an
   OAuth audience, and can be replayed if stolen until expiry, deletion, account
   disablement, or membership removal.
-- PAT expiry is optional and has no enforced maximum lifetime. Rotation is
-  replace-and-delete rather than an automatic rotation protocol.
+- PATs live at most 365 days. Rotation is replace-and-delete rather than an
+  automatic rotation protocol.
 - PAT scopes are deliberately coarse (`read_only` or `read_write`). They do not
   select individual actions, projects, source IPs, devices, or time windows;
   role and object authorization provide the finer boundary.

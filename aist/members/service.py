@@ -26,13 +26,13 @@ from typing import TYPE_CHECKING
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Count
-from django.utils import timezone
 from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product_Member, Product_Type_Member, Role
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from aist.authz.members import AssignmentPolicy, MemberAction, MembershipPolicy, managed_organizations
 from aist.authz.permissions import require_administrator
+from aist.members.accounts import revoke_organization_tokens
 from aist.members.email import send_set_password_email
 from aist.models import (
     AISTApiToken,
@@ -50,6 +50,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 User = get_user_model()
+
+ALREADY_MEMBER = "This user is already a member. Edit their existing access instead."
 
 
 @dataclass(slots=True)
@@ -171,16 +173,24 @@ class OrganizationMembershipService:
 
     @transaction.atomic
     def assign_member(self, user: User, *, role_id: int | None = None, project_grants: Sequence[ProjectAccessGrant] | None = None) -> None:
-        """Assign a new membership without changing the user's credentials or sending an invitation."""
+        """
+        Assign a new membership without changing the user's credentials or sending an invitation.
+
+        Every admission path ends here, so a platform administrator never becomes an organization member.
+        """
+        if user.is_superuser:
+            raise ValidationError({"email": "A platform administrator cannot be an organization member."})
         if not user.is_active:
             raise ValidationError({"email": "Account disabled. Contact a platform administrator."})
         role, projects = self.validate_access(role_id, project_grants)
-        if Product_Type_Member.objects.filter(product_type=self.product_type, user=user).exists():
-            msg = "This user is already a member. Edit their existing access instead."
-            raise ValidationError(msg)
+        if self.has_member(user):
+            raise ValidationError(ALREADY_MEMBER)
         self._assign_initial_access(user, role, projects)
         self._record_history(target_user=user, action=OrgMembershipAction.INVITED, previous_role=None,
                              new_role=role_id if role_id is not None else Roles.Reader.value)
+
+    def has_member(self, user: User) -> bool:
+        return Product_Type_Member.objects.filter(product_type=self.product_type, user=user).exists()
 
     def _assign_initial_access(self, user, role, projects):
         if role is not None:
@@ -225,31 +235,13 @@ class OrganizationMembershipService:
             user_id=user_id,
             project__product__prod_type=self.product_type,
         ).delete()
-        AISTApiToken.objects.filter(
-            user_id=user_id,
-            organization=self.organization,
-            revoked_at__isnull=True,
-        ).update(revoked_at=timezone.now())
-        self._deactivate_if_orphaned(user_id)
+        revoke_organization_tokens(target_user, self.organization)
         self._record_history(
             target_user=target_user,
             action=OrgMembershipAction.REMOVED,
             previous_role=org_member.role_id,
             new_role=None,
         )
-
-    @staticmethod
-    def _deactivate_if_orphaned(user_id: int) -> None:
-        """
-        If this removal left the user with no membership in any organization,
-        deactivate their account. Only a platform administrator may restore it.
-        Superusers are exempt: their access doesn't derive from org
-        membership, so losing their last org membership must not lock them
-        out of everything else.
-        """
-        has_any_membership = Product_Type_Member.objects.filter(user_id=user_id).exists()
-        if not has_any_membership:
-            User.objects.filter(pk=user_id, is_active=True, is_superuser=False).update(is_active=False)
 
     def reset_password(self, *, user_id: int) -> None:
         user = self._require_member(user_id, action=MemberAction.RESET_PASSWORD).user

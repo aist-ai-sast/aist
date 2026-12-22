@@ -607,9 +607,13 @@ class GoogleLoginTests(TestCase):
         token = self.invite(platform=True)
         self.callback(self.start(invitation=token))
         user = User.objects.get(pk=self.client.session["_auth_user_id"])
-        OrganizationMembershipService(self.org, self.admin).assign_member(user, role_id=Roles.Reader.value)
         self.client.force_login(self.admin)
         url = reverse("view_user", args=[user.pk])
+        # A platform administrator is never an organization member, so the demotion comes first.
+        self.client.post(url, profile_data(self.client.get(url), user))
+        user.refresh_from_db()
+        self.assertFalse(user.is_superuser)
+        OrganizationMembershipService(self.org, self.admin).assign_member(user, role_id=Roles.Reader.value)
         data = profile_data(self.client.get(url), user)
         self.assertContains(self.client.post(url, data), "Choose the organization")
         self.assertRedirects(self.client.post(url, {**data, "sign_in_policy": self.org.pk}), url, fetch_redirect_response=False)
@@ -660,7 +664,8 @@ class GoogleLoginTests(TestCase):
         self.callback(self.start())
         self.assertEqual(self.client.get(reverse("aist_api:me")).json()["email"], user.email)
         self.client.logout()
-        self.assertEqual(authenticate(username=other.email, password="password-for-other"), other)  # noqa: S106
+        request = RequestFactory().post("/auth/login/")
+        self.assertEqual(authenticate(request, username=other.email, password="password-for-other"), other)  # noqa: S106
 
     def test_public_route_does_not_disclose_disabled_or_multiple_invitations(self):
         self.claims.update(email="private@gmail.com", aud="test-google-client")
@@ -689,5 +694,6 @@ class GoogleLoginTests(TestCase):
         self.callback(state, claims={**self.claims, "aud": "test-google-client"})
         user = User.objects.get(pk=self.client.session["_auth_user_id"])
         self.assertEqual(list(Product_Type_Member.objects.filter(user=user).values_list("product_type_id", flat=True)), [other.product_type_id])
-        self.assertEqual(Invitation.objects.get(organization=self.org).status, "revoked")
-        self.assertEqual(Client().post(reverse("accept_invitation"), {"token": first_token}).status_code, 403)
+        self.assertEqual(Invitation.objects.get(organization=self.org).status, Invitation.Status.PENDING)
+        self.assertContains(Client().post(reverse("accept_invitation"), {"token": first_token}), "Sign in to accept")
+        self.assertFalse(Product_Type_Member.objects.filter(user=user, product_type=self.org.product_type).exists())

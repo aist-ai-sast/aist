@@ -15,6 +15,24 @@ the route resolved for the project and source integration. Interactive file
 access resolves the same organization-owned route from the authorized project
 version.
 
+Every HTTP request AIST itself makes for an SCM integration, a work-item
+provider, or a Claude probe goes only to the address that integration was
+configured with. Directly, AIST resolves that address, refuses it when any
+answer is in the listed ranges (loopback, link-local cloud metadata, the
+platform's own container networks, the Docker host bridge, multicast or
+reserved ranges), and connects to the checked address. Through a VPN, AIST
+refuses what it can already see is in those ranges and leaves names only the
+VPN resolves to the sidecar's proxy; the proxy runs as its own unprivileged
+user and cannot open a connection to the platform's container network,
+loopback or link-local addresses, whatever address the VPN's DNS gives a name.
+Redirects never leave the configured address, and the environment's proxy
+settings are not used. `git clone` runs as a separate process: its address
+comes from the integration, but the connection itself is not checked against
+the listed ranges. Public, corporate
+and VPN-reached addresses need no configuration. Changing an integration's
+address requires entering its secret again, and a project override cannot set
+the address.
+
 DAST uses a stricter boundary. Validation, capability synchronization, launch,
 polling, result retrieval, cancellation, and recovery use only the active VPN
 attached to the same-organization DAST integration. A private DAST gateway

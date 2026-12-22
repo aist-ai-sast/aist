@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
@@ -19,10 +19,8 @@ from aist.integrations.dast_config import (
     DastIntegrationConfig,
 )
 from aist.integrations.google import validate_google_credentials
+from aist.integrations.outbound import DESTINATION_NOT_PERMITTED, OutboundError, check_destination, outbound_session
 from aist.integrations.resolver import ResolvedIntegration
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +107,88 @@ class OrgIntegrationType(models.TextChoices):
     def project_overridable(cls) -> frozenset[OrgIntegrationType]:
         """Types a project may override; Google sign-in belongs to the organization only."""
         return frozenset(cls) - {cls.GOOGLE_AUTH}
+
+    @property
+    def connection_fields(self) -> tuple[str, ...]:
+        """
+        The config keys that name the system this type's secret is sent to.
+
+        Changing one, or the VPN route, needs the secret again (a GitHub API address cannot
+        change at all), and no project override may set one. A DAST connection is replaced only
+        as a whole provider bundle, so it has none here.
+        """
+        return _CONNECTION_FIELDS.get(self, ())
+
+
+_CONNECTION_FIELDS: dict[OrgIntegrationType, tuple[str, ...]] = {
+    OrgIntegrationType.GITLAB: ("base_url",),
+    OrgIntegrationType.GITEA: ("base_url",),
+    OrgIntegrationType.GERRIT: ("base_url",),
+    OrgIntegrationType.GITHUB: ("base_api_url",),
+}
+# Where a type's requests go when its config names no address.
+GITHUB_API_URL = "https://api.github.com"
+_DEFAULT_CONNECTION_URLS: dict[OrgIntegrationType, str] = {
+    OrgIntegrationType.GITLAB: "https://gitlab.com",
+    OrgIntegrationType.GITHUB: GITHUB_API_URL,
+    OrgIntegrationType.CLAUDE_CODE: "https://api.anthropic.com",
+}
+
+
+class IntegrationConnectionError(ValueError):
+
+    """A change of the system an integration's secret is sent to, without that secret."""
+
+
+class IntegrationDestinationError(IntegrationConnectionError):
+
+    """A connection address that is malformed or names the platform itself."""
+
+
+def _address_value(value: object) -> str:
+    """A connection address as stored text; raises IntegrationDestinationError for anything but text."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        msg = "A connection address must be text."
+        raise IntegrationDestinationError(msg)
+    return value.strip()
+
+
+def bind_connection(
+    *,
+    previous: Mapping[str, object],
+    new: Mapping[str, object],
+    addresses: tuple[str, ...],
+    stored_secret: str,
+    new_secret: str | None,
+) -> str:
+    """
+    The secret to store once a connection moves from ``previous`` to ``new``.
+
+    ``new_secret`` None keeps the stored secret, "" clears it, any other value replaces it. Every
+    key of ``new`` that names an address (``addresses``) must be text a configuration may point at.
+    Raises IntegrationDestinationError for such an address, and IntegrationConnectionError when a
+    connection value changes while the stored secret would be kept: a stored secret is never sent
+    to a system it was not entered for.
+    """
+    for field in addresses:
+        url = _address_value(new.get(field))
+        if url:
+            try:
+                check_destination(url)
+            except OutboundError as exc:
+                raise IntegrationDestinationError(DESTINATION_NOT_PERMITTED) from exc
+
+    def normalized(values: Mapping[str, object], field: str) -> object:
+        value = values.get(field)
+        return _address_value(value).rstrip("/") if field in addresses else value
+
+    changed = any(normalized(new, field) != normalized(previous, field) for field in new.keys() | previous.keys())
+    if changed and new_secret is None and (stored_secret or "").strip():
+        msg = "Changing where this integration connects requires entering the secret again."
+        raise IntegrationConnectionError(msg)
+    return stored_secret if new_secret is None else new_secret
 
 
 class TlsKeyType(models.TextChoices):
@@ -257,22 +337,67 @@ class OrgIntegration(models.Model):
             raise DastConfigError(msg)
         return DastIntegrationConfig.from_snapshot(self.config or {})
 
+    def connection_url(self) -> str | None:
+        """The address this integration's requests go to, or None for a type that makes none."""
+        itype = OrgIntegrationType(self.integration_type)
+        if itype == OrgIntegrationType.DAST:
+            return self.get_dast_config().gateway_url
+        for field in itype.connection_fields:
+            value = (self.config or {}).get(field)
+            value = value.strip() if isinstance(value, str) else ""
+            if value:
+                return value.rstrip("/")
+        return _DEFAULT_CONNECTION_URLS.get(itype)
+
+    def apply_connection(self, config: object, secret: str | None, *, vpn_integration_id: int | None) -> None:
+        """
+        Take ``config``, ``secret`` and the VPN route as this integration's connection; see :func:`bind_connection`.
+
+        For a type with connection fields, the VPN route counts as one: moving the secret onto
+        another route needs it again. A GitHub API address never changes, because its credential
+        is the App installation's token, which no one can enter again here. Raises
+        IntegrationDestinationError for a config that is not an object or names a refused address.
+        """
+        if not isinstance(config, Mapping):
+            msg = "The configuration must be an object."
+            raise IntegrationDestinationError(msg)
+        itype = OrgIntegrationType(self.integration_type)
+        addresses = itype.connection_fields
+        previous = {field: (self.config or {}).get(field) for field in addresses}
+        new = {field: config.get(field) for field in addresses}
+        if addresses:
+            previous["vpn_integration"] = self.vpn_integration_id
+            new["vpn_integration"] = vpn_integration_id
+        if itype == OrgIntegrationType.GITHUB and self.pk and any(
+            _address_value(new[field]).rstrip("/") != _address_value(previous[field]).rstrip("/") for field in addresses
+        ):
+            msg = "The GitHub API address of an integration cannot change; create a new integration instead."
+            raise IntegrationConnectionError(msg)
+        self.secret = bind_connection(
+            previous=previous, new=new, addresses=addresses, stored_secret=self.secret or "", new_secret=secret,
+        )
+        self.config = dict(config)
+        self.vpn_integration_id = vpn_integration_id
+
     @contextmanager
     def scoped_session(self, execution_id: str):
         """
-        Context manager — yield a requests.Session with VPN proxy configured
-        if vpn_integration may route this integration's traffic.
+        Yield a session that sends only to this integration's connection address.
 
+        Requests go through the organization's VPN sidecar when a VPN may route this
+        integration, otherwise directly; see :func:`aist.integrations.outbound.outbound_session`.
         Must run in a Celery worker (Docker socket access required for VPN sidecar).
-        When no VPN is configured, yields a plain session (no proxy).
         """
-        import requests as _requests  # noqa: PLC0415
-
         from aist.utils.vpn import vpn_sidecar_context  # noqa: PLC0415
+
+        url = self.connection_url()
+        if url is None:
+            msg = f"A {self.integration_type} integration makes no outbound requests."
+            raise IntegrationConnectionError(msg)
         vpn_resolved = resolve_bound_vpn(self.vpn_integration, organization_id=self.organization_id)
-        with vpn_sidecar_context(vpn_resolved, execution_id=execution_id) as (_, proxy_url), _requests.Session() as session:
-            if proxy_url:
-                session.proxies.update({"http": proxy_url, "https": proxy_url})
+        with vpn_sidecar_context(vpn_resolved, execution_id=execution_id) as (_, proxy_url), outbound_session(
+            url, proxy_url=proxy_url,
+        ) as session:
             yield session
 
 

@@ -20,6 +20,8 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from rest_framework.authtoken.models import Token
 
+from aist.members.accounts import release_tenant_memberships
+
 User = get_user_model()
 
 _SERVICE_USERNAME = "aist-service"
@@ -69,6 +71,7 @@ class Command(BaseCommand):
                 user.is_superuser = True
                 user.is_staff = True
                 user.save(update_fields=["is_superuser", "is_staff"])
+            release_tenant_memberships(user)
 
             _token, action = _upsert_token(user, desired_key)
 

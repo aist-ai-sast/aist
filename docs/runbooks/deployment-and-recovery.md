@@ -16,19 +16,35 @@ writers, applies migrations, starts services and checks runtime readiness and
 TLS. It reads deployment values from the selected env file through Compose;
 application values exported in the invoking shell cannot override that file.
 
-Before the first production start, replace every development credential default
-in the Compose environment. At minimum, set unique values for:
+The Compose files carry no default for `DD_SECRET_KEY`, `DD_CREDENTIAL_AES_256_KEY`,
+`DD_DATABASE_PASSWORD` and `FIELD_ENCRYPTION_KEY`: Compose refuses to start until the
+env file sets them. `AIST_SERVICE_TOKEN` defaults to empty. Set unique values for:
 
 ```dotenv
 DD_SECRET_KEY=<long-random-django-secret>
 DD_CREDENTIAL_AES_256_KEY=<32-byte-random-key>
+DD_DATABASE_PASSWORD=<random-database-password>
 FIELD_ENCRYPTION_KEY=<deployment-specific-field-encryption-key>
 AIST_SERVICE_TOKEN=<random-internal-service-token>
 ```
 
-Keep these values in the deployment secret store, not in the repository. Rotating
+`scripts/deploy-prod.sh` also runs the `aist_deployment` deployment check, which
+fails while any of the first four is empty or a value once published with AIST or
+the embedded platform, and while the GitHub App is configured without
+`WEBHOOK_SECRET`. Keep these values in the deployment secret store, not in the repository. Rotating
 an encryption key requires a data migration or restore plan; replacing it without
 that plan can make stored credentials unreadable.
+
+### Rotate a published database password before the first deployment with the check
+
+The Postgres image applies `POSTGRES_PASSWORD` only when it initializes an empty data
+volume. A deployment whose volume was initialized with the published password keeps
+that role password after the env file changes, so set the new password in the
+database first, then in the env file:
+
+1. `docker compose --env-file <env-file> exec postgres psql -U defectdojo -d defectdojo -c "ALTER ROLE defectdojo PASSWORD '<new-password>'"`
+2. Set `DD_DATABASE_PASSWORD=<new-password>` in the env file.
+3. Run `./scripts/deploy-prod.sh`.
 
 ## Keep the embedded platform defaults
 
@@ -63,6 +79,21 @@ drops the variable silently loses the fallback.
 Apply both to every service that runs application code — the web service, Celery
 Beat, the Celery workers, and the startup initializer — so a worker never
 imports under different rules than the request that queued it.
+
+## Password lockout and client addresses
+
+Ten failed passwords for one account, whichever username or email spelling was
+typed, lock its password sign-in for `DD_AIST_LOGIN_LOCKOUT_MINUTES` (default 30).
+Failures are counted under the account's username, so to unlock it sooner run
+`python manage.py axes_reset_username <account username>` in the web service
+container. The administrator sign-in page also has the embedded platform's own
+per-process rate limit, which does not block requests by default.
+
+Request throttles key anonymous callers by the address in `REMOTE_ADDR`, which
+nginx sets from the connection. Set `DD_AIST_NUM_PROXIES` to the number of
+trusted proxies in front of nginx (default 0) so the right `X-Forwarded-For`
+entry is used; a value larger than the real number of proxies lets a client
+choose its own throttle key.
 
 ## Execution task limits
 

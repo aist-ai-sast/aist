@@ -11,10 +11,14 @@ from __future__ import annotations
 
 from django.utils import timezone
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
-from rest_framework.authentication import BaseAuthentication, get_authorization_header
+from rest_framework.authentication import BaseAuthentication, SessionAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed
 
 from aist.models import AIST_TOKEN_PREFIX, AISTApiToken
+
+# Sign-in, password and token endpoints accept only a browser session, so no token can create,
+# revoke or outlive the credentials it was issued from.
+SESSION_ONLY_AUTHENTICATION = (SessionAuthentication,)
 
 _BEARER_KEYWORD = b"bearer"
 # Avoid a DB write on every request: only refresh last_used_at when it is stale.
@@ -65,7 +69,7 @@ class ScopedTokenAuthentication(BaseAuthentication):
     Authenticates ``Authorization: Bearer aistpat_<public_id>_<secret>``.
 
     Returns ``None`` (declines) for any header that is not one of our tokens, so
-    the stock Session / Basic / Token authenticators still run — the internal
+    the stock Session / Token authenticators still run — the internal
     superuser service token keeps working. ``request.auth`` is set to the
     ``AISTApiToken`` instance so scope enforcement can read it.
     """

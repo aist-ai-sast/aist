@@ -46,6 +46,13 @@ example through a link, is treated as absent, and so is every file of an
 archive that cannot be extracted. If the version has no archive or the
 requested file is unavailable, the endpoint returns not found.
 
+Whatever its source, the file comes back as an `application/octet-stream`
+attachment with `X-Content-Type-Options: nosniff` and a
+`Content-Security-Policy: sandbox; default-src 'none'` header, so a browser
+downloads it instead of rendering it, and markup in a tenant's file (an HTML
+page or an SVG with a script) cannot run on the AIST origin. The Findings view
+reads the bytes as text and is unaffected.
+
 ## Fetch a Git version
 
 For `GIT_BRANCH`, the reader uses the last resolved commit when present and
@@ -56,13 +63,26 @@ against such a stored ref is reported as a missing file without contacting the
 host. A pipeline workspace is never used because pipeline workspaces are
 per-run and ephemeral.
 
-The repository's stored SCM type and host decide where a file is downloaded
-from. GitHub and Gitea files come from that provider's raw-file location and
-GitLab files through the GitLab API client, with the repository binding's
-credentials when the project has a binding and anonymously when it has none. Gerrit content is fetched only
-through the Gerrit binding, which decodes Gerrit's encoded file response; a
-Gerrit repository without a binding has no public fallback, so its files are
-unavailable. A project without a repository has no Git source to read.
+A file is downloaded from the address of the integration the repository is
+bound to, never from the repository address the SCM reported at import, which
+serves only as the browser link. Each binding reads its own files: GitHub from
+the contents API of the GitHub App installation's API, Gitea from the
+integration's raw-file API, GitLab through the GitLab API client, and Gerrit
+through its REST content endpoint, whose base64 body the binding decodes. Each
+request carries the binding's credentials; GitHub, Gitea and Gerrit reads follow
+no redirect, and GitLab reads stay on the integration's address. A repository
+without a bound integration is read only when it is a github.com repository,
+anonymously from github.com's raw-content host. Any other unbound repository,
+and a bound one whose integration names no server, is reported as a repository
+AIST cannot read (`502`, code `scm_source_unreadable`), not as a missing file;
+an address the outbound policy refuses is reported with code
+`scm_destination_refused`. A project without a repository has no Git source to
+read.
+
+The clone address a build or analysis uses is built the same way, from the
+integration's address, or `github.com` for an unbound github.com repository;
+there is no clone address otherwise. The clone runs as a `git` process, which
+the outbound address policy does not check: only its origin is fixed.
 
 ## Route VPN-protected source access
 

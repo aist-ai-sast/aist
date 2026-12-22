@@ -131,7 +131,7 @@ export function AddUser({ orgId, inviteUrl, directoryUrl, onClose }: Options) {
       onClose?.(feedback);
     } catch { /* React Query exposes the server error below. */ }
   }}>
-    <Alert showIcon type="info" message="New users receive an invitation. Existing users get access immediately without an email." />
+    <Alert showIcon type="info" message="Every user receives an invitation and gets access after accepting it." />
     {fields}
     {add.isError && <Alert showIcon type="error" role="alert" message={toUserMessage(add.error)} />}
     {message && <Alert showIcon type="success" icon={<CheckOutlined />} role="status" message={message} />}

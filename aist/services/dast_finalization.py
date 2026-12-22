@@ -301,7 +301,7 @@ def _import_section(*, pipeline, report, route, version, logger, lead, envelope)
     ):
         branch_tag = pipeline.trigger_project_version.version
     repo_params = RepoParams(
-        repo_url=repository.clone_url if repository else "",
+        repo_url=repository.web_url if repository else "",
         branch_tag=branch_tag,
         commit_hash=None if version.version_type in SOURCELESS_VERSION_TYPES else version.version,
         scm_type=repository.type.lower() if repository else "generic",

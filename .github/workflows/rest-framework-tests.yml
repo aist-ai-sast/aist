@@ -52,6 +52,10 @@ jobs:
       - name: Set field encryption key
         run: |
           echo "FIELD_ENCRYPTION_KEY=$(python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" >> "$GITHUB_ENV"
+          echo "DD_SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" >> "$GITHUB_ENV"
+          echo "DD_CREDENTIAL_AES_256_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')" >> "$GITHUB_ENV"
+          # The unit-test container connects with the embedded platform's default database password.
+          echo "DD_DATABASE_PASSWORD=defectdojo" >> "$GITHUB_ENV"
 
       # phased startup so we can use the exit code from unit test container
       - name: Start Postgres and webhook.endpoint

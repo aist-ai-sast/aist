@@ -32,6 +32,7 @@ class Invitation(models.Model):
         PENDING = "pending"
         ACCEPTED = "accepted"
         REVOKED = "revoked"
+        DECLINED = "declined"
 
     class Delivery(models.TextChoices):
         QUEUED = "queued"

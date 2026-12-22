@@ -1,19 +1,19 @@
 from __future__ import annotations
 
-from urllib.parse import urlparse
-
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.shortcuts import get_object_or_404
 from dojo.models import Finding
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 
 from aist.api.common import VpnLinkField
 from aist.api.schema import AISTApiTag
+from aist.api.throttling import SharedScopedRateThrottle
 from aist.authz import Action, AISTAPIView, ResourcePolicy, queryset_for_action
 from aist.models import (
+    IntegrationConnectionError,
+    IntegrationDestinationError,
     Organization,
     TicketCreationSettings,
     WorkItemLink,
@@ -24,6 +24,7 @@ from aist.models import (
 from aist.task_reports import TASK_FAILED_DETAIL, VALIDATION_FAILED, TaskPurpose, TaskSubject, read_task_report
 from aist.tasks.validate import list_work_item_provider_ticket_options, validate_work_item_provider
 from aist.tasks.work_items import sync_work_item_link, sync_work_item_provider
+from aist.work_items.backends.base import web_url
 from aist.work_items.backends.registry import creates_issues
 from aist.work_items.creation import TicketOptions
 
@@ -136,9 +137,41 @@ class WorkItemProviderSerializer(serializers.ModelSerializer):
     def get_can_create_tickets(self, obj) -> bool:
         return creates_issues(obj.provider_type)
 
+    def _apply_connection(self, attrs) -> None:
+        """
+        Settle the address, token and VPN route this request leaves the provider with.
+
+        :meth:`WorkItemProvider.apply_connection` owns the rule; ``attrs`` then carries the address
+        and the token to store. A token absent from the request keeps the stored one.
+        """
+        current = self.instance
+        candidate = WorkItemProvider(
+            pk=current.pk if current else None,
+            base_url=current.base_url if current else "",
+            api_token=current.api_token if current else "",
+            vpn_integration_id=current.vpn_integration_id if current else None,
+        )
+        token = attrs.get("api_token") if current is None or "api_token" in self.initial_data else None
+        vpn = attrs.get("vpn_integration", candidate.vpn_integration)
+        try:
+            candidate.apply_connection(
+                attrs.get("base_url", candidate.base_url), token, vpn_integration_id=vpn.pk if vpn else None,
+            )
+        except IntegrationDestinationError as exc:
+            raise serializers.ValidationError({"base_url": str(exc)}) from exc
+        except IntegrationConnectionError as exc:
+            raise serializers.ValidationError({"api_token": str(exc)}) from exc
+        attrs["base_url"] = candidate.base_url
+        attrs["api_token"] = candidate.api_token
+
     def validate(self, attrs):
-        """Ticket creation stays enabled only on a provider type that creates tickets, whichever of the two changes."""
+        """
+        Settle the connection, and keep ticket creation enabled only on a provider type that creates tickets.
+
+        Ticket creation is checked whichever of the provider type or the ticket settings changes.
+        """
         attrs = super().validate(attrs)
+        self._apply_connection(attrs)
         requested = attrs.get("ticket_creation") or {}
         merged = self._stored_ticket_creation(self.instance)
         for field_name, value in requested.items():
@@ -164,9 +197,6 @@ class WorkItemProviderSerializer(serializers.ModelSerializer):
         return provider
 
     def update(self, instance, validated_data):
-        # On PATCH: if api_token is not provided at all, keep existing value
-        if "api_token" not in self.initial_data:
-            validated_data.pop("api_token", None)
         requested = validated_data.pop("ticket_creation", None)
         provider = super().update(instance, validated_data)
         self._save_ticket_creation(provider, requested)
@@ -276,41 +306,34 @@ class WorkItemLinkCreateSerializer(serializers.ModelSerializer):
             fields["provider"].queryset = WorkItemProvider.objects.none()
         return fields
 
+    def validate_external_url(self, value):
+        """A ticket link is kept only as an absolute http(s) address."""
+        if value and not web_url(value):
+            msg = "Enter an absolute http(s) address."
+            raise serializers.ValidationError(msg)
+        return value
+
     def validate(self, attrs):
         provider = attrs.get("provider")
         request = self.context["request"]
+        finding = self.context["finding"]
+        finding_organization_id = (
+            Organization.objects
+            .filter(product_type_id=finding.test.engagement.product.prod_type_id)
+            .values_list("id", flat=True)
+            .first()
+        )
         if provider is not None:
-            finding = self.context["finding"]
-            finding_organization_id = (
-                Organization.objects
-                .filter(product_type_id=finding.test.engagement.product.prod_type_id)
-                .values_list("id", flat=True)
-                .first()
-            )
             if provider.organization_id != finding_organization_id:
                 raise serializers.ValidationError({
                     "provider": "Provider must belong to the finding's organization.",
                 })
         elif attrs.get("external_url"):
-            try:
-                url_host = urlparse(attrs["external_url"]).netloc.lower()
-            except Exception:
-                url_host = ""
-            if url_host:
-                providers = queryset_for_action(
-                    resource=WorkItemProvider,
-                    action=Action.ORG_READ,
-                    user=request.user,
-                ).exclude(base_url="")
-                for candidate in providers:
-                    try:
-                        provider_host = urlparse(candidate.base_url).netloc.lower()
-                    except Exception:  # noqa: S112
-                        continue
-                    if provider_host and url_host == provider_host:
-                        attrs["provider"] = candidate
-                        provider = candidate
-                        break
+            provider = queryset_for_action(
+                resource=WorkItemProvider, action=Action.ORG_READ, user=request.user,
+            ).filter(organization_id=finding_organization_id).for_url(attrs["external_url"])
+            if provider is not None:
+                attrs["provider"] = provider
         external_key = attrs.get("external_key", "")
         # For manual links (no provider) external_url is mandatory.
         if not provider and not attrs.get("external_url"):
@@ -320,7 +343,6 @@ class WorkItemLinkCreateSerializer(serializers.ModelSerializer):
         # Uniqueness for manual links (provider=None) is not enforced by the DB
         # unique_together (NULL != NULL in SQL), so we guard here.
         if not provider and external_key:
-            finding = self.context["finding"]
             if WorkItemLink.objects.filter(finding=finding, provider__isnull=True, external_key=external_key).exists():
                 raise serializers.ValidationError(
                     {"external_key": "A manual link with this external_key already exists for this finding."},
@@ -516,7 +538,7 @@ class WorkItemProviderTicketOptionsAPI(AISTAPIView):
 
     # Each listing reaches the tenant-supplied tracker URL; bound how often one actor can drive that.
     throttle_scope = "aist_tracker_probe"
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SharedScopedRateThrottle]
 
     authz = ResourcePolicy(resource=WorkItemProvider, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
 

@@ -86,9 +86,9 @@ def fetch_gitlab_projects(self, integration_id: int, async_user_id=None) -> dict
         .select_related("vpn_integration", "vpn_integration__vpn_secret")
         .get(pk=integration_id)
     )
-    base_url = (integration.config or {}).get("base_url") or "https://gitlab.com"
+    base_url = integration.connection_url()
     with integration.scoped_session(execution_id=f"gitlab-list-{integration_id}") as session:
-        gl = gitlab.Gitlab(base_url, private_token=integration.secret or "", session=session)
+        gl = gitlab.Gitlab(base_url, private_token=integration.secret or "", session=session, keep_base_url=True)
         gl.auth()
         gl_projects = gl.projects.list(
             all=True,
@@ -134,9 +134,9 @@ def fetch_gitlab_project_info(self, integration_id: int, project_id: int, async_
         .select_related("vpn_integration", "vpn_integration__vpn_secret")
         .get(pk=integration_id)
     )
-    base_url = (integration.config or {}).get("base_url") or "https://gitlab.com"
+    base_url = integration.connection_url()
     with integration.scoped_session(execution_id=f"gitlab-import-{integration_id}-{project_id}") as session:
-        gl = gitlab.Gitlab(base_url, private_token=integration.secret or "", session=session)
+        gl = gitlab.Gitlab(base_url, private_token=integration.secret or "", session=session, keep_base_url=True)
         try:
             proj = gl.projects.get(project_id)
         except gitlab.exceptions.GitlabGetError as exc:
@@ -256,7 +256,7 @@ def fetch_gitea_projects(self, integration_id: int, async_user_id=None) -> dict:
         .select_related("vpn_integration", "vpn_integration__vpn_secret")
         .get(pk=integration_id)
     )
-    base_url = ((integration.config or {}).get("base_url") or "").rstrip("/")
+    base_url = integration.connection_url() or ""
     headers = gitea_headers(integration)
     summaries: list[GiteaRepoSummary] = []
     with integration.scoped_session(execution_id=f"gitea-list-{integration_id}") as session:
@@ -315,7 +315,7 @@ def fetch_gitea_project_info(self, integration_id: int, repo_full_name: str, asy
         .select_related("vpn_integration", "vpn_integration__vpn_secret")
         .get(pk=integration_id)
     )
-    base_url = ((integration.config or {}).get("base_url") or "").rstrip("/")
+    base_url = integration.connection_url() or ""
     headers = gitea_headers(integration)
     with integration.scoped_session(execution_id=f"gitea-import-{integration_id}") as session:
         resp = session.get(f"{base_url}/api/v1/repos/{repo_full_name}", headers=headers, timeout=15)

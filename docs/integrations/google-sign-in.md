@@ -87,7 +87,10 @@ request requires administrator review before Google can be used.
 On the general sign-in page, a verified Gmail or managed Workspace
 identity can accept a single matching invitation automatically. For other
 addresses or several pending invitations, open the intended email link.
-A wrong Google account leaves the link usable. See [organization membership](../product/organization.md#users-and-projects)
+A wrong Google account leaves the link usable. Google sign-in from an
+invitation creates a new account; when an AIST account already uses the
+invited address, its owner signs in as usual and joins from the invitation
+page. See [organization membership](../product/organization.md#users-and-projects)
 for roles, expiration and resending.
 
 ### How AIST selects an OAuth client

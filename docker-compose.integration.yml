@@ -41,9 +41,9 @@ services:
       PYTHONWARNINGS: error  # We are strict about Warnings during testing
       # Debug mode forces one uWSGI thread, so an SSE stream blocks other test requests.
       DD_DEBUG: 'False'
-      DD_DATABASE_URL: ${DD_TEST_DATABASE_URL:-postgresql://defectdojo:defectdojo@postgres:5432/test_defectdojo}
+      DD_DATABASE_URL: ${DD_TEST_DATABASE_URL:-postgresql://${DD_DATABASE_USER:-defectdojo}:${DD_DATABASE_PASSWORD}@postgres:5432/test_defectdojo}
       DD_SECURE_CROSS_ORIGIN_OPENER_POLICY: 'None'
-      DD_SECRET_KEY: "${DD_SECRET_KEY:-.}"
+      DD_SECRET_KEY: "${DD_SECRET_KEY:?Set DD_SECRET_KEY to a unique random value}"
       DD_EMAIL_URL: "smtp://mailhog:1025"
       # The base docker-compose.yml passes DD_EMAIL_USE_TLS/DD_EMAIL_USE_SSL through
       # from the shell/.env unchanged (`${DD_EMAIL_USE_TLS:-}` etc.) — this repo's own
@@ -68,18 +68,18 @@ services:
       DD_AIST_CHANGE_PASSWORD_THROTTLE_RATE: '1000/min'
   celerybeat:
     environment:
-      DD_DATABASE_URL: ${DD_TEST_DATABASE_URL:-postgresql://defectdojo:defectdojo@postgres:5432/test_defectdojo}
+      DD_DATABASE_URL: ${DD_TEST_DATABASE_URL:-postgresql://${DD_DATABASE_USER:-defectdojo}:${DD_DATABASE_PASSWORD}@postgres:5432/test_defectdojo}
   celeryworker:
     entrypoint: ['/wait-for-it.sh', '${DD_DATABASE_HOST:-postgres}:${DD_DATABASE_PORT:-5432}', '-t', '30', '--', '/entrypoint-celery-worker-dev.sh']
     environment:
-      DD_DATABASE_URL: ${DD_TEST_DATABASE_URL:-postgresql://defectdojo:defectdojo@postgres:5432/test_defectdojo}
+      DD_DATABASE_URL: ${DD_TEST_DATABASE_URL:-postgresql://${DD_DATABASE_USER:-defectdojo}:${DD_DATABASE_PASSWORD}@postgres:5432/test_defectdojo}
   initializer:
     environment:
       PYTHONWARNINGS: error  # We are strict about Warnings during testing
       DD_INITIALIZE: 'true'
-      DD_DATABASE_URL: ${DD_TEST_DATABASE_URL:-postgresql://defectdojo:defectdojo@postgres:5432/test_defectdojo}
+      DD_DATABASE_URL: ${DD_TEST_DATABASE_URL:-postgresql://${DD_DATABASE_USER:-defectdojo}:${DD_DATABASE_PASSWORD}@postgres:5432/test_defectdojo}
       DD_ADMIN_PASSWORD: "${DD_ADMIN_PASSWORD:-AdminsLoveIntegrationtests!}"
-      DD_SECRET_KEY: "${DD_SECRET_KEY:-.}"
+      DD_SECRET_KEY: "${DD_SECRET_KEY:?Set DD_SECRET_KEY to a unique random value}"
   postgres:
     ports:
       - target: 5432
