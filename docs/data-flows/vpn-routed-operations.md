@@ -64,7 +64,9 @@ it. A route must be an active VPN integration of the consumer's organization: a
 link to a disabled, non-VPN, or other-organization integration is rejected when
 it is saved and ignored or refused during route resolution. A worker decrypts
 the VPN material only to start the selected sidecar; it is not carried in the
-business payload of the operation.
+business payload of the operation. The profile configures the tunnel only: the
+sidecar runs OpenVPN unprivileged and never runs a profile script or loads a plugin, as [VPN integration](../integrations/vpn.md#what-a-profile-may-contain)
+describes.
 
 Docker control is a privileged host boundary because the daemon can inspect
 container configuration and network state. The proxy is limited to configured

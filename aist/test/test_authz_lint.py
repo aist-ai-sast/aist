@@ -67,7 +67,6 @@ _PUBLIC_AUTHZ = re.compile(r"\bauthz\s*=\s*PUBLIC\b")
 
 # Both constructs are narrowed by a parent the view already resolved, so they are scoped.
 KNOWN_FORBIDDEN_CONSTRUCTS = {
-    ("projects.py", "get_object_or_404(AISTProjectScript"),
     ("work_items.py", "get_object_or_404(WorkItemLink"),
 }
 
@@ -81,8 +80,6 @@ KNOWN_TENANT_AUTHZ_CONSTRUCTS = {
     # Deliberately public / self-service endpoints.
     ("account.py", "authz=PUBLIC"),
     ("cwe.py", "authz=PUBLIC"),
-    ("github_integration.py", "authz=PUBLIC"),
-    ("launch_schedules.py", "authz=PUBLIC"),
     ("organizations.py", "authz=PUBLIC"),
     ("tokens.py", "authz=PUBLIC"),
     # Re-lock of an object the view already resolved through the scoped getter.

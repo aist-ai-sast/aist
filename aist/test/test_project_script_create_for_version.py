@@ -8,7 +8,7 @@ from dojo.models import Product, Product_Type, SLA_Configuration
 
 from aist.models import AISTProject, AISTProjectScript, AISTProjectVersion, VersionType
 from aist.pipeline_args import PipelineArguments, SastPipelineArguments
-from aist.test.project_fixtures import create_project, create_project_version
+from aist.test.project_fixtures import as_legacy_version_without_script, create_project, create_project_version
 
 GENERATED = "#!/bin/bash\necho generated-by-claude"
 BASE_IMAGE = "registry.example/build/ubuntu:24.04@sha256:" + "a" * 64
@@ -31,6 +31,8 @@ class CreateForVersionTests(TestCase):
             self.project, "a" * 40, VersionType.GIT_HASH, resolved_from_branch=self.main,
         )
         self.foreign_main = self._version(self.other_project, "main", VersionType.GIT_BRANCH)
+        self.old_hash_script_id = self.old_hash.script_id
+        self.foreign_main_script_id = self.foreign_main.script_id
 
     def test_base_image_change_creates_revision_and_identical_configuration_reuses_it(self):
         old, _ = AISTProjectScript.get_or_create_for_project(content=GENERATED, project=self.project)
@@ -132,8 +134,8 @@ class CreateForVersionTests(TestCase):
                 self.assertEqual(self.main.script_id, script.id)
                 for untouched, expected_script_id in (
                     (self.develop, self.develop_script.id),
-                    (self.old_hash, None),
-                    (self.foreign_main, None),
+                    (self.old_hash, self.old_hash_script_id),
+                    (self.foreign_main, self.foreign_main_script_id),
                 ):
                     untouched.refresh_from_db()
                     self.assertEqual(untouched.script_id, expected_script_id, untouched.version)
@@ -149,15 +151,19 @@ class CreateForVersionTests(TestCase):
         self.assertEqual(self.project.script_revisions.count(), revisions_before)
 
     def test_rejects_versions_that_are_not_branches(self):
+        revisions_before = self.project.script_revisions.count()
         dast_target = self._version(self.project, "https://app.example", VersionType.DAST_TARGET)
+        self.assertIsNone(dast_target.script_id)
+        self.assertEqual(self.project.script_revisions.count(), revisions_before)
         file_hash = self._version(self.project, "b" * 64, VersionType.FILE_HASH)
         revisions_before = self.project.script_revisions.count()
 
         for version in (self.old_hash, dast_target, file_hash):
+            script_before = version.script_id
             with self.subTest(version_type=version.version_type), self.assertRaises(ValidationError):
                 AISTProjectScript.create_for_version(content=GENERATED, version=version)
             version.refresh_from_db()
-            self.assertIsNone(version.script_id)
+            self.assertEqual(version.script_id, script_before)
         self.assertEqual(self.project.script_revisions.count(), revisions_before)
 
     def test_generated_script_runs_on_the_next_branch_pipeline(self):
@@ -184,14 +190,20 @@ class EffectiveScriptTests(TestCase):
             sla_configuration_id=sla.id,
         )
         self.project = AISTProject.objects.create(product=product, supported_languages=[], compilable=False, profile={})
-        # A revision that no version uses must never be presented as running.
-        AISTProjectScript.objects.create(project=self.project, content="echo unbound revision")
+        self.unbound = AISTProjectScript.objects.create(project=self.project, content="echo unbound revision")
 
     def test_version_without_script_runs_shared_default(self):
-        branch = AISTProjectVersion.objects.create(project=self.project, version="main")
+        # A revision that no version uses is never presented as what a scriptless version runs.
+        branch = as_legacy_version_without_script(AISTProjectVersion.objects.create(project=self.project, version="main"))
 
         self.assertEqual(branch.effective_script, AISTProjectScript.get_shared_default())
         self.assertEqual(self.project.active_script, AISTProjectScript.get_shared_default())
+
+    def test_a_new_version_builds_with_the_newest_revision_even_one_no_version_used(self):
+        branch = AISTProjectVersion.objects.create(project=self.project, version="main")
+
+        self.assertEqual(branch.effective_script, self.unbound)
+        self.assertEqual(self.project.active_script, self.unbound)
 
     def test_version_with_script_runs_it(self):
         own = AISTProjectScript.objects.create(project=self.project, content="echo own")

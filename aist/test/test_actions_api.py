@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from django.urls import reverse
+from dojo.authorization.roles_permissions import Roles
 
 from aist.models import AISTLaunchConfigAction, AISTProjectLaunchConfig, AISTStatus
 from aist.test.test_api import AISTApiBase
@@ -8,6 +9,14 @@ from aist.utils.secrets import MASKED_VALUE
 
 
 class LaunchConfigActionsAPITests(AISTApiBase):
+
+    """Launch-config actions are platform-administrator configuration under /aist-admin/."""
+
+    def setUp(self):
+        super().setUp()
+        self.maintainer_session = self.client_for_member("maintainer", Roles.Maintainer, session=True)
+        self.login_as_superuser()
+
     def _config(self):
         return AISTProjectLaunchConfig.objects.create(
             project=self.project,
@@ -19,15 +28,25 @@ class LaunchConfigActionsAPITests(AISTApiBase):
 
     def _actions_url(self, cfg_id: int):
         return reverse(
-            "aist_api:project_launch_config_action_list_create",
+            "aist_admin_api:project_launch_config_action_list_create",
             kwargs={"project_id": self.project.id, "config_id": cfg_id},
         )
 
     def _action_detail_url(self, cfg_id: int, action_id: int):
         return reverse(
-            "aist_api:project_launch_config_action_detail",
+            "aist_admin_api:project_launch_config_action_detail",
             kwargs={"project_id": self.project.id, "config_id": cfg_id, "action_id": action_id},
         )
+
+    def test_project_maintainer_cannot_add_an_action(self):
+        cfg = self._config()
+        resp = self.maintainer_session.post(
+            self._actions_url(cfg.id),
+            data={"trigger_status": AISTStatus.FINISHED, "action_type": "WRITE_LOG", "config": {}},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 403)
+        self.assertFalse(AISTLaunchConfigAction.objects.filter(launch_config=cfg).exists())
 
     def test_slack_action_requires_channels(self):
         cfg = self._config()

@@ -24,7 +24,26 @@ from aist.test.project_fixtures import create_project
 from aist.test.test_api import AISTApiBase
 
 
-class LaunchRequestAdminAPITests(AISTApiBase):
+class _LaunchQueueBase(AISTApiBase):
+
+    """The launch queue is platform-administrator API: tests drive it as a superuser session."""
+
+    def setUp(self):
+        super().setUp()
+        self.login_as_superuser()
+
+
+class LaunchRequestAdminAPITests(_LaunchQueueBase):
+    def test_an_organization_maintainer_can_neither_read_nor_delete_the_queue(self):
+        item = PipelineLaunchRequest.objects.create(project=self.project)
+        maintainer = self.client_for_member("queue_maintainer", Roles.Maintainer, session=True)
+
+        listing = maintainer.get(reverse("aist_admin_api:pipeline_launch_request_list"))
+        removal = maintainer.delete(reverse("aist_admin_api:pipeline_launch_request_detail", kwargs={"request_id": item.id}))
+
+        self.assertEqual([listing.status_code, removal.status_code], [403, 403])
+        self.assertTrue(PipelineLaunchRequest.objects.filter(id=item.id).exists())
+
     def test_manual_and_scheduled_retries_expose_the_same_request_state(self):
         manual = PipelineLaunchRequest.objects.create(
             project=self.project,
@@ -39,7 +58,7 @@ class LaunchRequestAdminAPITests(AISTApiBase):
             capacity_retry_count=2,
         )
 
-        response = self.client.get(reverse("aist_api:pipeline_launch_request_list"))
+        response = self.client.get(reverse("aist_admin_api:pipeline_launch_request_list"))
 
         self.assertEqual(response.status_code, 200)
         by_id = {item["id"]: item for item in response.data["results"]}
@@ -58,7 +77,7 @@ class LaunchRequestAdminAPITests(AISTApiBase):
             state=PipelineLaunchRequestState.CLAIMED,
         )
 
-        response = self.client.get(reverse("aist_api:pipeline_launch_request_list"))
+        response = self.client.get(reverse("aist_admin_api:pipeline_launch_request_list"))
 
         row = next(item for item in response.data["results"] if item["id"] == request.pk)
         self.assertEqual(
@@ -79,7 +98,7 @@ class LaunchRequestAdminAPITests(AISTApiBase):
             project=self.project,
             launch_config=cfg,
         )
-        url = reverse("aist_api:pipeline_launch_request_detail", kwargs={"request_id": item.id})
+        url = reverse("aist_admin_api:pipeline_launch_request_detail", kwargs={"request_id": item.id})
         resp = self.client.delete(url)
         self.assertEqual(resp.status_code, 204)
         self.assertFalse(PipelineLaunchRequest.objects.filter(id=item.id).exists())
@@ -104,7 +123,7 @@ class LaunchRequestAdminAPITests(AISTApiBase):
         )
         lease = self._lease(item)
 
-        url = reverse("aist_api:pipeline_launch_request_detail", kwargs={"request_id": item.id})
+        url = reverse("aist_admin_api:pipeline_launch_request_detail", kwargs={"request_id": item.id})
         resp = self.client.delete(url)
 
         self.assertEqual(resp.status_code, 409)
@@ -116,7 +135,7 @@ class LaunchRequestAdminAPITests(AISTApiBase):
             project=self.project,
             state=PipelineLaunchRequestState.PLANNED,
         )
-        url = reverse("aist_api:pipeline_launch_request_detail", kwargs={"request_id": item.id})
+        url = reverse("aist_admin_api:pipeline_launch_request_detail", kwargs={"request_id": item.id})
 
         resp = self.client.delete(url)
 
@@ -129,7 +148,7 @@ class LaunchRequestAdminAPITests(AISTApiBase):
             state=PipelineLaunchRequestState.DISPATCHED,
         )
         lease = self._lease(item, released_at=timezone.now())
-        url = reverse("aist_api:pipeline_launch_request_detail", kwargs={"request_id": item.id})
+        url = reverse("aist_admin_api:pipeline_launch_request_detail", kwargs={"request_id": item.id})
 
         resp = self.client.delete(url)
 
@@ -153,7 +172,7 @@ class LaunchRequestAdminAPITests(AISTApiBase):
         self._lease(finished, released_at=timezone.now())
 
         resp = self.client.post(
-            reverse("aist_api:pipeline_launch_request_clear_dispatched"),
+            reverse("aist_admin_api:pipeline_launch_request_clear_dispatched"),
             data={"days": 1},
             format="json",
         )
@@ -164,9 +183,9 @@ class LaunchRequestAdminAPITests(AISTApiBase):
         self.assertFalse(PipelineLaunchRequest.objects.filter(id=finished.id).exists())
 
 
-class LaunchRequestCancelAPITests(AISTApiBase):
+class LaunchRequestCancelAPITests(_LaunchQueueBase):
     def _url(self, request):
-        return reverse("aist_api:pipeline_launch_request_cancel", kwargs={"request_id": request.id})
+        return reverse("aist_admin_api:pipeline_launch_request_cancel", kwargs={"request_id": request.id})
 
     def _lease(self, request, *, released_at=None):
         now = timezone.now()
@@ -210,23 +229,22 @@ class LaunchRequestCancelAPITests(AISTApiBase):
         self.assertIsNotNone(lease.released_at)
 
     def test_reader_cannot_cancel_recovery_request(self):
-        client = self.client_for_member("reader", Roles.Reader)
-        self._assert_recovery_cancel_forbidden(client, self.project, self.pv)
+        self._assert_recovery_cancel_forbidden(self.client_for_member("reader", Roles.Reader, session=True))
 
-    def test_other_organization_cannot_cancel_recovery_request(self):
-        self._assert_recovery_cancel_forbidden(self.client, self.other_project, self.other_pv)
+    def test_project_maintainer_cannot_cancel_recovery_request(self):
+        self._assert_recovery_cancel_forbidden(self.client_for_member("maintainer", Roles.Maintainer, session=True))
 
-    def _assert_recovery_cancel_forbidden(self, client, project, version):
-        pipeline = self.make_pipeline("recovering", status=AISTStatus.EXECUTING, project_version=version)
+    def _assert_recovery_cancel_forbidden(self, client):
+        pipeline = self.make_pipeline("recovering", status=AISTStatus.EXECUTING, project_version=self.pv)
         item = PipelineLaunchRequest.objects.create(
-            project=project, state=PipelineLaunchRequestState.PUBLISHED, pipeline=pipeline,
+            project=self.project, state=PipelineLaunchRequestState.PUBLISHED, pipeline=pipeline,
         )
         lease = self._lease(item)
 
         with patch("aist.api.queue.stop_pipeline") as stop:
             response = client.post(self._url(item), format="json")
 
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
         stop.assert_not_called()
         item.refresh_from_db()
         pipeline.refresh_from_db()
@@ -292,13 +310,13 @@ class LaunchRequestCancelAPITests(AISTApiBase):
         self.assertEqual(resp.status_code, 409)
 
 
-class LaunchRequestTableAPITests(AISTApiBase):
+class LaunchRequestTableAPITests(_LaunchQueueBase):
 
     """The launch-request table on the Launch Scheduling page: the server filters, orders and pages it."""
 
     def setUp(self):
         super().setUp()
-        self.url = reverse("aist_api:pipeline_launch_request_list")
+        self.url = reverse("aist_admin_api:pipeline_launch_request_list")
         now = timezone.now()
         self.billing = self._request(
             self.project, created=now - timedelta(hours=3),
@@ -325,8 +343,6 @@ class LaunchRequestTableAPITests(AISTApiBase):
                 project=catalog, name="Nightly preset", description="", params={},
             ),
         )
-        # Another organization's request: never listed, never counted.
-        self.foreign = self._request(self.other_project, created=now)
 
     def _request(self, project, *, created, state=PipelineLaunchRequestState.PENDING, **fields):
         request = PipelineLaunchRequest.objects.create(project=project, state=state, **fields)
@@ -374,10 +390,10 @@ class LaunchRequestTableAPITests(AISTApiBase):
             with self.subTest(params=params):
                 self.assertEqual(self.client.get(self.url, data=params).status_code, 400)
 
-    def test_one_request_reads_as_its_table_row_and_another_organizations_is_not_found(self):
-        detail = "aist_api:pipeline_launch_request_detail"
+    def test_one_request_reads_as_its_table_row_to_an_administrator_only(self):
+        detail_url = reverse("aist_admin_api:pipeline_launch_request_detail", kwargs={"request_id": self.billing.pk})
 
-        response = self.client.get(reverse(detail, kwargs={"request_id": self.billing.pk}))
+        response = self.client.get(detail_url)
 
         self.assertEqual(response.status_code, 200)
         # The fields the staging canary polls on: the request's state and the pipeline it was given.
@@ -386,4 +402,5 @@ class LaunchRequestTableAPITests(AISTApiBase):
             (self.billing.pk, "PENDING", "pipe-billing-01"),
         )
         self.assertEqual(response.data["project_name"], self.product.name)
-        self.assertEqual(self.client.get(reverse(detail, kwargs={"request_id": self.foreign.pk})).status_code, 404)
+        reader = self.client_for_member("table_reader", Roles.Reader, session=True)
+        self.assertEqual(reader.get(detail_url).status_code, 403)

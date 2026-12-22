@@ -1,8 +1,15 @@
 # DAST operations
 
 This runbook covers the AIST side of DAST onboarding, launch, cancellation,
-manual import, and provider contract promotion. Mutating operations require
-project-operate or organization-management permission as appropriate.
+manual import, and provider contract promotion. Every operation here except
+manual import is a
+[platform-administrator operation](../security/access-control-and-roles.md#platform-administrator-operations);
+manual import requires project-operate permission (Maintainer or Owner).
+
+API examples below are relative to the platform-administrator API,
+`/aist-admin/api/v2/aist/`, unless a path says otherwise. It accepts a
+platform administrator's session or stock DRF token
+(`Authorization: Token <key>`) and refuses every personal access token.
 
 ## Prerequisites
 
@@ -33,10 +40,14 @@ gateway URL, CA, integrator identity, or fingerprint needs a bundle carrying the
 matching token. A replaced connection or a changed route re-runs validation, so
 wait for **Ready** again before relying on the integration.
 
-API clients use the organization DAST import, integration validation,
-capability synchronization, and target-list endpoints under `/api/v2/aist/`.
-Starting a synchronization only reserves it; poll the organization integration
-and read `dast_state.sync_status` until it leaves `PENDING` or `RUNNING`. The
+API clients use the organization DAST import, onboarding, disable, capability
+synchronization, and target-list endpoints of the platform-administrator API.
+Integration validation is the ordinary integration action under
+`/api/v2/aist/integrations/<integration_id>/validate/`, which only a platform
+administrator can run on a DAST integration.
+Starting a synchronization only reserves it; poll
+`dast-integrations/<integration_id>/onboarding/` and read
+`dast_state.sync_status` until it leaves `PENDING` or `RUNNING`. The
 states are described in
 [catalog synchronization](../integrations/dast.md#catalog-synchronization).
 
@@ -60,7 +71,8 @@ catalog and review the new snapshot instead of reusing stale defaults.
 
 ## Start once or create a launch configuration
 
-For a single run, open **Start pipeline**, select **DAST**, then choose the
+For a single run, open **Start pipeline** in the administration area, select
+**DAST**, then choose the
 project, enabled binding, and target parameters, plus an explicit Git source
 version when the binding's target requires a repository trigger. This path
 creates a durable request but does not save a preset.
@@ -226,7 +238,7 @@ first when a control is missing:
 | A notice that there were too many queue reads in a short time, with the queue left as it was | The per-user queue rate limit described below. Repeated **Refresh** clicks or column sorts reach it. Nothing is wrong with the run or the integration: the block keeps the queue it shows and reads again at its next interval once the limit allows. A command sent while the limit holds is reported as not sent |
 | **Refresh** leaves the queue's age unchanged | Whether Valkey is reachable. The stored queue lives in the database and keeps rendering, but the read a refresh asks for travels through the broker, so freshness stops while Valkey is down and resumes with it |
 
-Steering requires project-operate permission. Do not treat the block as a
+Steering, like stopping, is a platform-administrator operation. Do not treat the block as a
 substitute for **Stop**: cancelling the pipeline is still the AIST-side action
 that records cancellation intent and drives recovery.
 
@@ -275,9 +287,17 @@ afterwards.
 ## Rotate or disable access
 
 Generate a replacement onboarding bundle through the provider's rotation
-operation, then rotate the integration token in AIST. Wait for the new
-validation generation and capability synchronization before re-enabling
-autonomous bindings.
+operation, then submit it as the integration's new bundle: **Edit** on the
+integration, or
+
+```text
+PATCH dast-integrations/<integration_id>/onboarding/
+{"bundle": { ...replacement bundle... }}
+```
+
+The replacement stores the new token and connection together and re-runs
+validation. Wait for the new validation generation and capability
+synchronization before re-enabling autonomous bindings.
 
 Disable the integration when access must stop. Disable is idempotent: it blocks
 new admission, supersedes pending validation and catalog synchronization work,

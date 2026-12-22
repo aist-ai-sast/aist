@@ -122,7 +122,7 @@ function initScmImports() {
     initScmImport({
         prefix: "gitlab", label: "GitLab", payloadKey: "project_id",
         listUrl: "{% url 'aist:gitlab_projects_list' %}",
-        importUrl: "{% url 'aist_api:import_project_from_gitlab' %}",
+        importUrl: "{% url 'aist_admin_api:import_project_from_gitlab' %}",
         identifier: function (project) { return project.id || ""; },
         columns: function (project) {
             return [project.id || "", project.path_with_namespace || project.name || "",
@@ -132,7 +132,7 @@ function initScmImports() {
     initScmImport({
         prefix: "gerrit", label: "Gerrit", payloadKey: "project_path",
         listUrl: "{% url 'aist:gerrit_projects_list' %}",
-        importUrl: "{% url 'aist_api:import_project_from_gerrit' %}",
+        importUrl: "{% url 'aist_admin_api:import_project_from_gerrit' %}",
         identifier: function (project) { return project.project_path || project.name || ""; },
         columns: function (project) {
             return [project.project_path || project.name || "", project.description || "", project.default_branch || ""];
@@ -141,7 +141,7 @@ function initScmImports() {
     initScmImport({
         prefix: "gitea", label: "Gitea", payloadKey: "repo_full_name",
         listUrl: "{% url 'aist:gitea_projects_list' %}",
-        importUrl: "{% url 'aist_api:import_project_from_gitea' %}",
+        importUrl: "{% url 'aist_admin_api:import_project_from_gitea' %}",
         identifier: function (project) { return project.full_name || project.name || ""; },
         columns: function (project) {
             return [project.full_name || project.name || "", project.description || "", project.default_branch || ""];

@@ -510,18 +510,6 @@ export function useUpdateDastIntegrationOnboarding(orgId: number) {
   });
 }
 
-export function useRotateDastIntegrationToken(orgId: number) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ integrationId, token }: { integrationId: number; token: string }) =>
-      fetchJson(getRoute("dast_integration_rotate_token_url", { integration_id: integrationId }), {
-        method: "POST",
-        body: JSON.stringify({ token }),
-      }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["org-integrations", orgId] }),
-  });
-}
-
 export function useCreateOrgIntegration(orgId: number) {
   const queryClient = useQueryClient();
   return useMutation({

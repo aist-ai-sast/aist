@@ -12,7 +12,7 @@ from lxml import html
 from rest_framework.test import APIClient
 
 from aist.models import AISTProject, AISTProjectScript, AISTProjectVersion, VersionType
-from aist.test.project_fixtures import create_project, create_project_version
+from aist.test.project_fixtures import as_legacy_version_without_script, create_project, create_project_version
 
 MAIN_SCRIPT = "#!/bin/bash\necho main"
 BASE_IMAGE = "ubuntu:24.04@sha256:" + "a" * 64
@@ -37,10 +37,10 @@ class _ProjectsFixture(TestCase):
 
     def _main_with_newer_bare_hash(self):
         main = self._version("main", script=self._script(MAIN_SCRIPT))
-        AISTProjectVersion.objects.create(
+        as_legacy_version_without_script(AISTProjectVersion.objects.create(
             project=self.project, version="c" * 40, version_type=VersionType.GIT_HASH,
-            resolved_from_branch=main, script=None,
-        )
+            resolved_from_branch=main,
+        ))
         return main
 
 
@@ -79,7 +79,7 @@ class ActiveScriptRuleTests(_ProjectsFixture):
         self.assertActive(version=newest_archive, script=newest_archive.script)
 
     def test_branch_without_script_runs_shared_default(self):
-        main = self._version("main")
+        main = as_legacy_version_without_script(self._version("main"))
 
         self.assertActive(version=main, script=AISTProjectScript.get_shared_default())
 
@@ -95,21 +95,22 @@ class ActiveScriptApiTests(_ProjectsFixture):
         self.user = get_user_model().objects.create_superuser(
             username="active_admin", password="pass", email="active_admin@example.com",  # noqa: S106
         )
+        # A session, not force_authenticate: the administrator API's guard reads the session user.
         self.api = APIClient()
-        self.api.force_authenticate(self.user)
+        self.api.force_login(self.user)
         self.client.force_login(self.user)
 
     def test_environment_only_edit_creates_revision_and_version_can_restore_previous_pair(self):
         content = MAIN_SCRIPT + "\n"
         original = self._script(content)
         main = self._version("main", script=original)
-        url = reverse("aist_api:project_script_list_create", kwargs={"project_id": self.project.id})
+        url = reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": self.project.id})
         response = self.api.post(url, {"content": content, "base_image": BASE_IMAGE}, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(self._active()["base_image"], BASE_IMAGE)
         self.assertEqual(self._active()["content"], content)
         self.assertNotEqual(response.data["sha256"], original.sha256)
-        version_url = reverse("aist_api:project_version_script_update", kwargs={
+        version_url = reverse("aist_admin_api:project_version_script_update", kwargs={
             "project_id": self.project.id, "version_id": main.id,
         })
         self.assertEqual(self.api.get(version_url).data["base_image"], BASE_IMAGE)
@@ -120,7 +121,7 @@ class ActiveScriptApiTests(_ProjectsFixture):
     def test_older_client_edit_keeps_active_base_image(self):
         script = AISTProjectScript.objects.create(project=self.project, content=MAIN_SCRIPT, base_image=BASE_IMAGE)
         self._version("main", script=script)
-        url = reverse("aist_api:project_script_list_create", kwargs={"project_id": self.project.id})
+        url = reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": self.project.id})
         response = self.api.post(url, {"content": "echo changed"}, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data["base_image"], BASE_IMAGE)
@@ -133,7 +134,7 @@ class ActiveScriptApiTests(_ProjectsFixture):
         self.assertNotIn("fixture-secret", visible["content"])
         main.script = self._script("echo newer revision")
         main.save(update_fields=["script"])
-        url = reverse("aist_api:project_script_list_create", kwargs={"project_id": self.project.id})
+        url = reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": self.project.id})
         response = self.api.post(url, {
             "source_script_id": visible["id"], "base_image": BASE_IMAGE,
         }, format="json")
@@ -147,7 +148,7 @@ class ActiveScriptApiTests(_ProjectsFixture):
         shared = AISTProjectScript.get_shared_default()
         shared.content = "#!/bin/bash\nexport API_TOKEN=fixture-secret\n"
         shared.save(update_fields=["content"])
-        url = reverse("aist_api:project_script_list_create", kwargs={"project_id": self.project.id})
+        url = reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": self.project.id})
         response = self.api.post(url, {
             "scope": "global", "source_script_id": shared.id, "base_image": BASE_IMAGE,
         }, format="json")
@@ -159,7 +160,7 @@ class ActiveScriptApiTests(_ProjectsFixture):
 
     def test_environment_revision_cannot_copy_another_projects_script(self):
         foreign = self._script("echo foreign", project=self._project("Other Product"))
-        url = reverse("aist_api:project_script_list_create", kwargs={"project_id": self.project.id})
+        url = reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": self.project.id})
         response = self.api.post(url, {
             "source_script_id": foreign.id, "base_image": BASE_IMAGE,
         }, format="json")
@@ -168,7 +169,7 @@ class ActiveScriptApiTests(_ProjectsFixture):
         self.assertFalse(self.project.script_revisions.exists())
 
     def test_unpinned_or_malformed_base_image_is_rejected_without_creating_revision(self):
-        url = reverse("aist_api:project_script_list_create", kwargs={"project_id": self.project.id})
+        url = reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": self.project.id})
         for image in (
             "ubuntu:24.04", "ubuntu@sha256:abc", "--flag@sha256:" + "a" * 64,
             "/@sha256:" + "a" * 64, "namespace/UPPER@sha256:" + "a" * 64,
@@ -181,7 +182,7 @@ class ActiveScriptApiTests(_ProjectsFixture):
         self.assertFalse(self.project.script_revisions.exists())
 
     def test_registry_port_tag_and_ipv6_images_are_saved_without_rewriting(self):
-        url = reverse("aist_api:project_script_list_create", kwargs={"project_id": self.project.id})
+        url = reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": self.project.id})
         for name in ("registry.example:5000/team/runtime:stable", "[::1]:5000/team/runtime", "REGISTRY/repo"):
             image = name + "@sha256:" + "a" * 64
             with self.subTest(image=image):
@@ -191,7 +192,7 @@ class ActiveScriptApiTests(_ProjectsFixture):
                 self.assertEqual(self.project.script_revisions.get(pk=response.data["id"]).base_image, image)
 
     def _active(self):
-        resp = self.api.get(reverse("aist_api:project_active_script", kwargs={"project_id": self.project.id}))
+        resp = self.api.get(reverse("aist_admin_api:project_active_script", kwargs={"project_id": self.project.id}))
         self.assertEqual(resp.status_code, 200)
         return resp.data
 
@@ -220,7 +221,7 @@ class ActiveScriptApiTests(_ProjectsFixture):
         self.assertEqual(cell, f"{main.script.sha256[:8]}… main")
 
     def test_branch_without_script_is_reported_as_shared_default(self):
-        main = self._version("main")
+        main = as_legacy_version_without_script(self._version("main"))
         shared = AISTProjectScript.get_shared_default()
 
         data = self._active()
@@ -247,7 +248,7 @@ class ActiveScriptApiTests(_ProjectsFixture):
         bare_hash = self.project.versions.get(version_type=VersionType.GIT_HASH)
 
         resp = self.api.post(
-            reverse("aist_api:project_script_list_create", kwargs={"project_id": self.project.id}),
+            reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": self.project.id}),
             data={"content": "#!/bin/bash\necho edited", "scope": "local", "set_active": True},
             format="json",
         )

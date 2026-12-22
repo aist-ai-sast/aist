@@ -117,13 +117,11 @@ class AistAdminGuardMiddleware:
     - `/aist-admin/api/*`:
       - superuser: allowed except for user creation and profile writes.
       - the same limits apply to superusers authenticated by an API header.
-      - non-superuser: always denied, regardless of session or route. This
-        vendor API surface (`dojo.urls`, mounted here) was never designed
-        with AIST's own business rules (org isolation, role caps, etc.) in
-        mind. client-ui now has its own AIST-native endpoints for every call
-        it used to make here (`aist/views/client_portal.py`'s route map
-        points at `aist_api:` names exclusively), so no session-based
-        non-superuser path onto the vendor API is legitimate any more.
+      - non-superuser: always denied, regardless of session or route. The
+        prefix serves the vendor API (`dojo.urls`), which knows nothing of
+        organization isolation, and AIST's platform-administrator API
+        (`aist.admin_api_urls`). client-ui calls the latter only for screens a
+        platform administrator opens.
       - non-superuser token-style requests (`Authorization` header) are denied.
     - Other `/aist-admin/*` UI pages:
       - authenticated superuser: allowed.

@@ -69,39 +69,6 @@ class AIPipelineCallbackSerializer(serializers.Serializer):
     results = serializers.JSONField(required=False)
 
 
-class AISendRequestAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTPipeline, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-
-    @extend_schema(
-        request=AISendRequestSerializer,
-        responses={200: OpenApiResponse(description="AI request queued")},
-        tags=[AISTApiTag.AI.value],
-    )
-    def post(self, request, pipeline_id: str):
-        pipeline = self.resolve(id=pipeline_id)
-        serializer = AISendRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        return send_request_to_ai_for_pipeline(
-            pipeline,
-            request.user,
-            serializer.validated_data["finding_ids"],
-            serializer.validated_data["filters"],
-        )
-
-
-class AIDeleteResponseAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTPipeline, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-
-    @extend_schema(
-        responses={204: OpenApiResponse(description="Deleted")},
-        tags=[AISTApiTag.AI.value],
-    )
-    def delete(self, request, pipeline_id: str, response_id: int):
-        pipeline = self.resolve(id=pipeline_id)
-        delete_ai_response_for_pipeline(pipeline, response_id)
-        return Response(status=204)
-
-
 class AIPipelineCallbackAPI(AISTAPIView):
     authz = INTERNAL_SERVICE
 

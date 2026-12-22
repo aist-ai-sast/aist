@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1450" height="820" viewBox="0 0 1450 820" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1450" height="930" viewBox="0 0 1450 930" role="img" aria-labelledby="title desc">
   <title id="title">AIST effective authorization flow and role ladder</title>
-  <desc id="desc">A request passes authentication, tenant scope, object scope, named action permission, and token scope before it is allowed. Reader, Writer, Maintainer, and Owner form a capability ladder. Restricted membership, project downgrade, denial, and token scope can narrow access.</desc>
+  <desc id="desc">A request passes authentication, tenant scope, object scope, named action permission, and token scope before it is allowed. Reader, Writer, Maintainer, and Owner form a capability ladder. Restricted membership, project downgrade, denial, and token scope can narrow access. Operations that decide what runs on a worker host sit outside the ladder and belong to platform administrators, who reach them by session or stock token, never by a personal access token.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
       <path d="M0 0L10 3.5 0 7z" fill="#52616b"/>
@@ -35,6 +35,11 @@
     <symbol id="ico-tools" viewBox="0 0 24 24">
       <path d="M14 6a5 5 0 0 0 6 6l-8.5 8.5a2.1 2.1 0 0 1-3-3L17 9a5 5 0 0 0-6-6l3 3-3 3-3-3a5 5 0 0 0 6 0z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
+    <symbol id="ico-server" viewBox="0 0 24 24">
+      <path d="M3 4h18a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm0 9h18a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="6" cy="8" r="1" fill="currentColor"/>
+      <circle cx="6" cy="17" r="1" fill="currentColor"/>
+    </symbol>
     <symbol id="ico-crown" viewBox="0 0 24 24">
       <path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 11H5L3 7zM6 21h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
@@ -50,7 +55,7 @@
     </style>
   </defs>
 
-  <rect width="1450" height="820" fill="#fff"/>
+  <rect width="1450" height="930" fill="#fff"/>
   <text class="title" x="48" y="46">AIST effective authorization</text>
   <text class="subtitle" x="48" y="73">The role is one input. Tenant, object, action, project, and token scopes must all allow the request.</text>
 
@@ -130,8 +135,8 @@
   <rect class="box" x="736" y="548" width="285" height="190" rx="14" fill="#fff8e8" stroke="#9e751d"/>
   <use href="#ico-tools" x="762" y="565" width="22" height="22" color="#9e751d"/>
   <text class="roleTitle" x="794" y="584">Maintainer</text>
-  <text class="roleBody" x="762" y="616">Operate projects and pipelines</text>
-  <text class="roleBody" x="762" y="642">Create projects and versions</text>
+  <text class="roleBody" x="762" y="616">Import reports, delete pipelines</text>
+  <text class="roleBody" x="762" y="642">Project integration overrides</text>
   <text class="roleBody" x="762" y="668">Manage org config and members</text>
   <rect x="762" y="692" width="204" height="28" rx="14" fill="#9e751d"/>
   <text class="chip" x="864" y="711">assign through Maintainer</text>
@@ -148,4 +153,10 @@
   <text class="chip" x="1199" y="711">owner-grant permission</text>
 
   <text class="subtitle" x="64" y="775">* A read/write PAT is issued only when the user has write capability in the selected organization; it never elevates the owner.</text>
+
+  <rect class="box" x="64" y="806" width="1322" height="96" rx="14" fill="#f7f9fb" stroke="#17212b" stroke-dasharray="8 6"/>
+  <use href="#ico-server" x="90" y="822" width="22" height="22" color="#17212b"/>
+  <text class="roleTitle" x="122" y="840">Platform administrator · outside the ladder</text>
+  <text class="roleBody" x="90" y="868">Projects, source versions, build scripts and base images, launches and schedules, repository import, DAST and build-environment integrations</text>
+  <text class="roleBody" x="90" y="890">No organization role reaches these: /aist-admin/ only, superuser by session or stock token, never a PAT</text>
 </svg>

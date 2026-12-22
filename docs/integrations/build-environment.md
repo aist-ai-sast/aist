@@ -21,8 +21,15 @@ effect for the next run that starts, including runs already queued.
 
 ## Configure a build environment
 
-1. In **Organization → Integrations**, create an integration of type
-   **Build environment**.
+A build environment is platform-administered. Its variables change how every
+build of the organization executes, so only a platform administrator creates,
+edits, validates, deletes, or overrides it. Organization Maintainers and Owners
+see it in their integration list, marked as managed by the platform
+administrator, with variable names only. See
+[access control and roles](../security/access-control-and-roles.md#platform-administered-integrations).
+
+1. As a platform administrator, in **Organization → Integrations**, create an
+   integration of type **Build environment**.
 2. Under **Variables**, add one row per variable with its name and value.
 3. Save. The integration list shows how many variables it holds.
 
@@ -31,9 +38,6 @@ separate secret and no VPN route of its own; a builder that must reach a private
 network uses the route described in [VPN integration](vpn.md). **Validate**
 reports success without a remote check, because there is no external system to
 test. An integration's type is fixed when it is created.
-
-Managing organization integrations requires the organization Maintainer or
-Owner role. See [access control and roles](../security/access-control-and-roles.md).
 
 ## Rotate or remove a variable
 
@@ -56,11 +60,11 @@ A project uses at most one build environment:
 - a project override can disable the build environment, so the project's runs
   receive no build variables.
 
-Organization managers set overrides under **Organization → Integrations →
-Per-Project Overrides**; that page is shown only to organization Maintainers and
-Owners. A project Maintainer can also change the project's override through the
-project integration-override API, which requires permission to operate the
-project. When an override selects an integration that is later deactivated, the
+A platform administrator sets the override under **Organization →
+Integrations → Per-Project Overrides** or through the project
+integration-override API. Organization Maintainers and Owners see the
+build environment override there but cannot change it. When an override
+selects an integration that is later deactivated, the
 project falls back to the organization default; disable the type for the project
 when its runs must receive no variables.
 
@@ -109,12 +113,10 @@ without line breaks is relayed in pieces of 65,536 characters, so a value that
 spans two pieces is not masked either.
 
 Everything a build executes can read the values. That includes the init script
-and build command, which project Maintainers control, and the repository's own
+and build command, which platform administrators author, and the repository's own
 build files — for example a Conan recipe that the build installs. Anyone who can
-change the source being built, such as a committer to a scanned branch or the
-member who adds an archive version, can therefore read the values of the build
-environment the project uses, and a project Maintainer can point the project at
-any active build environment of the organization.
+change the source being built, such as a committer to a scanned branch, can
+therefore read the values of the build environment the project uses.
 
 The builder runs as root with the worker host's Docker socket, which it uses to
 start analyzer containers. Code a build executes therefore holds the worker's

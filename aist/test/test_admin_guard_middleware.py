@@ -100,9 +100,7 @@ class AistAdminGuardMiddlewareTests(TestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_blocks_all_non_superuser_admin_api_access_regardless_of_route(self):
-        # client-ui no longer calls any /aist-admin/api/* route (it has its own
-        # AIST-native endpoints for every call it used to make here) — a
-        # non-superuser session must be denied on ANY such route, no exceptions.
+        # A non-superuser session is denied on every /aist-admin/api/* route.
         user = get_user_model().objects.create_user(username="client_api_blocked", password=_make_password())
         routes = [
             ("get", "/aist-admin/api/v2/user_profile/"),

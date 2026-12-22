@@ -1,8 +1,14 @@
 # Project and Source Onboarding
 
-Project onboarding makes a source version available for later analysis. An
-authorised caller can import a repository into an organization or add a source
-version to an existing AIST project. Neither path starts a SAST pipeline.
+Project onboarding makes a source version available for later analysis. A
+platform administrator can import a repository into an organization or add a
+source version to an existing AIST project, on the administrative AIST projects
+page. Neither path starts a SAST pipeline.
+
+Creating and deleting projects, adding source, and editing build scripts are
+platform-administrator operations because they decide what code runs on a
+worker host; no organization role reaches them. See
+[access control and roles](../security/access-control-and-roles.md#platform-administrator-operations).
 
 ![Project and source onboarding](../assets/project-and-source-onboarding.svg)
 
@@ -11,8 +17,8 @@ version to an existing AIST project. Neither path starts a SAST pipeline.
 Repository import is available for configured
 [GitHub](../integrations/github.md), [GitLab](../integrations/gitlab.md),
 [Gerrit](../integrations/gerrit.md), and [Gitea](../integrations/gitea.md)
-integrations. A caller chooses an organization and repository. AIST
-checks access to that organization, retrieves repository metadata, and creates
+integrations. The administrator chooses an organization and repository. AIST
+checks that organization, retrieves repository metadata, and creates
 or reuses the project records needed to represent the repository.
 
 For a new project, AIST creates its initial project-scoped script and records
@@ -25,7 +31,7 @@ version, because the default branch was not reported or the project already
 existed, nothing is queued; generation can be started later for a chosen
 branch.
 
-An import is rejected when the caller cannot use the target organization, no
+An import is rejected when the target organization cannot be resolved, no
 active integration of the selected type exists, or the repository/product is
 already owned by an incompatible organization or product type. Metadata lookup
 failures are returned without creating a successful import result.
@@ -40,9 +46,8 @@ An existing project can receive three version types:
   derived from the archive's SHA-256 digest when the caller does not provide a
   value.
 
-Creating a source version requires edit permission for its project. Git branch
-and hash versions require a version value; an archive version requires an
-archive. A version is unique within its project for its version type. New
+Git branch and hash versions require a version value; an archive version
+requires an archive. A version is unique within its project for its version type. New
 versions receive a project-scoped script: the latest project revision when one
 exists, otherwise a project-scoped copy of the shared default.
 
@@ -62,11 +67,9 @@ version only; other versions keep their scripts. Path exclusions produced by
 the same analysis apply to the whole project.
 
 Generation runs automatically after an import with `auto_analyze`, or on demand
-with **Regenerate** on the administrative AIST projects page (superusers only),
-where the caller picks a branch version (newest first). The underlying API
-requires permission to operate the
-project ([Maintainer or Owner](../security/access-control-and-roles.md)), a
-repository, and an active Claude Code integration. A version from
+with **Regenerate** on the administrative AIST projects page, where the
+administrator picks a branch version (newest first). Generation requires a
+repository and an active Claude Code integration. A version from
 another project or organization is not found, and a hash or archive version is
 rejected. The client UI has no Regenerate control.
 
@@ -76,8 +79,7 @@ Each project script revision also stores its builder base image. In the script
 editor, **Builder base image** accepts an Ubuntu/Debian-compatible image reference
 pinned by SHA-256 digest (`repository:tag@sha256:…`). A project-specific edit of
 either value creates or reuses a revision of the pair. Editing the shared default
-updates that singleton in place and requires a platform superuser session or
-service credential. Selecting an earlier revision for a
+updates that singleton in place. Selecting an earlier revision for a
 source version restores both values. Script regeneration keeps a compatible
 configured image; when a different environment is needed, it verifies and stores
 the replacement together with the script. Changing only the image preserves the original script content,

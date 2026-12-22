@@ -41,6 +41,9 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from aist.integrations.vpn import OvpnProfile
+from aist.models import TlsKeyType
+
 if TYPE_CHECKING:
     from collections.abc import Generator
 
@@ -58,6 +61,16 @@ _VPN_IMAGE_BUILD_TIMEOUT_SECS = 300
 _REDACT_LOG_PREFIXES = ("[VPN] DNS configured", "nameserver ", "search ")
 
 _VPN_CONTAINER_PREFIX = "aist-vpn-"
+
+# Every sidecar runs with only what its entrypoint needs: NET_ADMIN and NET_BIND_SERVICE, which it
+# hands to OpenVPN, and CHOWN/SETUID/SETGID/SETPCAP to start OpenVPN as its unprivileged user.
+_SIDECAR_CONTAINER_LIMITS = (
+    "--security-opt", "no-new-privileges",
+    "--cap-drop", "ALL",
+    *(arg for cap in ("NET_ADMIN", "NET_BIND_SERVICE", "CHOWN", "SETUID", "SETGID", "SETPCAP")
+      for arg in ("--cap-add", cap)),
+    "--device", "/dev/net/tun",
+)
 # The container name doubles as the proxy hostname, so it has to stay one valid DNS label. Docker
 # itself accepts a longer name, but a client refuses to resolve a label over 63 characters and the
 # request then fails before it is ever sent -- with a parse error, nowhere near the name that caused
@@ -297,25 +310,6 @@ def _b64(value: str) -> str:
     return base64.b64encode(value.encode()).decode()
 
 
-def _extract_key_direction(ovpn_content: str) -> str:
-    """
-    Extract key-direction value from .ovpn config body.
-
-    Returns the value found in the config ("0" or "1"), or "1" as the default
-    (standard OpenVPN client convention).  Only "0" and "1" are valid; any other
-    value or absence defaults to "1".
-
-    This is not secret — it is passed as AIST_VPN_TLS_KEY_DIRECTION to the
-    entrypoint, which uses it when appending <tls-auth> blocks so the value
-    matches what the server expects instead of always hardcoding "1".
-    """
-    for line in ovpn_content.splitlines():
-        parts = line.strip().split()
-        if len(parts) == 2 and parts[0] == "key-direction" and parts[1] in {"0", "1"}:
-            return parts[1]
-    return "1"
-
-
 def _assemble_env(vpn_secret) -> dict[str, str]:
     """
     Build the env dict passed to ``docker run -e``.
@@ -325,15 +319,17 @@ def _assemble_env(vpn_secret) -> dict[str, str]:
     (username, password) are passed as-is.  Only non-empty fields are included.
 
     The VPN sidecar entrypoint (entrypoint.sh) decodes the base64 fields with
-    ``base64 -d`` before writing them to disk.
+    ``base64 -d`` before writing them to disk. The profile is sent as
+    ``OvpnProfile.runtime_text``, without the directives the sidecar cannot honour.
 
     Non-secret metadata (tls_key_type, tls_key_direction) are added separately
     in vpn_sidecar_context alongside AIST_ALLOWED_IP.
     """
+    runtime_profile = OvpnProfile.parse(vpn_secret.ovpn_content).runtime_text() if vpn_secret.ovpn_content else ""
     return {
         k: v
         for k, v in {
-            "AIST_VPN_OVPN_CONTENT": _b64(vpn_secret.ovpn_content) if vpn_secret.ovpn_content else "",
+            "AIST_VPN_OVPN_CONTENT": _b64(runtime_profile) if runtime_profile else "",
             "AIST_VPN_CA_CERT": _b64(vpn_secret.ca_cert) if vpn_secret.ca_cert else "",
             "AIST_VPN_CLIENT_CERT": _b64(vpn_secret.client_cert) if vpn_secret.client_cert else "",
             "AIST_VPN_CLIENT_KEY": _b64(vpn_secret.client_key) if vpn_secret.client_key else "",
@@ -437,14 +433,12 @@ def stop_sidecar(container_name: str) -> None:
 
 def sidecar_credential_argv(vpn_secret) -> list[str]:
     """
-    Build the ``-e`` argv (non-secret TLS metadata + base64 credential env vars)
-    shared by every sidecar ``docker run``, ephemeral or warm.
-
-    Kept here so there is a single source of truth for how this image receives
-    its credentials; callers only decide name/network/allow policy.
+    The ``-e`` argv every sidecar ``docker run`` passes: the TLS key type and direction, and the
+    base64 credentials with the profile in its runtime form.
     """
-    argv = ["-e", f"AIST_VPN_TLS_KEY_TYPE={getattr(vpn_secret, 'tls_key_type', 'tls-auth') or 'tls-auth'}"]
-    argv += ["-e", f"AIST_VPN_TLS_KEY_DIRECTION={_extract_key_direction(vpn_secret.ovpn_content or '')}"]
+    key_type = TlsKeyType(vpn_secret.tls_key_type)
+    argv = ["-e", f"AIST_VPN_TLS_KEY_TYPE={key_type.value}"]
+    argv += ["-e", f"AIST_VPN_TLS_KEY_DIRECTION={OvpnProfile.parse(vpn_secret.ovpn_content or '').key_direction}"]
     for k, v in _assemble_env(vpn_secret).items():
         argv += ["-e", f"{k}={v}"]
     return argv
@@ -516,8 +510,7 @@ def start_named_sidecar(
     cmd = [
         docker_bin, "run", "-d",
         "--name", container_name,
-        "--cap-add", "NET_ADMIN",
-        "--device", "/dev/net/tun",
+        *_SIDECAR_CONTAINER_LIMITS,
         "--network", network,
     ]
     # Single env var with a comma-separated list; the entrypoint emits one
@@ -578,10 +571,7 @@ def vpn_sidecar_context(
         "-d",
         "--name",
         container_name,
-        "--cap-add",
-        "NET_ADMIN",
-        "--device",
-        "/dev/net/tun",
+        *_SIDECAR_CONTAINER_LIMITS,
     ]
 
     if _running_in_docker():

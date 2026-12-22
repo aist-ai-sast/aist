@@ -7,16 +7,17 @@ The enforcement lives in ``AISTAuthzMixin`` so it composes with either a plain
 authorization from an opt-in convention into an enforced-by-construction contract:
 
 - Every concrete subclass MUST declare ``authz`` (a ``ResourcePolicy`` or the
-  ``PUBLIC``/``INTERNAL_SERVICE`` marker). A missing/invalid declaration raises
+  ``PUBLIC``/``INTERNAL_SERVICE``/``PLATFORM_ADMIN`` marker). A missing/invalid declaration raises
   ``ImproperlyConfigured`` **at import time**, so an unscoped endpoint cannot even
   be loaded, let alone shipped. Intermediate (non-routed) bases opt out with
   ``class Base(AISTAPIView, abstract=True)``.
 - Object resolution goes through the ONE resolver ``self.resolve(...)``, which
   derives the org-scoped getter + required permission from the declared policy and
   the HTTP method — no per-view ``get_object_or_404(Model, ...)`` on org-owned data.
-- ``INTERNAL_SERVICE`` endpoints get ``IsInternalService`` unconditionally; a
-  subclass may not weaken it. ``PUBLIC``/``ResourcePolicy`` views default to
-  ``IsAuthenticated`` and may still set ``AllowAny`` (e.g. login).
+- ``INTERNAL_SERVICE`` endpoints get ``IsInternalService`` and platform-administrator
+  declarations (``PLATFORM_ADMIN`` or ``audience=PLATFORM_ADMIN``) get
+  ``IsPlatformAdministrator`` unconditionally; a subclass may not weaken either. Other ``PUBLIC``/``ResourcePolicy``
+  views default to ``IsAuthenticated`` and may still set ``AllowAny`` (e.g. login).
 
 Deliberately self-contained (no ``aist.api`` import) to avoid an import cycle with
 the view modules that import this base.
@@ -28,11 +29,12 @@ from django.shortcuts import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from aist.authz.permissions import IsInternalService
+from aist.authz.permissions import IsInternalService, IsPlatformAdministrator
 from aist.authz.policy import (
     INTERNAL_SERVICE,
     Action,
     ResourcePolicy,
+    is_platform_admin_authz,
     is_valid_authz,
     queryset_for_action,
 )
@@ -55,23 +57,27 @@ class AISTAuthzMixin:
         if not is_valid_authz(authz):
             msg = (
                 f"{cls.__module__}.{cls.__qualname__} must declare a valid `authz` "
-                "(ResourcePolicy, PUBLIC, or INTERNAL_SERVICE). Undeclared AIST "
+                "(ResourcePolicy, PUBLIC, INTERNAL_SERVICE or PLATFORM_ADMIN). Undeclared AIST "
                 "endpoints are forbidden — see aist/authz/policy.py."
             )
             raise ImproperlyConfigured(msg)
-        # INTERNAL_SERVICE endpoints are service-principal only, unconditionally.
-        # A subclass must NOT weaken this by declaring its own permission_classes —
-        # that would silently reopen a callback to non-service callers, so it is a
-        # loud import-time error rather than a quietly-honored override.
         if authz is INTERNAL_SERVICE:
-            if "permission_classes" in cls.__dict__:
-                msg = (
-                    f"{cls.__module__}.{cls.__qualname__} declares authz=INTERNAL_SERVICE "
-                    "and must NOT set its own permission_classes; IsInternalService is "
-                    "enforced by the base."
-                )
-                raise ImproperlyConfigured(msg)
-            cls.permission_classes = [IsInternalService]
+            cls._enforce_permission(IsInternalService, "authz=INTERNAL_SERVICE")
+        elif is_platform_admin_authz(authz):
+            cls._enforce_permission(IsPlatformAdministrator, "a platform-administrator authz")
+
+    @classmethod
+    def _enforce_permission(cls, permission, declaration: str) -> None:
+        # A subclass must NOT weaken an enforced permission by declaring its own
+        # permission_classes — that would silently reopen the endpoint, so it is a
+        # loud import-time error rather than a quietly-honored override.
+        if "permission_classes" in cls.__dict__:
+            msg = (
+                f"{cls.__module__}.{cls.__qualname__} declares {declaration} and must NOT "
+                f"set its own permission_classes; {permission.__name__} is enforced by the base."
+            )
+            raise ImproperlyConfigured(msg)
+        cls.permission_classes = [permission]
 
     def resolve(self, *, action: Action | None = None, resource=None, **lookup):
         """

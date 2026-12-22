@@ -17,7 +17,7 @@ from django.urls import reverse
 from dojo.models import Product_Type
 
 from aist.integrations import egress
-from aist.integrations.vpn import split_ovpn_pem_blocks
+from aist.integrations.vpn import OvpnProfile, split_ovpn_pem_blocks
 from aist.models import (
     AISTPipeline,
     AISTStatus,
@@ -27,13 +27,14 @@ from aist.models import (
     OrgIntegrationVPNSecret,
     PipelineExecutionType,
 )
+from aist.tasks.integrations import fetch_gerrit_project_info
 from aist.test.test_api import AISTApiBase
 from aist.utils.vpn import (
     _assemble_env,
-    _extract_key_direction,
     _wait_for_sidecar_ready,
     cleanup_orphaned_vpn_containers,
     vpn_sidecar_container_name,
+    vpn_sidecar_context,
 )
 
 # ---------------------------------------------------------------------------
@@ -134,28 +135,99 @@ class SplitOvpnPemBlocksTests(AISTApiBase):
 
 
 # ---------------------------------------------------------------------------
-# Unit tests: _extract_key_direction
+# Unit tests: OvpnProfile
 # ---------------------------------------------------------------------------
 
+# What an OpenVPN Access Server or a VPN provider typically exports for a Linux client.
+_PROVIDER_EXPORT_OVPN = (
+    "client\n"
+    "dev tun\n"
+    "remote vpn.example.com 1194 udp\n"
+    "# DNS from the server push on Linux\n"
+    "script-security 2\n"
+    "up /etc/openvpn/update-resolv-conf\n"
+    "down /etc/openvpn/update-resolv-conf\n"
+    "key-direction 1\n"
+    f"<ca>\n{_FAKE_CA}\n</ca>\n"
+    f"<tls-auth>\n{_FAKE_TLS_AUTH}\n</tls-auth>\n"
+)
 
-class KeyDirectionExtractionTests(AISTApiBase):
-    def test_extracts_key_direction_0(self):
-        ovpn = "client\nkey-direction 0\nremote vpn.example.com 1194\n"
-        self.assertEqual(_extract_key_direction(ovpn), "0")
 
-    def test_extracts_key_direction_1(self):
-        ovpn = "client\nkey-direction 1\nremote vpn.example.com 1194\n"
-        self.assertEqual(_extract_key_direction(ovpn), "1")
+class OvpnProfileTests(AISTApiBase):
+    def test_key_direction_is_read_from_the_profile(self):
+        self.assertEqual(OvpnProfile.parse("client\nkey-direction 0\nremote vpn.example.com 1194\n").key_direction, "0")
+        self.assertEqual(OvpnProfile.parse("client\nkey-direction 1\n").key_direction, "1")
 
-    def test_defaults_to_1_when_absent(self):
-        self.assertEqual(_extract_key_direction("client\nremote vpn.example.com 1194\n"), "1")
+    def test_key_direction_defaults_to_the_client_convention(self):
+        self.assertEqual(OvpnProfile.parse("client\nremote vpn.example.com 1194\n").key_direction, "1")
+        self.assertEqual(OvpnProfile.parse("client\nkey-direction 5\n").key_direction, "1")
+        self.assertEqual(OvpnProfile.parse("").key_direction, "1")
 
-    def test_ignores_invalid_value(self):
-        """Values other than 0/1 are not valid; function must default to '1'."""
-        self.assertEqual(_extract_key_direction("client\nkey-direction 5\n"), "1")
+    def test_remote_host_is_the_first_remote_including_one_inside_a_connection_block(self):
+        self.assertEqual(OvpnProfile.parse(_BASE_OVPN).remote_host, "vpn.example.com")
+        profile = OvpnProfile.parse("client\n<connection>\nremote primary.example.com 443 tcp\n</connection>\n")
+        self.assertEqual(profile.remote_host, "primary.example.com")
 
-    def test_empty_string_returns_1(self):
-        self.assertEqual(_extract_key_direction(""), "1")
+    def test_a_provider_export_reaches_the_sidecar_without_the_hooks_its_openvpn_refuses_to_run(self):
+        runtime = OvpnProfile.parse(_PROVIDER_EXPORT_OVPN).runtime_text()
+        self.assertEqual(
+            [line for line in runtime.split("\n") if line and not line.startswith(("-----", "FAKE"))],
+            [
+                "client", "dev tun", "remote vpn.example.com 1194 udp", "# DNS from the server push on Linux",
+                "key-direction 1", "<ca>", "</ca>", "<tls-auth>", "</tls-auth>",
+            ],
+        )
+
+    def test_connection_settings_are_passed_through_unchanged(self):
+        text = (
+            "client\nremote vpn.example.com 1194\ndata-ciphers AES-256-GCM\npull-filter ignore route\n"
+            "providers legacy default\nroute 10.20.0.0 255.255.0.0\n"
+        )
+        self.assertEqual(OvpnProfile.parse(text).runtime_text(), text)
+
+    def test_every_spelling_of_a_directive_openvpn_reads_is_recognised(self):
+        # OpenVPN removes quotes and backslash escapes, accepts a leading "--" and applies
+        # "setenv opt <directive>"; the match also ignores case, which only removes more.
+        for line in (
+            "up /etc/openvpn/up.sh",
+            "--up /etc/openvpn/up.sh",
+            "  UP /etc/openvpn/up.sh",
+            '"up" /etc/openvpn/up.sh',
+            "'plugin' /usr/lib/openvpn/plugins/x.so",
+            "u\\p /etc/openvpn/up.sh",
+            "setenv opt plugin /usr/lib/openvpn/plugins/x.so",
+            "iproute /tmp/x.sh",
+            "management 0.0.0.0 7505",
+            "management-client-auth",
+            "config /etc/openvpn/other.conf",
+        ):
+            with self.subTest(line=line):
+                runtime = OvpnProfile.parse(f"client\nremote vpn.example.com 1194\n{line}\n").runtime_text()
+                self.assertEqual(runtime, "client\nremote vpn.example.com 1194\n")
+
+    def test_a_line_is_read_whole_whatever_control_characters_it_holds(self):
+        # OpenVPN splits a profile on newlines only, so a file-separator byte does not start a new line.
+        text = "client\nremote vpn.example.com 1194\x1cup /tmp/x.sh\n"
+        self.assertEqual(OvpnProfile.parse(text).runtime_text(), text)
+
+    def test_a_hook_inside_any_inline_block_arrangement_is_still_seen(self):
+        for text in (
+            "client\n<connection>\nremote vpn.example.com 1194\nup /tmp/x.sh\n</connection>\n",
+            "client\n</ca>x\nup /tmp/x.sh\n",
+            "client\n<ca>\nup /tmp/x.sh\n</ca>\n",
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn("up /tmp/x.sh", OvpnProfile.parse(text).runtime_text())
+
+    def test_comments_are_kept_and_not_read_as_directives(self):
+        text = "client\n# plugin /tmp/evil.so\n; config /tmp/other.conf\n"
+        self.assertEqual(OvpnProfile.parse(text).runtime_text(), text)
+
+
+class RuntimeProfileOwnershipTests(AISTApiBase):
+    def test_user_and_group_are_removed_because_openvpn_already_runs_unprivileged(self):
+        text = "client\nremote vpn.example.com 1194\nuser nobody\ngroup nogroup\n"
+        self.assertEqual(OvpnProfile.parse(text).runtime_text(), "client\nremote vpn.example.com 1194\n")
 
 
 # ---------------------------------------------------------------------------
@@ -201,6 +273,11 @@ class AssembleEnvBase64Tests(AISTApiBase):
         env = _assemble_env(secret)
         for key, value in env.items():
             self.assertNotIn("\n", value, f"{key} contains a newline")
+
+    def test_the_sidecar_receives_the_profile_without_the_hooks_its_openvpn_refuses_to_run(self):
+        secret = self._make_secret(ovpn_content=_BASE_OVPN + "script-security 2\nup /etc/openvpn/update-resolv-conf\n")
+        decoded = base64.b64decode(_assemble_env(secret)["AIST_VPN_OVPN_CONTENT"]).decode()
+        self.assertEqual(decoded, _BASE_OVPN)
 
     def test_username_and_password_not_base64_encoded(self):
         secret = self._make_secret()
@@ -292,7 +369,6 @@ class VpnSidecarContextSecurityTests(AISTApiBase):
 
     def test_selected_vpn_without_configuration_fails_closed(self):
         from aist.integrations.resolver import ResolvedIntegration  # noqa: PLC0415
-        from aist.utils.vpn import vpn_sidecar_context  # noqa: PLC0415
 
         resolved = ResolvedIntegration(
             integration=SimpleNamespace(vpn_secret=None),
@@ -316,7 +392,6 @@ class VpnSidecarContextSecurityTests(AISTApiBase):
             1,
             cmd=["docker", "run", "-e", "AIST_VPN_PASSWORD=hunter2"],
         )
-        from aist.utils.vpn import vpn_sidecar_context  # noqa: PLC0415
 
         resolved = self._make_resolved()
         with self.assertRaises(RuntimeError) as ctx, vpn_sidecar_context(resolved, execution_id="sectest") as _:
@@ -340,7 +415,6 @@ class VpnSidecarContextSecurityTests(AISTApiBase):
         """_stop_sidecar must be called even when _wait_for_sidecar_ready raises."""
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
         mock_wait.side_effect = RuntimeError("tun0 timeout")
-        from aist.utils.vpn import vpn_sidecar_context  # noqa: PLC0415
 
         resolved = self._make_resolved()
         with self.assertRaises(RuntimeError), vpn_sidecar_context(resolved, execution_id="stoptest") as _:
@@ -361,7 +435,6 @@ class VpnSidecarContextSecurityTests(AISTApiBase):
     ):
         """Non-secret metadata must be in -e args; credential keys must also be present."""
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        from aist.utils.vpn import vpn_sidecar_context  # noqa: PLC0415
 
         resolved = self._make_resolved()
         with vpn_sidecar_context(resolved, execution_id="envtest") as _:
@@ -383,6 +456,22 @@ class VpnSidecarContextSecurityTests(AISTApiBase):
     @patch("aist.utils.vpn._build_vpn_sidecar_if_needed")
     @patch("aist.utils.vpn._wait_for_sidecar_ready")
     @patch("aist.utils.vpn.stop_sidecar")
+    @patch("subprocess.run")
+    def test_the_sidecar_keeps_only_the_capabilities_its_entrypoint_needs(self, mock_run, mock_stop, mock_wait, mock_build):
+        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+
+        with vpn_sidecar_context(self._make_resolved(), execution_id="limits"):
+            pass
+
+        cmd = next(c.args[0] for c in mock_run.call_args_list if c.args and "run" in (c.args[0] or []))
+        added = {cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--cap-add"}
+        self.assertEqual(added, {"NET_ADMIN", "NET_BIND_SERVICE", "CHOWN", "SETUID", "SETGID", "SETPCAP"})
+        self.assertEqual(cmd[cmd.index("--cap-drop") + 1], "ALL")
+        self.assertEqual(cmd[cmd.index("--security-opt") + 1], "no-new-privileges")
+
+    @patch("aist.utils.vpn._build_vpn_sidecar_if_needed")
+    @patch("aist.utils.vpn._wait_for_sidecar_ready")
+    @patch("aist.utils.vpn.stop_sidecar")
     @patch("aist.utils.vpn._get_own_eth0_ip", return_value="172.19.0.8")
     @patch("subprocess.run")
     def test_allowed_ip_passed_to_sidecar_when_eth0_detected(
@@ -395,7 +484,6 @@ class VpnSidecarContextSecurityTests(AISTApiBase):
     ):
         """AIST_ALLOWED_IP must be included in docker run when own IP is detected."""
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        from aist.utils.vpn import vpn_sidecar_context  # noqa: PLC0415
 
         resolved = self._make_resolved()
         with vpn_sidecar_context(resolved, execution_id="iptest") as _:
@@ -425,7 +513,6 @@ class VpnSidecarContextSecurityTests(AISTApiBase):
     ):
         """AIST_ALLOWED_IP must not be added when own IP cannot be detected."""
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        from aist.utils.vpn import vpn_sidecar_context  # noqa: PLC0415
 
         resolved = self._make_resolved()
         with vpn_sidecar_context(resolved, execution_id="noitest") as _:
@@ -653,6 +740,28 @@ class VpnSecretSerializerParseTests(AISTApiBase):
         self.assertEqual(patched.status_code, 200, patched.data)
         self.assertNotIn("vpn_secret", patched.data)
         self.assertFalse(OrgIntegrationVPNSecret.objects.filter(integration_id=created.data["id"]).exists())
+
+    def test_a_maintainer_saves_a_provider_export_with_script_hooks(self):
+        resp = self._create_vpn_integration(_PROVIDER_EXPORT_OVPN)
+
+        self.assertEqual(resp.status_code, 201, resp.data)
+        secret = OrgIntegrationVPNSecret.objects.get(integration_id=resp.data["id"])
+        self.assertIn("remote vpn.example.com 1194 udp", secret.ovpn_content)
+
+    def test_an_unknown_tls_key_type_is_refused(self):
+        resp = self.client.post(
+            self.list_url,
+            {
+                "integration_type": "VPN",
+                "name": "Corp VPN",
+                "config": {},
+                "vpn_secret": {"ovpn_content": _BASE_OVPN, "tls_key_type": "tls-auth\nup /tmp/x.sh"},
+            },
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("tls_key_type", resp.data["vpn_secret"])
 
     def test_upload_ovpn_with_tls_crypt_v2(self):
         """tls-crypt-v2 block must be extracted and tls_key_type set correctly."""
@@ -898,6 +1007,36 @@ class FetchGitlabProjectsTaskTests(AISTApiBase):
         self.assertEqual(result["path_with_namespace"], "group/repo")
         self.assertIn("Python", result["langs_raw"])
         self.assertEqual(result["inferred_base"], "https://gitlab.example.com")
+
+
+class FetchGerritProjectInfoTaskTests(AISTApiBase):
+    def setUp(self):
+        super().setUp()
+        org_pt = Product_Type.objects.create(name="Gerrit Task PT")
+        self.org = Organization.objects.create(name="Gerrit Task Org", product_type=org_pt)
+        self.integration = OrgIntegration.objects.create(
+            organization=self.org,
+            integration_type=OrgIntegrationType.GERRIT,
+            name="Gerrit Integration",
+            config={"base_url": "https://gerrit.example.com", "username": "ci"},
+            secret=_GITLAB_TEST_VALUE,
+            is_active=True,
+        )
+
+    @patch("aist.tasks.integrations.gerrit_rest")
+    def test_the_requested_project_path_is_reported_as_the_repository_path(self, mock_gerrit_rest):
+        rest = MagicMock()
+        rest.get.side_effect = lambda path: (
+            "refs/heads/main" if path.endswith("/HEAD") else {"description": "Platform core"}
+        )
+        mock_gerrit_rest.return_value = (rest, "https://gerrit.example.com")
+
+        result = fetch_gerrit_project_info(self.integration.pk, project_path="platform/core")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["path_with_namespace"], "platform/core")
+        self.assertEqual(result["default_branch"], "main")
+        self.assertEqual(result["inferred_base"], "https://gerrit.example.com")
 
 
 class EgressNamingTests(AISTApiBase):

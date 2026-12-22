@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field, replace
 
 from celery import shared_task
 
-from aist.integrations.scm import gerrit_rest, gitea_headers
+from aist.integrations.scm import gerrit_rest, gitea_headers, repository_server_url
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +39,14 @@ class GiteaRepoSummary:
 
 
 @dataclass(frozen=True)
-class GiteaProjectMetadata:
+class ScmProjectMetadata:
 
-    """Metadata resolved for a single Gitea repo at import time."""
+    """
+    What an SCM provider reports for one repository at import time.
+
+    Every ``fetch_*_project_info`` task returns ``{"ok": True, **asdict(metadata)}``; the import
+    rebuilds it with :meth:`from_task_result`.
+    """
 
     path_with_namespace: str
     description: str
@@ -49,6 +54,18 @@ class GiteaProjectMetadata:
     inferred_base: str
     default_branch: str
     langs_raw: dict = field(default_factory=dict)
+
+    @classmethod
+    def from_task_result(cls, result: dict) -> ScmProjectMetadata:
+        """The metadata a successful fetch task returned; a key it left out reads as empty."""
+        return cls(
+            path_with_namespace=result.get("path_with_namespace") or "",
+            description=result.get("description") or "",
+            web_url=result.get("web_url") or "",
+            inferred_base=result.get("inferred_base") or "",
+            default_branch=result.get("default_branch") or "",
+            langs_raw=result.get("langs_raw") or {},
+        )
 
 
 @shared_task(name="aist.tasks.integrations.fetch_gitlab_projects", bind=True)
@@ -134,17 +151,15 @@ def fetch_gitlab_project_info(self, integration_id: int, project_id: int, async_
 
         path_with_ns = getattr(proj, "path_with_namespace", "") or ""
         web_url = getattr(proj, "web_url", "") or base_url
-        inferred_base = web_url.split("/" + path_with_ns)[0] if path_with_ns and path_with_ns in web_url else base_url
-
-        return {
-            "ok": True,
-            "path_with_namespace": path_with_ns,
-            "description": getattr(proj, "description", "") or "",
-            "web_url": web_url,
-            "inferred_base": inferred_base,
-            "default_branch": getattr(proj, "default_branch", "") or "",
-            "langs_raw": langs_raw,
-        }
+        metadata = ScmProjectMetadata(
+            path_with_namespace=path_with_ns,
+            description=getattr(proj, "description", "") or "",
+            web_url=web_url,
+            inferred_base=repository_server_url(web_url, path_with_ns, fallback=base_url),
+            default_branch=getattr(proj, "default_branch", "") or "",
+            langs_raw=langs_raw,
+        )
+        return {"ok": True, **asdict(metadata)}
 
 
 @shared_task(name="aist.tasks.integrations.fetch_gerrit_projects", bind=True)
@@ -215,14 +230,14 @@ def fetch_gerrit_project_info(self, integration_id: int, project_path: str, asyn
         except Exception:
             logger.warning("Could not fetch HEAD for Gerrit project %s", project_path)
 
-        return {
-            "ok": True,
-            "project_path": project_path,
-            "description": (info or {}).get("description", "") or "",
-            "web_url": f"{base_url}/admin/repos/{project_path}",
-            "inferred_base": base_url,
-            "default_branch": default_branch,
-        }
+        metadata = ScmProjectMetadata(
+            path_with_namespace=project_path,
+            description=(info or {}).get("description", "") or "",
+            web_url=f"{base_url}/admin/repos/{project_path}",
+            inferred_base=base_url,
+            default_branch=default_branch,
+        )
+        return {"ok": True, **asdict(metadata)}
 
 
 @shared_task(name="aist.tasks.integrations.fetch_gitea_projects", bind=True)
@@ -327,13 +342,11 @@ def fetch_gitea_project_info(self, integration_id: int, repo_full_name: str, asy
 
         path_with_ns = data.get("full_name") or repo_full_name
         web_url = data.get("html_url") or base_url
-        inferred_base = web_url.split("/" + path_with_ns)[0] if path_with_ns and path_with_ns in web_url else base_url
-
-        metadata = GiteaProjectMetadata(
+        metadata = ScmProjectMetadata(
             path_with_namespace=path_with_ns,
             description=data.get("description", "") or "",
             web_url=web_url,
-            inferred_base=inferred_base,
+            inferred_base=repository_server_url(web_url, path_with_ns, fallback=base_url),
             default_branch=data.get("default_branch", "") or "",
             langs_raw=langs_raw,
         )

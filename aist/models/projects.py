@@ -521,6 +521,9 @@ class AISTProjectVersion(models.Model):
                 sha = self._compute_file_sha256()
                 self.source_archive_sha256 = sha
                 self.version = sha
+        # A new buildable version without an explicit script builds with the project's newest revision.
+        if self._state.adding and self.script_id is None and self.version_type not in SOURCELESS_VERSION_TYPES:
+            self.script = AISTProjectScript.for_new_version(self.project)
 
         super().save(*args, **kwargs)
 

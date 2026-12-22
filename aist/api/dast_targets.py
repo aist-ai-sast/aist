@@ -7,7 +7,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
 from aist.api.schema import AISTApiTag
-from aist.authz import Action, AISTAPIView, ResourcePolicy
+from aist.authz import Action, AISTAPIView, Audience, ResourcePolicy
 from aist.execution.observability import AuditContext, audit_event
 from aist.integrations.dast_capability_sync import schedule_dast_capability_sync
 from aist.integrations.dast_readiness import check_dast_binding_readiness
@@ -127,7 +127,12 @@ class DastProjectBindingSerializer(serializers.ModelSerializer):
 
 class OrganizationDastTargetCatalogAPI(AISTAPIView):
 
-    authz = ResourcePolicy(resource=Organization, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
+    authz = ResourcePolicy(
+        resource=Organization,
+        read=Action.ORG_MANAGE_READ,
+        write=Action.ORG_MANAGE,
+        audience=Audience.PLATFORM_ADMIN,
+    )
 
     @extend_schema(
         tags=[AISTApiTag.INTEGRATIONS],
@@ -150,7 +155,12 @@ class DastIntegrationCapabilitySyncAPI(AISTAPIView):
     throttle_scope = "aist_dast_gateway_probe"
     throttle_classes = [ScopedRateThrottle]
 
-    authz = ResourcePolicy(resource=OrgIntegration, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
+    authz = ResourcePolicy(
+        resource=OrgIntegration,
+        read=Action.ORG_MANAGE_READ,
+        write=Action.ORG_MANAGE,
+        audience=Audience.PLATFORM_ADMIN,
+    )
 
     @extend_schema(
         tags=[AISTApiTag.INTEGRATIONS],
@@ -204,7 +214,12 @@ class ProjectDastLaunchOptionsAPI(AISTAPIView):
 
 class ProjectDastBindingListCreateAPI(AISTAPIView):
 
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = ResourcePolicy(
+        resource=AISTProject,
+        read=Action.PRODUCT_READ,
+        write=Action.PROJECT_OPERATE,
+        audience=Audience.PLATFORM_ADMIN,
+    )
     serializer_class = DastProjectBindingSerializer
 
     @extend_schema(
@@ -249,7 +264,12 @@ class ProjectDastBindingListCreateAPI(AISTAPIView):
 
 class ProjectDastBindingDetailAPI(AISTAPIView):
 
-    authz = ResourcePolicy(resource=DastProjectBinding, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = ResourcePolicy(
+        resource=DastProjectBinding,
+        read=Action.PRODUCT_READ,
+        write=Action.PROJECT_OPERATE,
+        audience=Audience.PLATFORM_ADMIN,
+    )
 
     @extend_schema(tags=[AISTApiTag.INTEGRATIONS], summary="Delete a project DAST binding", responses={204: None})
     def delete(self, request, binding_id: int):

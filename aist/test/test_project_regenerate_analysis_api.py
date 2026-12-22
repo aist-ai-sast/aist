@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.urls import reverse
 from dojo.authorization.roles_permissions import Roles
-from dojo.models import Product, Product_Type_Member, Role
+from dojo.models import Product
 from rest_framework.test import APIClient
 
 from aist.models import (
@@ -21,11 +21,12 @@ from aist.test.test_api import AISTApiBase
 
 class AISTProjectRegenerateAnalysisAPITests(AISTApiBase):
 
-    """Tests for POST /projects/<id>/regenerate-analysis/."""
+    """Regenerating has Claude write the build script from the repository: platform administrators only."""
 
     def setUp(self):
         super().setUp()
         self.org = Organization.objects.create(name="Regen Org", product_type=self.prod_type)
+        self.login_as_superuser()
         self.project.repository = RepositoryInfo.objects.create(
             type=ScmType.GITEA,
             repo_owner="myorg",
@@ -42,7 +43,7 @@ class AISTProjectRegenerateAnalysisAPITests(AISTApiBase):
         return (client or self.client).post(self._url(project_id), data=body, format="json")
 
     def _url(self, project_id: int) -> str:
-        return reverse("aist_api:project_regenerate_analysis", kwargs={"project_id": project_id})
+        return reverse("aist_admin_api:project_regenerate_analysis", kwargs={"project_id": project_id})
 
     def _make_active_claude_integration(self):
         return make_claude_integration(self.org, name="Claude", secret="sk-ant-oat01-" + "a" * 24)
@@ -148,31 +149,13 @@ class AISTProjectRegenerateAnalysisAPITests(AISTApiBase):
         mock_delay.assert_not_called()
 
     @patch("aist.tasks.claude.analyze_project_after_import.delay")
-    def test_regenerate_denies_other_product(self, mock_delay):
+    def test_an_organization_maintainer_cannot_regenerate(self, mock_delay):
         self._make_active_claude_integration()
+        maintainer = self.client_for_member("regen-maintainer", Roles.Maintainer, session=True)
 
-        resp = self._post(self.other_project.id, data={"project_version_id": self.other_pv.id})
+        resp = self._post(self.project.id, client=maintainer)
 
-        self.assertEqual(resp.status_code, 404)
-        mock_delay.assert_not_called()
-
-    @patch("aist.tasks.claude.analyze_project_after_import.delay")
-    def test_regenerate_requires_edit_permission(self, mock_delay):
-        """
-        A reader-only role can view the project but must not be able to trigger regeneration.
-
-        Mirrors AISTProjectDetailAPI.delete/post: the authorized queryset is
-        already scoped to Product_Edit, so an insufficiently-privileged user
-        gets 404 (object not found in their authorized queryset), same as
-        cross-org access — not a separate 403 branch.
-        """
-        self._make_active_claude_integration()
-        role_reader, _ = Role.objects.get_or_create(id=Roles.Reader, defaults={"name": "Reader"})
-        Product_Type_Member.objects.filter(product_type=self.prod_type, user=self.user).update(role=role_reader)
-
-        resp = self._post(self.project.id)
-
-        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(resp.status_code, 403)
         mock_delay.assert_not_called()
 
     def test_unauthenticated_returns_401_or_403(self):

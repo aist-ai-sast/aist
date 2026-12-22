@@ -19,6 +19,13 @@ selected on the DAST integration.
 
 ## Configure the integration
 
+A DAST integration is platform-administered: a platform administrator performs
+every step below. Organization Maintainers and Owners see the integration in
+their integration list, marked as managed by the platform administrator, but
+cannot change, validate, disable, or delete it. Launching is also a
+[platform-administrator operation](../security/access-control-and-roles.md#platform-administrator-operations);
+importing a result is not, see [manual result import](#manual-result-import).
+
 1. Import the provider-generated onboarding bundle into the organization.
 2. Select an organization VPN only when reaching the gateway requires that tunnel.
    A gateway reachable on the same private network uses a direct connection.
@@ -42,8 +49,9 @@ records remain as history. The service token is write-only after import.
 
 Because that token cannot be read back, changing the stored connection — gateway
 URL, CA bundle, integrator identity, or fingerprint — requires a bundle that
-carries the matching token. The name and the VPN route can be changed on their
-own, without a bundle.
+carries the matching token. Rotating the token is the same operation: a
+replacement bundle from the provider. The name and the VPN route can be changed
+on their own, without a bundle.
 
 Replacing the connection or moving the integration to a different route
 revalidates it, so the integration is not ready again until the new probe
@@ -509,9 +517,10 @@ sent it, and only for a while — and not at all while that shared store is
 unreachable, although the command itself was still sent. After that the queue
 itself is the record.
 
-The endpoints behind the block require project read access to read a queue and
-project-operate permission to command one — the same authority as stopping a
-pipeline. See
+The endpoints behind the block are platform-administrator API, like stopping a
+pipeline: they admit only platform administrators, then resolve the run with
+project read access to read a queue and project-operate permission to command
+one. See
 [access control and roles](../security/access-control-and-roles.md).
 
 ### When part of a payload cannot be read

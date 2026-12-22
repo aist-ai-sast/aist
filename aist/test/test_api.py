@@ -1,12 +1,13 @@
 # aist/test/test_api.py
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, time, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, OperationalError
-from django.test import Client, TestCase
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from dojo.authorization.roles_permissions import Roles
@@ -40,7 +41,6 @@ from aist.models import (
     Organization,
     PipelineLaunchOrigin,
     PipelineLaunchRequest,
-    PipelineLaunchRequestState,
     VersionType,
 )
 from aist.test.pipeline_execution_helpers import make_ai_finding_response
@@ -72,6 +72,13 @@ def listed_in_order(test: TestCase, url: str, names: tuple[str, ...], **params) 
     body = test.client.get(url, data=params).content.decode()
     test.assertEqual([name for name in names if name not in body], [])
     return sorted(names, key=body.find)
+
+
+def session_client(user) -> APIClient:
+    """An API client logged in as ``user`` by session, the login the /aist-admin/ guard (run before DRF) sees."""
+    client = APIClient()
+    client.force_login(user)
+    return client
 
 
 class AISTApiBase(TestCase):
@@ -134,11 +141,18 @@ class AISTApiBase(TestCase):
             version="other",
         )
 
-    def client_for_member(self, username: str, role_id: int, product_type=None) -> APIClient:
-        """An API client of a new user holding ``role_id`` on ``product_type``, the base product type by default."""
+    def client_for_member(self, username: str, role_id: int, product_type=None, *, session: bool = False) -> APIClient:
+        """
+        An API client of a new user holding ``role_id`` on ``product_type``, the base product type by default.
+
+        ``session=True`` logs the client in by session, so a refusal at the /aist-admin/ guard is checked against
+        this member rather than an anonymous request.
+        """
         user = get_user_model().objects.create_user(username=username, email=f"{username}@example.com", password="pass")  # noqa: S106
         role, _ = Role.objects.get_or_create(id=role_id, defaults={"name": f"Role {role_id}"})
         Product_Type_Member.objects.create(product_type=product_type or self.prod_type, user=user, role=role)
+        if session:
+            return session_client(user)
         client = APIClient()
         client.force_authenticate(user=user)
         return client
@@ -148,6 +162,10 @@ class AISTApiBase(TestCase):
         self.user.is_superuser = True
         self.user.save(update_fields=["is_superuser"])
         self.client.force_login(self.user)
+
+    def administrator_client(self, username: str = "platform-admin") -> APIClient:
+        """A session client of a new platform administrator, separate from the base user."""
+        return session_client(get_user_model().objects.create_superuser(username=username, email=f"{username}@example.com"))
 
     def listed_in_order(self, url: str, names: tuple[str, ...], **params) -> list[str]:
         return listed_in_order(self, url, names, **params)
@@ -164,155 +182,29 @@ class AISTApiBase(TestCase):
         return create_pipeline(pipeline_id, status=status, project_version=project_version or self.pv, **fields)
 
 
-class PipelineStartAPITests(AISTApiBase):
-    def setUp(self):
-        super().setUp()
-        self.organization = Organization.objects.create(
-            name="Pipeline start organization",
-            product_type=self.prod_type,
-        )
+class ManualLaunchAccessTests(AISTApiBase):
 
-    def _url(self):
-        # api_urls.py: path("pipelines/start/", ...)
-        return reverse("aist_api:pipeline_start")
+    """Launching a pipeline runs the project's build on the worker host: platform administrators only."""
 
-    @patch("celery.app.task.Task.apply_async")
-    def test_start_pipeline_queues_durable_request_without_direct_celery(self, mock_apply_async):
-        resp = self.client.post(
-            self._url(),
-            data={
-                "project_version_id": self.pv.id,
-                "ai_filter": {
-                    "limit": 50,
-                    "severity": [{"comparison": "EQUALS", "value": "HIGH"}],
-                },
-            },
-            format="json",
-        )
+    def test_an_organization_maintainer_cannot_open_or_submit_the_start_page(self):
+        self.client.force_login(self.user)
 
-        self.assertEqual(resp.status_code, 202)
-        self.assertTrue(resp.data["queued"])
-        self.assertIsNone(resp.data["pipeline_id"])
-        launch_request = PipelineLaunchRequest.objects.get(pk=resp.data["id"])
-        self.assertEqual(launch_request.project, self.project)
-        self.assertEqual(launch_request.requester, self.user)
-        self.assertEqual(launch_request.origin, PipelineLaunchOrigin.MANUAL)
-        self.assertEqual(launch_request.state, PipelineLaunchRequestState.PENDING)
-        self.assertEqual(launch_request.params_snapshot["project_version"]["id"], self.pv.id)
-        self.assertEqual(launch_request.params_snapshot["ai_mode"], "AUTO_DEFAULT")
-        self.assertFalse(AISTPipeline.objects.exists())
-        mock_apply_async.assert_not_called()
+        page = self.client.get(reverse("aist:start_pipeline"))
+        submitted = self.client.post(reverse("aist:start_pipeline"), data={"project": self.project.id})
 
-    def test_repeated_start_with_same_idempotency_key_returns_same_request(self):
-        payload = {
-            "project_version_id": self.pv.id,
-            "ai_filter": {
-                "limit": 50,
-                "severity": [{"comparison": "EQUALS", "value": "HIGH"}],
-            },
-        }
-
-        first = self.client.post(
-            self._url(),
-            data=payload,
-            format="json",
-            HTTP_IDEMPOTENCY_KEY="manual-api-click-1",
-        )
-        second = self.client.post(
-            self._url(),
-            data=payload,
-            format="json",
-            HTTP_IDEMPOTENCY_KEY="manual-api-click-1",
-        )
-
-        self.assertEqual(first.status_code, 202)
-        self.assertEqual(second.status_code, 202)
-        self.assertEqual(first.data["id"], second.data["id"])
-        self.assertEqual(PipelineLaunchRequest.objects.count(), 1)
-
-    def test_a_reused_idempotency_key_for_a_different_launch_is_a_conflict(self):
-        def start(severity):
-            return self.client.post(
-                self._url(),
-                data={
-                    "project_version_id": self.pv.id,
-                    "ai_filter": {"limit": 50, "severity": [{"comparison": "EQUALS", "value": severity}]},
-                },
-                format="json",
-                HTTP_IDEMPOTENCY_KEY="manual-api-click-2",
-            )
-
-        first = start("HIGH")
-        replay = start("LOW")
-
-        self.assertEqual(first.status_code, 202)
-        self.assertEqual(replay.status_code, 409)
-        self.assertEqual(PipelineLaunchRequest.objects.count(), 1)
-
-    def test_a_project_outside_any_organization_cannot_be_launched(self):
-        superuser = get_user_model().objects.create_superuser(
-            username="start-superuser", email="start-superuser@example.com", password="pass",  # noqa: S106
-        )
-        self.client.force_authenticate(user=superuser)
-
-        resp = self.client.post(
-            self._url(),
-            data={
-                "project_version_id": self.other_pv.id,
-                "ai_filter": {"limit": 50, "severity": [{"comparison": "EQUALS", "value": "HIGH"}]},
-            },
-            format="json",
-        )
-
-        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(page.status_code, 403)
+        self.assertEqual(submitted.status_code, 403)
         self.assertFalse(PipelineLaunchRequest.objects.exists())
 
-    def test_start_pipeline_rejects_cross_org_project_version(self):
-        resp = self.client.post(
-            self._url(),
-            data={
-                "project_version_id": self.other_pv.id,
-                "ai_filter": {
-                    "limit": 50,
-                    "severity": [{"comparison": "EQUALS", "value": "HIGH"}],
-                },
-            },
-            format="json",
-        )
+    def test_an_organization_maintainer_cannot_stop_a_running_pipeline(self):
+        pipeline = self.make_pipeline("maintainer-stop", status=AISTStatus.EXECUTING)
+        self.client.force_login(self.user)
 
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn("project_version_id", resp.data)
-        self.assertFalse(PipelineLaunchRequest.objects.exists())
+        resp = self.client.post(reverse("aist_admin_api:pipeline_stop", kwargs={"pipeline_id": pipeline.id}))
 
-    def test_start_pipeline_rejects_server_owned_launch_fields(self):
-        resp = self.client.post(
-            self._url(),
-            data={
-                "project_version_id": self.pv.id,
-                "ai_filter": {
-                    "limit": 50,
-                    "severity": [{"comparison": "EQUALS", "value": "HIGH"}],
-                },
-                "origin": "SCHEDULE",
-                "authority_kind": "RECONCILER",
-            },
-            format="json",
-        )
-
-        self.assertEqual(resp.status_code, 400)
-        self.assertEqual(resp.data["origin"], "Unknown field.")
-        self.assertIn("authority_kind", resp.data)
-        self.assertFalse(PipelineLaunchRequest.objects.exists())
-
-    def test_start_pipeline_returns_400_if_filter_required_and_missing(self):
-        resp = self.client.post(
-            self._url(),
-            data={"project_version_id": self.pv.id},
-            format="json",
-        )
-
-        self.assertEqual(resp.status_code, 400)
-        self.assertEqual(resp.data, {"ai_filter": "ai_filter is required for AUTO_DEFAULT"})
+        self.assertEqual(resp.status_code, 403)
+        pipeline.refresh_from_db()
+        self.assertEqual(pipeline.status, AISTStatus.EXECUTING)
 
 
 class PipelineCallbackAPITests(AISTApiBase):
@@ -560,9 +452,9 @@ class AISTAuthorizationTests(AISTApiBase):
         self.assertIsNotNone(row)
         self.assertEqual(row["product_id"], self.product.id)
 
-    def test_project_detail_denies_other_product(self):
+    def test_project_meta_denies_other_product(self):
         resp = self.client.get(
-            reverse("aist_api:project_detail", kwargs={"project_id": self.other_project.id}),
+            reverse("aist_api:project_meta", kwargs={"project_id": self.other_project.id}),
         )
         self.assertEqual(resp.status_code, 404)
 
@@ -2169,123 +2061,52 @@ class AISTUIApiTests(AISTApiBase):
                 profile={},
             )
 
-    def test_project_update_api(self):
-        url = reverse("aist_api:project_detail", kwargs={"project_id": self.project.id})
-        resp = self.client.post(
-            url,
-            data={
-                "supported_languages": "python, go",
-                "profile": '{"paths": {"exclude": ["vendor/"]}}',
-            },
+    def test_project_update_view_saves_languages_and_profile(self):
+        session = self.administrator_client("ui-update-admin")
+
+        resp = session.post(
+            reverse("aist:aist_project_update", kwargs={"project_id": self.project.id}),
+            data={"supported_languages": "python, go", "profile": '{"paths": {"exclude": ["vendor/"]}}'},
         )
+
         self.assertEqual(resp.status_code, 200)
         self.project.refresh_from_db()
         self.assertEqual(sorted(self.project.supported_languages), ["go", "python"])
 
-    def test_project_update_rejects_an_unknown_profile_key_and_keeps_the_stored_profile(self):
+    def test_project_update_view_rejects_an_unknown_profile_key_and_keeps_the_stored_profile(self):
         stored = {"paths": {"exclude": ["vendor/"]}}
         self.project.profile = stored
         self.project.save(update_fields=["profile"])
-        url = reverse("aist_api:project_detail", kwargs={"project_id": self.project.id})
+        session = self.administrator_client("ui-profile-admin")
 
-        resp = self.client.post(
-            url,
+        resp = session.post(
+            reverse("aist:aist_project_update", kwargs={"project_id": self.project.id}),
             data={"supported_languages": "python", "profile": '{"paths": {"excludes": ["tests/"]}}'},
         )
 
         self.assertEqual(resp.status_code, 400)
-        self.assertIn("excludes", str(resp.data["profile"]))
+        self.assertIn("excludes", str(resp.json()["errors"]["profile"]))
         self.project.refresh_from_db()
         self.assertEqual(self.project.profile, stored)
 
-    def test_project_update_keeps_organization_when_not_provided(self):
+    def test_project_update_view_keeps_organization_when_not_provided(self):
         org = Organization.objects.create(name="Org Keep", product_type=self.prod_type)
         self.project.refresh_from_db()
+        session = self.administrator_client("ui-keep-admin")
 
-        url = reverse("aist_api:project_detail", kwargs={"project_id": self.project.id})
-        resp = self.client.post(
-            url,
-            data={
-                "supported_languages": "python",
-            },
+        resp = session.post(
+            reverse("aist:aist_project_update", kwargs={"project_id": self.project.id}),
+            data={"supported_languages": "python"},
         )
+
         self.assertEqual(resp.status_code, 200)
         self.project.refresh_from_db()
         self.assertEqual(self.project.organization_id, org.id)
 
-    def test_project_update_rejects_organization_with_mismatched_product_type(self):
-        mismatch_org = Organization.objects.create(name="Org Mismatch")
-        mismatch_pt = Product_Type.objects.create(name="Mismatch PT")
-        mismatch_org.product_type = mismatch_pt
-        mismatch_org.save(update_fields=["product_type"])
-        mismatch_product = Product.objects.create(
-            name="Mismatch Access Product",
-            description="desc",
-            prod_type=mismatch_pt,
-            sla_configuration_id=self.sla.id,
-        )
-        Product_Type_Member.objects.create(
-            product_type=mismatch_pt,
-            user=self.user,
-            role=self.role_maintainer,
-        )
-        AISTProject.objects.create(
-            product=mismatch_product,
-            supported_languages=["python"],
-            compilable=False,
-            profile={},
-        )
-
-        url = reverse("aist_api:project_detail", kwargs={"project_id": self.project.id})
-        resp = self.client.post(
-            url,
-            data={
-                "supported_languages": "python",
-                "organization": mismatch_org.id,
-            },
-        )
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn("organization", resp.data)
-
-    def test_project_update_rejects_unauthorized_organization(self):
-        hidden_pt = Product_Type.objects.create(name="Hidden PT")
-        hidden_org = Organization.objects.create(name="Org Hidden", product_type=hidden_pt)
-        hidden_product = Product.objects.create(
-            name="Hidden Product",
-            description="desc",
-            prod_type=hidden_pt,
-            sla_configuration_id=self.sla.id,
-        )
-        AISTProject.objects.create(
-            product=hidden_product,
-            supported_languages=["python"],
-            compilable=False,
-            profile={},
-        )
-
-        url = reverse("aist_api:project_detail", kwargs={"project_id": self.project.id})
-        resp = self.client.post(
-            url,
-            data={
-                "supported_languages": "python",
-                "organization": hidden_org.id,
-            },
-        )
-        self.assertEqual(resp.status_code, 400)
-        self.assertTrue(
-            "organization" in resp.data.get("errors", {}) or "organization" in resp.data,
-        )
-
     def test_project_update_view_rejects_organization_id_from_form(self):
         org = Organization.objects.create(name="Org UI Edit", product_type=self.prod_type)
         self.project.refresh_from_db()
-        admin_user = get_user_model().objects.create_superuser(
-            username="ui-admin",
-            email="ui-admin@example.com",
-            password="pass",  # noqa: S106
-        )
-        ui_client = Client()
-        ui_client.force_login(admin_user)
+        ui_client = self.administrator_client("ui-admin")
         url = reverse("aist:aist_project_update", kwargs={"project_id": self.project.id})
         resp = ui_client.post(
             url,
@@ -2300,7 +2121,7 @@ class AISTUIApiTests(AISTApiBase):
         self.assertEqual(self.project.organization_id, org.id)
         self.assertIn("organization", resp.json()["errors"])
 
-    def test_pipeline_stop_api(self):
+    def test_an_administrator_stops_a_running_pipeline(self):
         pipeline = AISTPipeline.objects.create(
             id="pipe-stop-1",
             project=self.project,
@@ -2308,22 +2129,33 @@ class AISTUIApiTests(AISTApiBase):
             status=AISTStatus.EXECUTING,
             run_task_id="celery-1",
         )
-        url = reverse("aist_api:pipeline_stop", kwargs={"pipeline_id": pipeline.id})
-        resp = self.client.post(url)
+        session = self.administrator_client("stop-admin")
+
+        resp = session.post(reverse("aist_admin_api:pipeline_stop", kwargs={"pipeline_id": pipeline.id}))
+
         self.assertEqual(resp.status_code, 200)
         pipeline.refresh_from_db()
         self.assertEqual(pipeline.status, AISTStatus.FINISHED)
 
-    def test_send_request_to_ai_api_requires_waiting_status(self):
+    def test_send_request_to_ai_view_refuses_a_push_without_findings(self):
         pipeline = AISTPipeline.objects.create(
             id="pipe-ai-1",
             project=self.project,
             project_version=self.pv,
             status=AISTStatus.FINISHED,
         )
-        url = reverse("aist_api:pipeline_send_request", kwargs={"pipeline_id": pipeline.id})
-        resp = self.client.post(url, data={"finding_ids": []}, format="json")
+        session = self.administrator_client("push-admin")
+
+        resp = session.post(
+            reverse("aist:send_request_to_ai", kwargs={"pipeline_id": pipeline.id}),
+            data=json.dumps({"finding_ids": []}),
+            content_type="application/json",
+        )
+
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json(), {"detail": "No valid findings for this pipeline/product"})
+        pipeline.refresh_from_db()
+        self.assertEqual(pipeline.status, AISTStatus.FINISHED)
 
     def test_finding_notes_api_returns_author_name_and_creates_note(self):
         engagement = Engagement.objects.create(
@@ -2454,25 +2286,45 @@ class LaunchConfigAPITests(AISTApiBase):
             name="Launch config API organization",
             product_type=self.prod_type,
         )
+        self.client = self.administrator_client("launch-config-admin")
 
     def _list_create_url(self):
-        return reverse("aist_api:project_launch_config_list_create", kwargs={"project_id": self.project.id})
+        return reverse("aist_admin_api:project_launch_config_list_create", kwargs={"project_id": self.project.id})
 
     def _detail_url(self, cfg_id: int):
         return reverse(
-            "aist_api:project_launch_config_detail",
+            "aist_admin_api:project_launch_config_detail",
             kwargs={"project_id": self.project.id, "config_id": cfg_id},
         )
 
     def _start_url(self, cfg_id: int):
-        # api_urls.py: .../start/
         return reverse(
-            "aist_api:project_launch_config_start",
+            "aist_admin_api:project_launch_config_start",
             kwargs={"project_id": self.project.id, "config_id": cfg_id},
         )
 
     def _dashboard_url(self):
-        return reverse("aist_api:launch_config_dashboard_list")
+        return reverse("aist_admin_api:launch_config_dashboard_list")
+
+    def test_an_organization_maintainer_can_neither_manage_nor_start_presets(self):
+        cfg = AISTProjectLaunchConfig.objects.create(
+            project=self.project, name="Preset", params={"project_version": {"id": self.pv.id}},
+        )
+        self.client.force_login(self.user)
+
+        responses = {
+            "list": self.client.get(self._list_create_url()),
+            "create": self.client.post(self._list_create_url(), data={"name": "Mine", "params": {}}, format="json"),
+            "edit": self.client.patch(self._detail_url(cfg.id), data={"name": "Renamed"}, format="json"),
+            "start": self.client.post(self._start_url(cfg.id), data={"params": {}}, format="json"),
+            "dashboard": self.client.get(self._dashboard_url()),
+        }
+
+        self.assertEqual({name: resp.status_code for name, resp in responses.items()}, dict.fromkeys(responses, 403))
+        cfg.refresh_from_db()
+        self.assertEqual(cfg.name, "Preset")
+        self.assertEqual(AISTProjectLaunchConfig.objects.count(), 1)
+        self.assertFalse(PipelineLaunchRequest.objects.exists())
 
     def test_update_cannot_reassign_preset_to_another_project(self):
         cfg = AISTProjectLaunchConfig.objects.create(project=self.project, name="Preset", params={"project_version": {"id": self.pv.id}})
@@ -2609,8 +2461,6 @@ class LaunchConfigAPITests(AISTApiBase):
     def test_launch_config_dashboard_orders_searches_and_pages_on_the_server(self):
         for name, description in (("Weekly", "Full scan"), ("Hotfix", ""), ("Nightly", "Smoke run")):
             AISTProjectLaunchConfig.objects.create(project=self.project, name=name, description=description, params={})
-        # Another organization's config: never listed, never counted.
-        AISTProjectLaunchConfig.objects.create(project=self.other_project, name="Foreign", description="", params={})
         url = self._dashboard_url()
 
         self.assertEqual(self.table_rows(url, "name", ordering="name"), (["Hotfix", "Nightly", "Weekly"], 3))
@@ -2676,7 +2526,7 @@ class LaunchConfigAPITests(AISTApiBase):
         self.assertIsNone(resp.data["pipeline_id"])
         launch_request = PipelineLaunchRequest.objects.get(pk=resp.data["id"])
         self.assertEqual(launch_request.launch_config, cfg)
-        self.assertEqual(launch_request.requester, self.user)
+        self.assertEqual(launch_request.requester.username, "launch-config-admin")
         self.assertEqual(launch_request.origin, PipelineLaunchOrigin.MANUAL)
         self.assertEqual(launch_request.params_snapshot["project_version"]["id"], self.pv.id)
         self.assertEqual(launch_request.params_snapshot["log_level"], "INFO")

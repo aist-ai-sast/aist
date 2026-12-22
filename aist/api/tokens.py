@@ -1,8 +1,5 @@
 """
-Self-service scoped API tokens + a superuser overview.
-
-- ``/me/tokens/`` lets a user manage their OWN tokens (secret shown once).
-- ``/admin/api-tokens/`` lets a superuser see WHO has tokens, never the secret.
+Self-service scoped API tokens: ``/me/tokens/`` lets a user manage their OWN tokens (secret shown once).
 
 Read-only vs read-write scope is enforced by ``AistTokenScopeMiddleware``. Each
 token is bound to exactly one organization, and authorization is re-evaluated
@@ -19,11 +16,9 @@ from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
-from rest_framework.settings import api_settings
 
 from aist.api.schema import AISTApiTag
-from aist.authentication import ScopedTokenAuthentication
-from aist.authz import INTERNAL_SERVICE, PUBLIC, AISTAPIView
+from aist.authz import PUBLIC, AISTAPIView
 from aist.authz.policy import write_token_organizations
 from aist.models import AISTApiToken, ApiTokenScope, Organization
 from aist.queries import get_visible_aist_organizations
@@ -147,48 +142,3 @@ class AISTMeTokenDetailAPI(AISTAPIView):
         token = get_object_or_404(_tokens_for_request(request), pk=token_id)
         token.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-class AISTAdminApiTokenListAPI(AISTAPIView):
-
-    """Superuser overview of which users hold tokens. Never exposes a secret."""
-
-    authz = INTERNAL_SERVICE
-    # The project default minus ScopedTokenAuthentication: reachable by UI session or the
-    # internal service token, never by a scoped PAT.
-    authentication_classes = [
-        cls
-        for cls in api_settings.DEFAULT_AUTHENTICATION_CLASSES
-        if cls is not ScopedTokenAuthentication
-    ]
-
-    @extend_schema(
-        tags=[AISTApiTag.TOKENS.value],
-        summary="List users that hold API tokens (superuser only)",
-        responses={200: OpenApiResponse(description="Users and their token metadata")},
-    )
-    def get(self, request):
-        by_user: dict[int, dict] = {}
-        tokens = (
-            AISTApiToken.objects
-            .select_related("user", "organization")
-            .order_by("user__username", "-created")
-        )
-        for token in tokens:
-            entry = by_user.setdefault(
-                token.user_id,
-                {"user_id": token.user_id, "username": token.user.username, "token_count": 0, "tokens": []},
-            )
-            entry["token_count"] += 1
-            entry["tokens"].append(
-                {
-                    "name": token.name,
-                    "scope": token.scope,
-                    "organization_id": token.organization_id,
-                    "organization_name": token.organization.name,
-                    "created": token.created,
-                    "last_used_at": token.last_used_at,
-                    "expires_at": token.expires_at,
-                },
-            )
-        return Response(list(by_user.values()))

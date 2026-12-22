@@ -35,14 +35,15 @@ class GerritIntegrationAPITests(TestCase):
         )
         self.user.is_superuser = True
         self.user.save(update_fields=["is_superuser"])
-        self.client.force_authenticate(user=self.user)
+        # A session login: the administrator API is guarded in middleware, before DRF authentication.
+        self.client.force_login(self.user)
         SLA_Configuration.objects.bulk_create(
             [SLA_Configuration(id=1, name="SLA default")],
             ignore_conflicts=True,
         )
 
     def _url(self):
-        return reverse("aist_api:import_project_from_gerrit")
+        return reverse("aist_admin_api:import_project_from_gerrit")
 
     def _create_gerrit_integration(self, org: Organization, *, base_url: str = "https://gerrit.example.com"):
         return OrgIntegration.objects.create(
@@ -61,7 +62,7 @@ class GerritIntegrationAPITests(TestCase):
         integration = self._create_gerrit_integration(org)
         mock_delay.return_value.get.return_value = {
             "ok": True,
-            "project_path": "platform/build/soong",
+            "path_with_namespace": "platform/build/soong",
             "description": "desc",
             "web_url": "https://gerrit.example.com/admin/repos/platform/build/soong",
             "inferred_base": "https://gerrit.example.com",
@@ -94,7 +95,7 @@ class GerritIntegrationAPITests(TestCase):
         self._create_gerrit_integration(org)
         mock_delay.return_value.get.return_value = {
             "ok": True,
-            "project_path": "platform/build/soong",
+            "path_with_namespace": "platform/build/soong",
             "description": "desc",
             "web_url": "https://gerrit.example.com/admin/repos/platform/build/soong",
             "inferred_base": "https://gerrit.example.com",
@@ -120,7 +121,7 @@ class GerritIntegrationAPITests(TestCase):
         self._create_gerrit_integration(org)
         mock_delay.return_value.get.return_value = {
             "ok": True,
-            "project_path": "All-Projects",
+            "path_with_namespace": "All-Projects",
             "description": "",
             "web_url": "https://gerrit.example.com/admin/repos/All-Projects",
             "inferred_base": "https://gerrit.example.com",
@@ -151,7 +152,7 @@ class GerritIntegrationAPITests(TestCase):
         self._create_gerrit_integration(org)
         mock_delay.return_value.get.return_value = {
             "ok": True,
-            "project_path": "platform/build/soong",
+            "path_with_namespace": "platform/build/soong",
             "description": "desc",
             "web_url": "https://gerrit.example.com/admin/repos/platform/build/soong",
             "inferred_base": "https://gerrit.example.com",
@@ -216,7 +217,7 @@ class GerritIntegrationAPITests(TestCase):
         )
         mock_delay.return_value.get.return_value = {
             "ok": True,
-            "project_path": "group/my-repo",
+            "path_with_namespace": "group/my-repo",
             "description": "desc",
             "web_url": "https://gerrit.example.com/admin/repos/group/my-repo",
             "inferred_base": "https://gerrit.example.com",
@@ -237,7 +238,7 @@ class GerritIntegrationAPITests(TestCase):
         self._create_gerrit_integration(org)
         mock_delay.return_value.get.return_value = {
             "ok": True,
-            "project_path": "platform/build/soong",
+            "path_with_namespace": "platform/build/soong",
             "description": "desc",
             "web_url": "https://gerrit.example.com/admin/repos/platform/build/soong",
             "inferred_base": "https://gerrit.example.com",
@@ -255,6 +256,38 @@ class GerritIntegrationAPITests(TestCase):
         project = AISTProject.objects.get(id=resp.data["aist_project_id"])
         main = project.versions.get(version="main", version_type=VersionType.GIT_BRANCH)
         mock_analyze.assert_called_once_with(project.id, main.id)
+
+    @patch("aist.api.gerrit_integration.fetch_gerrit_project_info.delay")
+    def test_importing_a_repository_another_organization_owns_keeps_its_binding(self, mock_delay):
+        owner_org = Organization.objects.create(name="Owner Org")
+        owner_integration = self._create_gerrit_integration(owner_org)
+        repo = RepositoryInfo.objects.create(
+            type=ScmType.GERRIT, repo_owner="platform/build", repo_name="soong", base_url="https://gerrit.example.com",
+        )
+        ScmGerritBinding.objects.create(scm=repo, org_integration=owner_integration)
+        AISTProject.objects.create(
+            product=Product.objects.create(
+                name="Build system", prod_type=owner_org.ensure_product_type(), sla_configuration_id=1,
+            ),
+            supported_languages=[], compilable=False, profile={}, repository=repo,
+        )
+        importing_org = Organization.objects.create(name="Importing Org")
+        self._create_gerrit_integration(importing_org)
+        mock_delay.return_value.get.return_value = {
+            "ok": True,
+            "path_with_namespace": "platform/build/soong",
+            "description": "desc",
+            "inferred_base": "https://gerrit.example.com",
+            "default_branch": "main",
+        }
+
+        resp = self.client.post(
+            self._url(), data={"project_path": "platform/build/soong", "organization_id": importing_org.id}, format="json",
+        )
+
+        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(ScmGerritBinding.objects.get(scm=repo).org_integration_id, owner_integration.id)
+        self.assertFalse(Product.objects.filter(name="platform/build/soong").exists())
 
 
 class GerritProjectsListViewTests(TestCase):

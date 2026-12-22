@@ -1,7 +1,6 @@
 from django.urls import path
 
 from aist.api import (
-    AISTAdminApiTokenListAPI,
     AISTAuthLoginAPI,
     AISTAuthLogoutAllAPI,
     AISTAuthLogoutAPI,
@@ -30,56 +29,22 @@ from aist.api import (
     AISTOrgMemberProjectGrantListCreateAPI,
     AISTOrgMemberResetAccessAPI,
     AISTOrgMemberResetPasswordAPI,
-    AISTProjectDetailAPI,
     AISTProjectListAPI,
-    AISTProjectRegenerateAnalysisAPI,
     AISTSetPasswordAPI,
     AISTTestDetailAPI,
-    DastIntegrationDisableAPI,
-    DastIntegrationOnboardingDetailAPI,
-    DastIntegrationTokenRotateAPI,
     FindingWorkItemDetailAPI,
     FindingWorkItemListCreateAPI,
-    GithubConnectCallbackAPI,
-    GithubImportConnectStartAPI,
-    GithubImportExecuteAPI,
-    GithubImportOptionsAPI,
-    GithubImportRepositoriesAPI,
-    GithubProjectConnectStartAPI,
-    GithubProjectLinkRepositoryAPI,
-    GithubProjectRepositoriesAPI,
-    GithubProjectStatusAPI,
-    LaunchConfigDashboardListAPI,
-    LaunchConfigScheduleAPI,
-    LaunchScheduleBulkDisableAPI,
-    LaunchScheduleDetailAPI,
-    LaunchScheduleListAPI,
-    LaunchSchedulePreviewAPI,
-    LaunchScheduleRunOnceAPI,
     OrganizationCreateAPI,
-    OrganizationDastIntegrationImportAPI,
     OrgIntegrationDetailAPI,
     OrgIntegrationListCreateAPI,
     OrgIntegrationValidateAPI,
     OrgIntegrationValidateStatusAPI,
     PipelineAPI,
-    PipelineLaunchRequestCancelAPI,
-    PipelineLaunchRequestClearDispatchedAPI,
-    PipelineLaunchRequestDetailAPI,
-    PipelineLaunchRequestListAPI,
     PipelineListAPI,
-    PipelineStartAPI,
     ProjectIntegrationOverrideAPI,
     ProjectIntegrationOverrideDetailAPI,
-    ProjectLaunchConfigActionDetailAPI,
-    ProjectLaunchConfigActionListCreateAPI,
-    ProjectLaunchConfigDetailAPI,
-    ProjectLaunchConfigListCreateAPI,
-    ProjectLaunchConfigStartAPI,
-    ProjectVersionCreateAPI,
     ProjectVersionFileBlobAPI,
     ProjectVersionPrewarmAPI,
-    ProjectVersionScriptUpdateAPI,
     WorkItemProviderDetailAPI,
     WorkItemProviderListCreateAPI,
     WorkItemProviderSyncAPI,
@@ -88,16 +53,8 @@ from aist.api import (
     WorkItemProviderValidateAPI,
     WorkItemProviderValidateStatusAPI,
 )
-from aist.api.ai import (
-    AIDeleteResponseAPI,
-    AIFindingResponseListAPI,
-    AIPipelineCallbackAPI,
-    AISendRequestAPI,
-)
+from aist.api.ai import AIFindingResponseListAPI, AIPipelineCallbackAPI
 from aist.api.dast_targets import ProjectDastLaunchOptionsAPI
-from aist.api.gerrit_integration import ImportProjectFromGerritAPI
-from aist.api.gitea_integration import ImportProjectFromGiteaAPI
-from aist.api.gitlab_integration import ImportProjectFromGitlabAPI
 from aist.api.pipelines import (
     ExportAIResultsAPI,
     PipelineDastCoverageAPI,
@@ -110,15 +67,8 @@ from aist.api.pipelines import (
     PipelineLogsStreamRedisAPI,
     PipelineSourceInfoAPI,
     PipelineStatusStreamAPI,
-    PipelineStopAPI,
 )
-from aist.api.projects import (
-    AISTDefaultAnalyzersAPI,
-    AISTProjectActiveScriptAPI,
-    AISTProjectMetaAPI,
-    AISTProjectScriptDetailAPI,
-    AISTProjectScriptListCreateAPI,
-)
+from aist.api.projects import AISTProjectMetaAPI
 from aist.api.report_import import PipelineImportAPI, PipelineImportValidateAPI
 from aist.api.tags import AISTFindingTagsAPI, AISTProjectTagsAPI, AvailableFindingTagsAPI
 
@@ -130,50 +80,19 @@ urlpatterns = [
     path("me/change-password/", AISTMeChangePasswordAPI.as_view(), name="me_change_password"),
     path("me/tokens/", AISTMeTokenListCreateAPI.as_view(), name="me_token_list_create"),
     path("me/tokens/<int:token_id>/", AISTMeTokenDetailAPI.as_view(), name="me_token_detail"),
-    path("admin/api-tokens/", AISTAdminApiTokenListAPI.as_view(), name="admin_api_token_list"),
     path("auth/logout/", AISTAuthLogoutAPI.as_view(), name="auth_logout"),
     path("auth/logout-all/", AISTAuthLogoutAllAPI.as_view(), name="auth_logout_all"),
     path("calendar/events/", AISTCalendarEventsAPI.as_view(), name="calendar_events"),
     path("calendar/events/<path:event_id>/", AISTCalendarEventDetailAPI.as_view(), name="calendar_event_detail"),
     path("projects/", AISTProjectListAPI.as_view(), name="project_list"),
-    path("projects/<int:project_id>/", AISTProjectDetailAPI.as_view(), name="project_detail"),
     path("projects/<int:project_id>/meta/", AISTProjectMetaAPI.as_view(), name="project_meta"),
-    path(
-        "projects/<int:project_id>/regenerate-analysis/",
-        AISTProjectRegenerateAnalysisAPI.as_view(),
-        name="project_regenerate_analysis",
-    ),
-    path(
-        "projects/<int:project_id>/scripts/",
-        AISTProjectScriptListCreateAPI.as_view(),
-        name="project_script_list_create",
-    ),
-    path(
-        "projects/<int:project_id>/scripts/<int:script_id>/",
-        AISTProjectScriptDetailAPI.as_view(),
-        name="project_script_detail",
-    ),
-    path(
-        "projects/<int:project_id>/active-script/",
-        AISTProjectActiveScriptAPI.as_view(),
-        name="project_active_script",
-    ),
-    path("projects/default-analyzers/", AISTDefaultAnalyzersAPI.as_view(), name="default_analyzers"),
-    path("pipelines/start/", PipelineStartAPI.as_view(), name="pipeline_start"),
     path("pipelines/import/validate/", PipelineImportValidateAPI.as_view(), name="aist_pipeline_import_validate"),
     path("pipelines/import/", PipelineImportAPI.as_view(), name="aist_pipeline_import"),
     path("pipelines/<str:pipeline_id>", PipelineAPI.as_view(), name="pipeline_status"),
-    path("pipelines/<str:pipeline_id>/stop/", PipelineStopAPI.as_view(), name="pipeline_stop"),
     path("pipelines/<str:pipeline_id>/dast-coverage/", PipelineDastCoverageAPI.as_view(), name="pipeline_dast_coverage"),
     path("pipelines/<str:pipeline_id>/source-info/", PipelineSourceInfoAPI.as_view(), name="pipeline_source_info"),
-    path("pipelines/<str:pipeline_id>/send-request-to-ai/", AISendRequestAPI.as_view(), name="pipeline_send_request"),
     path("pipelines/<str:pipeline_id>/callback/", AIPipelineCallbackAPI.as_view(), name="pipeline_callback"),
     path("ai-finding-responses/", AIFindingResponseListAPI.as_view(), name="ai_finding_responses"),
-    path(
-        "pipelines/<str:pipeline_id>/ai-response/<int:response_id>/",
-        AIDeleteResponseAPI.as_view(),
-        name="pipeline_ai_response_delete",
-    ),
     path(
         "pipelines/<str:pipeline_id>/export-ai-results/",
         ExportAIResultsAPI.as_view(),
@@ -278,40 +197,6 @@ urlpatterns = [
         ProjectVersionPrewarmAPI.as_view(),
         name="project_version_file_prewarm",
     ),
-    path(
-        "projects/<int:project_id>/versions",
-        ProjectVersionCreateAPI.as_view(),
-        name="project_version_create",
-    ),
-    path(
-        "projects/<int:project_id>/versions/<int:version_id>/script",
-        ProjectVersionScriptUpdateAPI.as_view(),
-        name="project_version_script_update",
-    ),
-    path("import_project_from_gitlab/", ImportProjectFromGitlabAPI.as_view(), name="import_project_from_gitlab"),
-    path("import_project_from_gerrit/", ImportProjectFromGerritAPI.as_view(), name="import_project_from_gerrit"),
-    path("import_project_from_gitea/", ImportProjectFromGiteaAPI.as_view(), name="import_project_from_gitea"),
-    path("github/import/options/", GithubImportOptionsAPI.as_view(), name="github_import_options"),
-    path("github/import/connect/start/", GithubImportConnectStartAPI.as_view(), name="github_import_connect_start"),
-    path("github/import/connect/callback/", GithubConnectCallbackAPI.as_view(), name="github_connect_callback"),
-    path("github/import/repositories/", GithubImportRepositoriesAPI.as_view(), name="github_import_repositories"),
-    path("github/import/execute/", GithubImportExecuteAPI.as_view(), name="github_import_execute"),
-    path("projects/<int:project_id>/github/status/", GithubProjectStatusAPI.as_view(), name="project_github_status"),
-    path(
-        "projects/<int:project_id>/github/connect/start/",
-        GithubProjectConnectStartAPI.as_view(),
-        name="project_github_connect_start",
-    ),
-    path(
-        "projects/<int:project_id>/github/repositories/",
-        GithubProjectRepositoriesAPI.as_view(),
-        name="project_github_repositories",
-    ),
-    path(
-        "projects/<int:project_id>/github/link-repository/",
-        GithubProjectLinkRepositoryAPI.as_view(),
-        name="project_github_link_repository",
-    ),
     path("findings/tags/", AvailableFindingTagsAPI.as_view(), name="finding_tags"),
     path(
         "findings/<int:finding_id>/tags/",
@@ -339,33 +224,10 @@ urlpatterns = [
         name="org_integration_list_create",
     ),
     path(
-        "organizations/<int:org_id>/dast-integration/import/",
-        OrganizationDastIntegrationImportAPI.as_view(),
-        name="organization_dast_integration_import",
-    ),
-    path(
-        "dast-integrations/<int:integration_id>/onboarding/",
-        DastIntegrationOnboardingDetailAPI.as_view(),
-        name="dast_integration_onboarding_detail",
-    ),
-    path(
-        "dast-integrations/<int:integration_id>/disable/",
-        DastIntegrationDisableAPI.as_view(),
-        name="dast_integration_disable",
-    ),
-    path(
-        "dast-integrations/<int:integration_id>/rotate-token/",
-        DastIntegrationTokenRotateAPI.as_view(),
-        name="dast_integration_rotate_token",
-    ),
-
-
-    path(
         "projects/<int:project_id>/dast-launch-options/",
         ProjectDastLaunchOptionsAPI.as_view(),
         name="project_dast_launch_options",
     ),
-
     path(
         "integrations/<int:integration_id>/",
         OrgIntegrationDetailAPI.as_view(),
@@ -427,68 +289,4 @@ urlpatterns = [
         name="work_item_provider_sync",
     ),
     path("cwe/<int:cwe_id>/", AISTCweDetailAPI.as_view(), name="cwe_detail"),
-    path(
-        "projects/<int:project_id>/launch-configs/",
-        ProjectLaunchConfigListCreateAPI.as_view(),
-        name="project_launch_config_list_create",
-    ),
-    path(
-        "projects/<int:project_id>/launch-configs/<int:config_id>/",
-        ProjectLaunchConfigDetailAPI.as_view(),
-        name="project_launch_config_detail",
-    ),
-    path(
-        "projects/<int:project_id>/launch-configs/<int:config_id>/actions/",
-        ProjectLaunchConfigActionListCreateAPI.as_view(),
-        name="project_launch_config_action_list_create",
-    ),
-    path(
-        "projects/<int:project_id>/launch-configs/<int:config_id>/actions/<int:action_id>/",
-        ProjectLaunchConfigActionDetailAPI.as_view(),
-        name="project_launch_config_action_detail",
-    ),
-    path(
-        "projects/<int:project_id>/launch-configs/<int:config_id>/start/",
-        ProjectLaunchConfigStartAPI.as_view(),
-        name="project_launch_config_start",
-    ),
-    path(
-        "launch-configs/",
-        LaunchConfigDashboardListAPI.as_view(),
-        name="launch_config_dashboard_list",
-    ),
-    path(
-        "projects/<int:project_id>/launch-configs/<int:config_id>/schedule/",
-        LaunchConfigScheduleAPI.as_view(),
-        name="launch_config_schedule",
-    ),
-    path(
-        "launch-schedules/",
-        LaunchScheduleListAPI.as_view(),
-        name="launch_schedule_list",
-    ),
-    path(
-        "launch-schedules/<int:launch_schedule_id>/",
-        LaunchScheduleDetailAPI.as_view(),
-        name="launch_schedule_detail",
-    ),
-path("launch-schedules/preview/", LaunchSchedulePreviewAPI.as_view(), name="launch_schedule_preview"),
-path("launch-schedules/bulk-disable/", LaunchScheduleBulkDisableAPI.as_view(), name="launch_schedule_bulk_disable"),
-path("launch-requests/", PipelineLaunchRequestListAPI.as_view(), name="pipeline_launch_request_list"),
-path(
-    "launch-requests/clear-dispatched/",
-    PipelineLaunchRequestClearDispatchedAPI.as_view(),
-    name="pipeline_launch_request_clear_dispatched",
-),
-path("launch-requests/<int:request_id>/", PipelineLaunchRequestDetailAPI.as_view(), name="pipeline_launch_request_detail"),
-path(
-    "launch-requests/<int:request_id>/cancel/",
-    PipelineLaunchRequestCancelAPI.as_view(),
-    name="pipeline_launch_request_cancel",
-),
-path(
-    "launch-schedules/<int:launch_schedule_id>/run-once/",
-    LaunchScheduleRunOnceAPI.as_view(),
-    name="launch_schedule_run_once",
-),
 ]

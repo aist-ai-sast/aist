@@ -47,6 +47,7 @@ from aist.models.organizations import (
     OrgIntegrationBuildEnvVar,
     OrgIntegrationType,
     OrgIntegrationVPNSecret,
+    TlsKeyType,
 )
 from aist.models.pipelines import (
     AISTAIFindingResponse,
@@ -172,6 +173,7 @@ __all__ = [
     "ScmType",
     "TestDeduplicationProgress",
     "TicketCreationSettings",
+    "TlsKeyType",
     "VersionType",
     "WorkItemLink",
     "WorkItemProvider",

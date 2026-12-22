@@ -46,7 +46,8 @@ function initProjectEditor() {
     }
     function buildVersionScriptUrl(projectId, versionId) {
         return projectVersionScriptUrlTemplate
-            .replace("/0/versions/0/", "/" + projectId + "/versions/" + versionId + "/");
+            .replace("{project_id}", projectId)
+            .replace("{version_id}", versionId);
     }
     function applyScriptMeta(data) {
         if (!scriptMeta)
@@ -107,7 +108,7 @@ function initProjectEditor() {
         if (!row)
             return;
         var projectId = row.getAttribute("data-project-id");
-        fetch(activeScriptUrlTemplate.replace("/0/", "/" + projectId + "/"), { credentials: "same-origin" })
+        fetch(activeScriptUrlTemplate.replace("{project_id}", projectId), { credentials: "same-origin" })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (data) {
             if (!data || !data.sha256)
@@ -135,7 +136,7 @@ function initProjectEditor() {
         var versionId = (fieldScriptVersion && fieldScriptVersion.value) || "";
         var url = versionId
             ? buildVersionScriptUrl(projectId, versionId)
-            : activeScriptUrlTemplate.replace("/0/", "/" + projectId + "/");
+            : activeScriptUrlTemplate.replace("{project_id}", projectId);
         var generation = ++loadGeneration;
         loadedVersionId = null;
         if (scriptLoading)
@@ -427,7 +428,7 @@ function initProjectEditor() {
                     });
                 }
                 if (shouldSaveScript) {
-                    var saved = await mutationResult(await fetch(projectScriptsUrlTemplate.replace("/0/", "/" + projectId + "/"), {
+                    var saved = await mutationResult(await fetch(projectScriptsUrlTemplate.replace("{project_id}", projectId), {
                         method: "POST", credentials: "same-origin", headers: jsonHeaders, body: JSON.stringify(scriptBody)
                     }), "Failed to save script.");
                     if (chosenVersionId) {

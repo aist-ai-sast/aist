@@ -9,7 +9,6 @@ from dojo.models import Finding, Test
 
 from aist.models import (
     AISTProject,
-    AISTProjectScript,
     AISTProjectVersion,
     AISTTestMeta,
     DastTargetOnboardingCommand,
@@ -51,10 +50,7 @@ def create_default_master_version(sender, instance: AISTProject, created: bool, 
         AISTProjectVersion.objects.get_or_create(
             project=instance,
             version=default_branch,
-            defaults={
-                "version_type": VersionType.GIT_BRANCH,
-                "script": AISTProjectScript.for_new_version(instance),
-            },
+            defaults={"version_type": VersionType.GIT_BRANCH},
         )
 
     transaction.on_commit(_create_if_absent)

@@ -1,10 +1,11 @@
-"""Build-configuration edits preserve tenant and credential boundaries."""
+"""A project's build configuration (script and builder image) is platform-administrator configuration."""
 
 from django.urls import reverse
 from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product
 
 from aist.models import AISTProject, AISTProjectScript, AISTProjectVersion, ApiTokenScope
+from aist.test.test_api import session_client
 from aist.test.test_api_tokens import TokenTestBase
 
 BASE_IMAGE = "registry.example/build/runtime@sha256:" + "a" * 64
@@ -19,26 +20,12 @@ class EnvironmentAuthorizationTests(TokenTestBase):
         self.other_project = AISTProject.objects.create(product=Product.objects.get(prod_type=self.other_org.product_type))
         self.version = AISTProjectVersion.objects.create(project=self.project, version="main")
         self.other_version = AISTProjectVersion.objects.create(project=self.other_project, version="main")
-        self.url = reverse("aist_api:project_script_list_create", kwargs={"project_id": self.project.pk})
+        self.url = reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": self.project.pk})
 
-    def test_organization_bound_superuser_token_cannot_modify_the_shared_default(self):
-        shared = AISTProjectScript.get_shared_default()
-        original = (shared.content, shared.base_image, shared.sha256)
-        _, raw = self._issue(user=self.superuser, name="organization writer", scope=ApiTokenScope.READ_WRITE)
+    def test_a_platform_administrator_edits_a_projects_script_and_builder_image(self):
+        other_script_id = self.other_version.script_id
 
-        response = self._bearer(raw).post(
-            self.url, {"scope": "global", "content": "echo changed", "base_image": BASE_IMAGE}, format="json",
-        )
-
-        self.assertEqual(response.status_code, 403, response.data)
-        shared.refresh_from_db()
-        self.assertEqual((shared.content, shared.base_image, shared.sha256), original)
-        self.assertEqual(self.other_version.effective_script.sha256, original[2])
-
-    def test_organization_bound_superuser_token_can_still_edit_its_project(self):
-        _, raw = self._issue(user=self.superuser, name="organization writer", scope=ApiTokenScope.READ_WRITE)
-
-        response = self._bearer(raw).post(
+        response = session_client(self.superuser).post(
             self.url, {"content": "echo local", "base_image": BASE_IMAGE}, format="json",
         )
 
@@ -47,32 +34,47 @@ class EnvironmentAuthorizationTests(TokenTestBase):
         self.assertEqual(self.version.script_id, response.data["id"])
         self.assertEqual(self.version.script.base_image, BASE_IMAGE)
         self.other_version.refresh_from_db()
-        self.assertIsNone(self.other_version.script_id)
+        self.assertEqual(self.other_version.script_id, other_script_id)
 
-    def test_maintainer_cannot_copy_or_edit_another_organizations_revision(self):
+    def test_a_personal_access_token_never_edits_build_configuration_even_a_superusers(self):
+        shared = AISTProjectScript.get_shared_default()
+        original = (shared.content, shared.base_image, shared.sha256)
+        revisions = set(self.project.script_revisions.values_list("pk", flat=True))
+        _, raw = self._issue(user=self.superuser, name="organization writer", scope=ApiTokenScope.READ_WRITE)
+        client = self._bearer(raw)
+
+        global_edit = client.post(
+            self.url, {"scope": "global", "content": "echo changed", "base_image": BASE_IMAGE}, format="json",
+        )
+        local_edit = client.post(self.url, {"content": "echo local", "base_image": BASE_IMAGE}, format="json")
+
+        self.assertEqual((global_edit.status_code, local_edit.status_code), (403, 403))
+        shared.refresh_from_db()
+        self.assertEqual((shared.content, shared.base_image, shared.sha256), original)
+        self.assertEqual(set(self.project.script_revisions.values_list("pk", flat=True)), revisions)
+
+    def test_an_organization_maintainer_edits_no_build_configuration_with_a_session_or_a_token(self):
         foreign = AISTProjectScript.objects.create(project=self.other_project, content="echo other configuration")
         self.other_version.script = foreign
         self.other_version.save(update_fields=["script", "updated"])
+        own_script_id = self.version.script_id
+        own_revisions = set(self.project.script_revisions.values_list("pk", flat=True))
+        other_revisions = set(self.other_project.script_revisions.values_list("pk", flat=True))
         _, raw = self._issue(user=self.user, name="project writer", scope=ApiTokenScope.READ_WRITE)
-        foreign_url = reverse("aist_api:project_script_list_create", kwargs={"project_id": self.other_project.pk})
+        foreign_url = reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": self.other_project.pk})
 
-        for authentication, client in (("session", self._session(self.user)), ("token", self._bearer(raw))):
+        for authentication, client in (("session", session_client(self.user)), ("token", self._bearer(raw))):
             with self.subTest(authentication=authentication):
-                response = client.post(
+                own = client.post(self.url, {"content": "echo mine", "base_image": BASE_IMAGE}, format="json")
+                copied = client.post(
                     self.url, {"source_script_id": foreign.pk, "base_image": BASE_IMAGE}, format="json",
                 )
-                self.assertEqual(response.status_code, 400, response.data)
-                response = client.post(
-                    foreign_url, {"content": "echo denied", "base_image": BASE_IMAGE}, format="json",
-                )
-                self.assertEqual(response.status_code, 404, response.data)
+                other = client.post(foreign_url, {"content": "echo denied", "base_image": BASE_IMAGE}, format="json")
+                self.assertEqual((own.status_code, copied.status_code, other.status_code), (403, 403, 403))
 
         self.version.refresh_from_db()
-        self.other_version.refresh_from_db()
         foreign.refresh_from_db()
-        self.assertIsNone(self.version.script_id)
-        self.assertEqual(self.other_version.script_id, foreign.pk)
+        self.assertEqual(self.version.script_id, own_script_id)
         self.assertEqual(foreign.content, "echo other configuration")
-        self.assertEqual(foreign.base_image, "")
-        self.assertFalse(self.project.script_revisions.exists())
-        self.assertEqual(self.other_project.script_revisions.count(), 1)
+        self.assertEqual(set(self.project.script_revisions.values_list("pk", flat=True)), own_revisions)
+        self.assertEqual(set(self.other_project.script_revisions.values_list("pk", flat=True)), other_revisions)

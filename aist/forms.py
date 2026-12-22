@@ -43,12 +43,11 @@ class AISTProjectVersionForm(forms.ModelForm):
     def __init__(self, *args, project=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["version_type"].choices = OPERATOR_CREATABLE_VERSION_TYPES
-        # The project is whichever one the caller already authorized, never whichever
-        # one the payload names. A bound form ignores ``initial``, so a hidden field
-        # over every AISTProject accepted another organization's id and wrote the
-        # version (and its uploaded archive) there. ``disabled`` makes Django take the
-        # value from initial and ignore the submission; the queryset is the second
-        # lock, and defaults to nothing so a caller that forgets fails closed.
+        # An archive version is named by its sha256 when saved; clean() requires a ref for git versions only.
+        self.fields["version"].required = False
+        # The project is the one the caller authorized, never one the payload names: a
+        # bound form ignores ``initial``, so ``disabled`` takes it from initial and the
+        # queryset (empty by default) is a second lock.
         self.fields["project"].disabled = True
         self.fields["project"].queryset = (
             AISTProject.objects.filter(pk=project.pk)

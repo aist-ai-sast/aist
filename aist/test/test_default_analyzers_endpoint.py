@@ -5,9 +5,10 @@ Adding a YAML entry to ``sast-combinator/sast-pipeline/pipeline/config/analyzers
 must be enough to surface the analyzer in:
 
 - the ``AISTPipelineRunForm`` checkbox list (driven by
-  ``cfg.get_supported_analyzers()`` - see ``aist/forms.py`` lines 147-151);
+  ``cfg.get_supported_analyzers()``);
 - the JS-side default-analyzers picker (driven by
-  ``default_analyzers_payload`` - see ``aist/api/projects.py`` lines 510-526).
+  ``default_analyzers_payload`` in ``aist/api/projects.py``, served by the
+  projects page's ``aist:default_analyzers`` view).
 
 This test pins that auto-discovery so a future refactor cannot regress it
 for new agent analyzers - without requiring template changes for each
@@ -97,11 +98,11 @@ class DefaultAnalyzersMatchTheLaunchTests(SyntheticAnalyzerCatalogMixin, AISTApi
     def test_the_form_defaults_and_a_launch_apply_the_same_ceiling_and_profile(self):
         self.project.profile = {"analyzers": {"exclude": ["noisy"], "include": ["deep"]}}
         self.project.save(update_fields=["profile"])
+        self.login_as_superuser()
 
         resp = self.client.post(
-            reverse("aist_api:default_analyzers"),
-            data={"project": self.project.id, "time_class_level": "fast", "languages": []},
-            format="json",
+            reverse("aist:default_analyzers"),
+            data={"project": self.project.id, "time_class_level": "fast"},
         )
         launched = PipelineArguments.for_sast(
             project=self.project, raw_params={"time_class_level": "fast"},

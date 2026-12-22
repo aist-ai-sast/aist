@@ -35,14 +35,15 @@ class GiteaIntegrationAPITests(TestCase):
         )
         self.user.is_superuser = True
         self.user.save(update_fields=["is_superuser"])
-        self.client.force_authenticate(user=self.user)
+        # A session login: the administrator API is guarded in middleware, before DRF authentication.
+        self.client.force_login(self.user)
         SLA_Configuration.objects.bulk_create(
             [SLA_Configuration(id=1, name="SLA default")],
             ignore_conflicts=True,
         )
 
     def _url(self):
-        return reverse("aist_api:import_project_from_gitea")
+        return reverse("aist_admin_api:import_project_from_gitea")
 
     def _create_gitea_integration(self, org: Organization, *, base_url: str = "https://gitea.example.com"):
         return OrgIntegration.objects.create(
@@ -246,6 +247,39 @@ class GiteaIntegrationAPITests(TestCase):
         project = AISTProject.objects.get(id=resp.data["aist_project_id"])
         develop = project.versions.get(version="develop", version_type=VersionType.GIT_BRANCH)
         mock_analyze.assert_called_once_with(project.id, develop.id)
+
+    @patch("aist.api.gitea_integration.fetch_gitea_project_info.delay")
+    def test_importing_a_repository_another_organization_owns_keeps_its_binding(self, mock_delay):
+        owner_org = Organization.objects.create(name="Owner Org")
+        owner_integration = self._create_gitea_integration(owner_org)
+        repo = RepositoryInfo.objects.create(
+            type=ScmType.GITEA, repo_owner="myorg", repo_name="shared", base_url="https://gitea.example.com",
+        )
+        ScmGiteaBinding.objects.create(scm=repo, org_integration=owner_integration)
+        AISTProject.objects.create(
+            product=Product.objects.create(
+                name="Shared service", prod_type=owner_org.ensure_product_type(), sla_configuration_id=1,
+            ),
+            supported_languages=[], compilable=False, profile={}, repository=repo,
+        )
+        importing_org = Organization.objects.create(name="Importing Org")
+        self._create_gitea_integration(importing_org)
+        mock_delay.return_value.get.return_value = {
+            "ok": True,
+            "path_with_namespace": "myorg/shared",
+            "description": "desc",
+            "inferred_base": "https://gitea.example.com",
+            "default_branch": "main",
+            "langs_raw": {},
+        }
+
+        resp = self.client.post(
+            self._url(), data={"repo_full_name": "myorg/shared", "organization_id": importing_org.id}, format="json",
+        )
+
+        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(ScmGiteaBinding.objects.get(scm=repo).org_integration_id, owner_integration.id)
+        self.assertFalse(Product.objects.filter(name="myorg/shared").exists())
 
 
 class GiteaProjectsListViewTests(TestCase):

@@ -1,7 +1,8 @@
 """
 An organization's build-environment integration supplies credentials to the SAST builder.
 
-Org admins keep named variables whose values are encrypted and never returned; a project's run
+Platform administrators keep named variables whose values are encrypted and never returned; the
+organization's own admins see the integration but cannot create or change it. A project's run
 receives the variables of the integration it resolves to, and nothing a launch persists holds a value.
 """
 from __future__ import annotations
@@ -48,12 +49,14 @@ def make_build_env(organization, name: str = "conan", **variables: str) -> OrgIn
 
 class BuildEnvIntegrationAPITests(AISTApiBase):
 
-    """An org admin manages the variables; values go in and never come back out."""
+    """A platform administrator manages the variables; values go in and never come back out."""
 
     def setUp(self):
         super().setUp()
         self.org = Organization.objects.create(name="Acme org", product_type=self.prod_type)
         self.list_url = reverse("aist_api:org_integration_list_create", kwargs={"org_id": self.org.pk})
+        self.org_maintainer = self.client_for_member("acme_maintainer", Roles.Maintainer)
+        self.login_as_superuser()
 
     def _detail_url(self, integration_id: int) -> str:
         return reverse("aist_api:org_integration_detail", kwargs={"integration_id": integration_id})
@@ -194,6 +197,34 @@ class BuildEnvIntegrationAPITests(AISTApiBase):
         self.assertEqual(integration.integration_type, OrgIntegrationType.BUILD_ENV)
         self.assertEqual(gitlab.integration_type, OrgIntegrationType.GITLAB)
 
+    def test_an_org_maintainer_sees_the_integration_but_cannot_create_change_or_remove_it(self):
+        integration = make_build_env(self.org, CONAN_PASSWORD_ACME=CONAN_PASSWORD)
+        gitlab = OrgIntegration.objects.create(
+            organization=self.org, integration_type=OrgIntegrationType.GITLAB, name="gl", secret=RETIRED_TOKEN,
+        )
+
+        created = self.org_maintainer.post(
+            self.list_url,
+            {"integration_type": "BUILD_ENV", "name": "own", "config": {}, "build_env": [{"name": "T", "value": "a"}]},
+            format="json",
+        )
+        listing = self.org_maintainer.get(self.list_url)
+        edit = self.org_maintainer.patch(
+            self._detail_url(integration.pk),
+            {"build_env": [{"name": "CONAN_PASSWORD_ACME", "value": "hijacked"}]},
+            format="json",
+        )
+        removal = self.org_maintainer.delete(self._detail_url(integration.pk))
+
+        self.assertEqual(created.status_code, 403)
+        self.assertIn("Only a platform administrator can manage this integration type.", json.dumps(created.data))
+        self.assertEqual(listing.status_code, 200)
+        actions = {row["id"]: row["allowed_actions"] for row in listing.data}
+        self.assertEqual(actions, {integration.pk: [], gitlab.pk: ["org_manage"]})
+        self.assertEqual([edit.status_code, removal.status_code], [404, 404])
+        self.assertEqual(self._stored(integration.pk), {"CONAN_PASSWORD_ACME": CONAN_PASSWORD})
+        self.assertEqual(OrgIntegration.objects.filter(integration_type=OrgIntegrationType.BUILD_ENV).count(), 1)
+
     def test_a_reader_cannot_see_or_change_the_variables(self):
         integration = make_build_env(self.org, CONAN_PASSWORD_ACME=CONAN_PASSWORD)
         reader = self.client_for_member("acme_reader", Roles.Reader)
@@ -214,9 +245,9 @@ class BuildEnvIntegrationAPITests(AISTApiBase):
         integration = make_build_env(other_org, CONAN_PASSWORD_ACME=CONAN_PASSWORD)
         other_list = reverse("aist_api:org_integration_list_create", kwargs={"org_id": other_org.pk})
 
-        listing = self.client.get(other_list)
-        detail = self.client.get(self._detail_url(integration.pk))
-        edit = self.client.patch(
+        listing = self.org_maintainer.get(other_list)
+        detail = self.org_maintainer.get(self._detail_url(integration.pk))
+        edit = self.org_maintainer.patch(
             self._detail_url(integration.pk),
             {"build_env": [{"name": "CONAN_PASSWORD_ACME", "value": "hijacked"}]},
             format="json",
@@ -250,6 +281,14 @@ class BuildEnvLaunchTests(SastWorkerTestMixin, AISTApiBase):
         self.project.refresh_from_db()
         self.conan = make_build_env(
             self.org, CONAN_LOGIN_USERNAME_ACME="ci-bot", CONAN_PASSWORD_ACME=CONAN_PASSWORD,
+        )
+        self.project_maintainer = self.client_for_member("acme_maintainer", Roles.Maintainer)
+        self.login_as_superuser()
+
+    def _override_url(self) -> str:
+        return reverse(
+            "aist_api:project_integration_override_detail",
+            kwargs={"project_id": self.project.id, "integration_type": "BUILD_ENV"},
         )
 
     def _run(self, pipeline_id: str, **kwargs):
@@ -289,14 +328,7 @@ class BuildEnvLaunchTests(SastWorkerTestMixin, AISTApiBase):
         other_org = Organization.objects.create(name="Other org", product_type=self.other_prod_type)
         foreign = make_build_env(other_org, name="foreign", FOREIGN_TOKEN=FOREIGN_TOKEN)
 
-        refused = self.client.put(
-            reverse(
-                "aist_api:project_integration_override_detail",
-                kwargs={"project_id": self.project.id, "integration_type": "BUILD_ENV"},
-            ),
-            {"org_integration": foreign.pk},
-            format="json",
-        )
+        refused = self.client.put(self._override_url(), {"org_integration": foreign.pk}, format="json")
         without_own, _ = self._run("build-env-no-own")
         own = make_build_env(self.org, name="own", CONAN_PASSWORD_ACME=CONAN_PASSWORD)
         with_own, _ = self._run("build-env-own")
@@ -305,6 +337,20 @@ class BuildEnvLaunchTests(SastWorkerTestMixin, AISTApiBase):
         self.assertEqual(refused.status_code, 400)
         self.assertEqual(dict(without_own.secret_env), {})
         self.assertEqual(dict(with_own.secret_env), {"CONAN_PASSWORD_ACME": CONAN_PASSWORD})
+
+    def test_a_project_maintainer_cannot_switch_the_build_environment(self):
+        staging = make_build_env(self.org, name="conan-staging", CONAN_PASSWORD_ACME=STAGING_PASSWORD)
+
+        switched = self.project_maintainer.put(self._override_url(), {"org_integration": staging.pk}, format="json")
+        disabled = self.project_maintainer.put(self._override_url(), {"is_disabled": True}, format="json")
+        arguments, _ = self._run("build-env-maintainer")
+
+        self.assertEqual([switched.status_code, disabled.status_code], [403, 403])
+        self.assertFalse(ProjectIntegrationOverride.objects.filter(project=self.project).exists())
+        self.assertEqual(
+            dict(arguments.secret_env),
+            {"CONAN_LOGIN_USERNAME_ACME": "ci-bot", "CONAN_PASSWORD_ACME": CONAN_PASSWORD},
+        )
 
     def test_a_launch_env_key_the_integration_defines_is_refused_at_admission(self):
         with self.assertRaisesMessage(
@@ -316,7 +362,7 @@ class BuildEnvLaunchTests(SastWorkerTestMixin, AISTApiBase):
 
     def test_a_saved_launch_config_with_a_colliding_key_is_refused(self):
         resp = self.client.post(
-            reverse("aist_api:project_launch_config_list_create", kwargs={"project_id": self.project.id}),
+            reverse("aist_admin_api:project_launch_config_list_create", kwargs={"project_id": self.project.id}),
             {"name": "Nightly", "params": {"project_version": self.pv.id, "env": {"CONAN_PASSWORD_ACME": "x"}}},
             format="json",
         )
@@ -336,7 +382,7 @@ class BuildEnvLaunchTests(SastWorkerTestMixin, AISTApiBase):
 
         resp = self.client.patch(
             reverse(
-                "aist_api:project_launch_config_detail",
+                "aist_admin_api:project_launch_config_detail",
                 kwargs={"project_id": self.project.id, "config_id": config.id},
             ),
             {"params": {"project_version": self.pv.id, "env": {"CONAN_PASSWORD_ACME": "x"}}},

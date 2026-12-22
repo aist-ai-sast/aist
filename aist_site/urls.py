@@ -40,6 +40,12 @@ urlpatterns = [
     path("users", client_portal_index, name="client_users"),
     path("aist-admin/aist/", include(("aist.urls", "aist"), namespace="aist")),
     path("aist-admin/api/v2/aist/", include("aist.admin_api_urls")),
+    # A GitHub App whose Setup URL still names the former path keeps working.
+    re_path(
+        r"^{}api/v2/aist/github/import/connect/callback/$".format(get_system_setting("url_prefix")),
+        RedirectView.as_view(pattern_name="aist_admin_api:github_connect_callback", query_string=True),
+        name="legacy_github_connect_callback",
+    ),
     path("aist/github_hook/", AsyncWebhookView.as_view(), name="aist_github_hook_public"),
     path("summary/products/", product_summary, name="client_product_summary"),
     path("summary/pipelines/", pipeline_summary, name="client_pipeline_summary"),

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 from django.middleware.csrf import get_token
@@ -9,15 +8,11 @@ from django.shortcuts import render
 from django.urls import reverse
 
 from aist.sso.config import google_enabled
-
-
-def _int_param_as(url: str, placeholder: str) -> str:
-    """``url``, reversed with 0 for its integer parameter, with that parameter written as ``placeholder``."""
-    return re.sub(r"/0(/|$)", lambda match: f"/{placeholder}{match.group(1)}", url, count=1)
+from aist.utils.urls import url_template
 
 
 def _replace_int_placeholder(url: str, name: str) -> str:
-    return _int_param_as(url, f"{{{name}}}")
+    return url_template(url, f"{{{name}}}")
 
 
 def _replace_str_placeholder(url: str, token: str, name: str) -> str:
@@ -141,7 +136,7 @@ def build_routes() -> dict[str, Any]:
             "integration_id",
         ),
         "dast_integration_disable_url": _replace_int_placeholder(
-            reverse("aist_api:dast_integration_disable", kwargs={"integration_id": 0}),
+            reverse("aist_admin_api:dast_integration_disable", kwargs={"integration_id": 0}),
             "integration_id",
         ),
         "org_integration_validate_url": _replace_int_placeholder(
@@ -160,23 +155,15 @@ def build_routes() -> dict[str, Any]:
             "task_id",
         ),
         "dast_integration_import_url": _replace_int_placeholder(
-            reverse("aist_api:organization_dast_integration_import", kwargs={"org_id": 0}),
+            reverse("aist_admin_api:organization_dast_integration_import", kwargs={"org_id": 0}),
             "org_id",
         ),
         "dast_integration_onboarding_url": _replace_int_placeholder(
-            reverse("aist_api:dast_integration_onboarding_detail", kwargs={"integration_id": 0}),
-            "integration_id",
-        ),
-        "dast_integration_rotate_token_url": _replace_int_placeholder(
-            reverse("aist_api:dast_integration_rotate_token", kwargs={"integration_id": 0}),
+            reverse("aist_admin_api:dast_integration_onboarding_detail", kwargs={"integration_id": 0}),
             "integration_id",
         ),
         "project_dast_bindings_url": _replace_int_placeholder(
             reverse("aist_api:project_dast_launch_options", kwargs={"project_id": 0}),
-            "project_id",
-        ),
-        "project_launch_configs_url": _replace_int_placeholder(
-            reverse("aist_api:project_launch_config_list_create", kwargs={"project_id": 0}),
             "project_id",
         ),
         "project_integration_overrides_url": _replace_int_placeholder(
@@ -253,7 +240,6 @@ def build_routes() -> dict[str, Any]:
             reverse("aist_api:me_token_detail", kwargs={"token_id": 0}),
             "token_id",
         ),
-        "admin_api_tokens_url": reverse("aist_api:admin_api_token_list"),
         "ui_users_path": reverse("client_users"),
         "work_item_providers_url": _replace_int_placeholder(
             reverse("aist_api:work_item_provider_list_create", kwargs={"org_id": 0}),
@@ -313,7 +299,7 @@ def build_routes() -> dict[str, Any]:
         ),
         "ui_dashboard_path": reverse("client_dashboard"),
         "ui_findings_path": reverse("findings"),
-        "ui_finding_detail_path": _int_param_as(reverse("client_finding_detail", kwargs={"finding_id": 0}), ":id"),
+        "ui_finding_detail_path": url_template(reverse("client_finding_detail", kwargs={"finding_id": 0}), ":id"),
         "ui_products_path": reverse("client_products"),
         "ui_pipelines_path": reverse("client_pipelines"),
         "ui_calendar_path": reverse("client_calendar"),

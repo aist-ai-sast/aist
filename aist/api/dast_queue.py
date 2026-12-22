@@ -19,7 +19,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
 from aist.api.schema import AISTApiTag
-from aist.authz import Action, AISTAPIView, ResourcePolicy
+from aist.authz import Action, AISTAPIView, Audience, ResourcePolicy
 from aist.models import AISTPipeline
 from aist.services.dast_queue import (
     QUEUE_ORDERING_CHOICES,
@@ -32,6 +32,13 @@ from aist.services.dast_queue import (
 )
 
 logger = logging.getLogger(__name__)
+
+_PLATFORM_DAST_QUEUE_POLICY = ResourcePolicy(
+    resource=AISTPipeline,
+    read=Action.PRODUCT_READ,
+    write=Action.PROJECT_OPERATE,
+    audience=Audience.PLATFORM_ADMIN,
+)
 
 
 class QueueNotAddressableYet(APIException):
@@ -176,8 +183,7 @@ class PipelineDastQueueAPI(AISTAPIView):
     throttle_scope = "aist_dast_queue"
     throttle_classes = [ScopedRateThrottle]
 
-    authz = ResourcePolicy(resource=AISTPipeline, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-    token_read_only = True
+    authz = _PLATFORM_DAST_QUEUE_POLICY
 
     @extend_schema(
         parameters=[DastQueueReadRequestSerializer],
@@ -212,7 +218,7 @@ class PipelineDastQueueCommandAPI(AISTAPIView):
     throttle_scope = "aist_dast_queue"
     throttle_classes = [ScopedRateThrottle]
 
-    authz = ResourcePolicy(resource=AISTPipeline, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_DAST_QUEUE_POLICY
 
     @extend_schema(
         request=DastQueueCommandRequestSerializer,
@@ -238,7 +244,7 @@ class PipelineDastQueueCommandAPI(AISTAPIView):
         ),
     )
     def post(self, request, pipeline_id: str, *args, **kwargs) -> Response:
-        # A POST resolves through the policy's write action, so this is the Maintainer+ path.
+        # A POST resolves through the policy's write action on the pipeline; only a platform administrator reaches it.
         pipeline = self.resolve(id=pipeline_id)
         body = DastQueueCommandRequestSerializer(data=request.data)
         body.is_valid(raise_exception=True)
@@ -283,8 +289,7 @@ class PipelineDastQueueCommandOutcomeAPI(AISTAPIView):
     throttle_scope = "aist_dast_queue_poll"
     throttle_classes = [ScopedRateThrottle]
 
-    authz = ResourcePolicy(resource=AISTPipeline, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-    token_read_only = True
+    authz = _PLATFORM_DAST_QUEUE_POLICY
 
     @extend_schema(
         responses={

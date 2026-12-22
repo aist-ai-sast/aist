@@ -30,10 +30,11 @@ class LegacySastExecutionCompatibilityTests(AISTApiBase):
             cron_expression="*/5 * * * *",
             launch_config=self.config,
         )
+        self.login_as_superuser()
 
     def test_existing_config_list_preserves_sast_values(self):
         response = self.client.get(
-            reverse("aist_api:project_launch_config_list_create", kwargs={"project_id": self.project.id}),
+            reverse("aist_admin_api:project_launch_config_list_create", kwargs={"project_id": self.project.id}),
         )
 
         self.assertEqual(response.status_code, 200)
@@ -47,7 +48,7 @@ class LegacySastExecutionCompatibilityTests(AISTApiBase):
     def test_existing_run_once_and_queue_shapes_remain_available(self):
         response = self.client.post(
             reverse(
-                "aist_api:launch_schedule_run_once",
+                "aist_admin_api:launch_schedule_run_once",
                 kwargs={"launch_schedule_id": self.schedule.id},
             ),
             data={},
@@ -74,7 +75,7 @@ class LegacySastExecutionCompatibilityTests(AISTApiBase):
         )
 
         queue_response = self.client.get(
-            reverse("aist_api:pipeline_launch_request_list"),
+            reverse("aist_admin_api:pipeline_launch_request_list"),
             data={"only_pending": True},
         )
         self.assertEqual(queue_response.status_code, 200)

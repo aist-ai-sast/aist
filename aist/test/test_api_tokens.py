@@ -1,6 +1,6 @@
 """
 Tests for scoped AIST API tokens: authentication, scope enforcement, lifecycle,
-self-service endpoints (IDOR-safe), and the superuser overview.
+and self-service endpoints (IDOR-safe).
 
 The org-isolation half is covered by test_project_access_scoping; here we verify
 that token auth resolves to the correct user (so that scoping applies) and that a
@@ -34,7 +34,15 @@ from dojo.models import (
 from rest_framework.test import APIClient
 
 from aist import api_urls
-from aist.models import AISTApiToken, AISTProject, ApiTokenScope, LaunchSchedule, Organization, OrgMemberAccessScope
+from aist.models import (
+    AISTApiToken,
+    AISTProject,
+    ApiTokenScope,
+    Organization,
+    OrgMemberAccessScope,
+    PipelineLaunchRequest,
+    PipelineLaunchRequestState,
+)
 from aist.utils.secrets import view_disables_masking
 from aist_site.middleware import AistResponseMaskingMiddleware, AistTokenScopeMiddleware
 
@@ -407,16 +415,16 @@ class TokenMaskingTests(TestCase):
 
     def test_view_disables_masking_reflects_real_view_declaration(self):
         # AISTMeTokenListCreateAPI declares disable_response_masking = True (the
-        # one-time secret reveal); AISTAdminApiTokenListAPI does not. Both masking
-        # layers (AistResponseMaskingMiddleware and aist.api.response's
-        # finalize_response patch) consult this same shared function, so a
-        # regression here breaks masking opt-out everywhere at once. (The actual
-        # end-to-end reveal is covered by TokenSelfServiceTests.test_create_returns_secret_once.)
+        # one-time secret reveal); AISTMeAPI does not. Both masking layers
+        # (AistResponseMaskingMiddleware and aist.api.response's finalize_response
+        # patch) consult this same shared function, so a regression here breaks
+        # masking opt-out everywhere at once. (The actual end-to-end reveal is
+        # covered by TokenSelfServiceTests.test_create_returns_secret_once.)
         create_request = self.factory.post(reverse("aist_api:me_token_list_create"))
         self.assertTrue(view_disables_masking(create_request))
 
-        admin_request = self.factory.get(reverse("aist_api:admin_api_token_list"))
-        self.assertFalse(view_disables_masking(admin_request))
+        me_request = self.factory.get(reverse("aist_api:me"))
+        self.assertFalse(view_disables_masking(me_request))
 
 
 class TokenStorageTests(TokenTestBase):
@@ -431,27 +439,7 @@ class TokenStorageTests(TokenTestBase):
         self.assertFalse(token.verify_secret("wrong"))
 
 
-class AdminTokenOverviewTests(TokenTestBase):
-    def _url(self):
-        return reverse("aist_api:admin_api_token_list")
-
-    def test_superuser_sees_users_and_metadata_no_secret(self):
-        self._issue(user=self.user, name="ci", scope=ApiTokenScope.READ_WRITE)
-        resp = self._session(self.superuser).get(self._url())
-        self.assertEqual(resp.status_code, 200)
-        body = resp.json()
-        entry = next(e for e in body if e["username"] == "alice")
-        self.assertEqual(entry["token_count"], 1)
-        token_meta = entry["tokens"][0]
-        self.assertEqual(token_meta["scope"], ApiTokenScope.READ_WRITE)
-        self.assertNotIn("token", token_meta)
-        self.assertNotIn("secret_hash", token_meta)
-        self.assertNotIn("public_id", token_meta)
-
-    def test_non_superuser_forbidden(self):
-        resp = self._session(self.user).get(self._url())
-        self.assertEqual(resp.status_code, 403)
-
+class ScopedSuperuserTokenTests(TokenTestBase):
     def test_scoped_superuser_can_list_the_bound_organization_but_cannot_create_another(self):
         _, raw = self._issue(user=self.superuser, name="provision", scope=ApiTokenScope.READ_WRITE)
         client = self._bearer(raw)
@@ -462,12 +450,11 @@ class AdminTokenOverviewTests(TokenTestBase):
         self.assertEqual(response.status_code, 403)
         self.assertFalse(Organization.objects.filter(name="New division").exists())
 
-    def test_scoped_token_cannot_reach_admin_overview(self):
-        # Even a superuser's scoped token must not enumerate everyone: the view
-        # excludes ScopedTokenAuthentication, so the token does not authenticate.
+    def test_scoped_superuser_token_cannot_reach_the_administrator_api(self):
+        # A superuser's scoped token is never a platform-administrator credential.
         _t, raw = self._issue(user=self.superuser, name="t", scope=ApiTokenScope.READ_WRITE)
-        resp = self._bearer(raw).get(self._url())
-        self.assertIn(resp.status_code, (401, 403))
+        resp = self._bearer(raw).get(reverse("aist_admin_api:launch_schedule_list"))
+        self.assertEqual(resp.status_code, 403)
 
 
 class MultiOrgTokenTests(TokenTestBase):
@@ -603,14 +590,13 @@ class TokenReadOnlyDeclarationHonestyTests(TokenTestBase):
         self.assertEqual(Finding.objects.count(), before_count, "export must not create records")
         self.assertEqual(finding.last_reviewed, before_reviewed, "export must not mutate the finding it reads")
 
-    def test_launch_schedule_preview_with_read_only_token_persists_nothing(self):
-        _t, raw = self._issue(user=self.user, name="ro2", scope=ApiTokenScope.READ_ONLY)
+    def test_a_superusers_read_only_token_cannot_preview_a_schedule_on_the_administrator_api(self):
+        _t, raw = self._issue(user=self.superuser, name="ro2", scope=ApiTokenScope.READ_ONLY)
         resp = self._bearer(raw).post(
-            reverse("aist_api:launch_schedule_preview"),
+            reverse("aist_admin_api:launch_schedule_preview"),
             {"cron_expression": "*/5 * * * *", "count": 3}, format="json",
         )
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(LaunchSchedule.objects.count(), 0, "preview must not persist a LaunchSchedule")
+        self.assertEqual(resp.status_code, 403)
 
 
 class TokenCreationLimitTests(TokenTestBase):
@@ -793,11 +779,25 @@ class TokenDestructiveActionTests(TokenTestBase):
         self.assertEqual(resp.status_code, 403)
         self.assertTrue(AISTApiToken.objects.filter(pk=other_token.id).exists())
 
-    def test_read_only_token_cannot_clear_dispatched_launch_requests(self):
-        resp = self._bearer(self._ro_token()).post(
-            reverse("aist_api:pipeline_launch_request_clear_dispatched"), {"older_than_days": 0}, format="json",
+    def test_a_superusers_read_only_token_cannot_clear_dispatched_launch_requests(self):
+        project = AISTProject.objects.create(
+            product=self.product, supported_languages=["python"], compilable=False, profile={},
         )
+        dispatched = PipelineLaunchRequest.objects.create(
+            project=project,
+            state=PipelineLaunchRequestState.DISPATCHED,
+            dispatched_at=timezone.now() - timedelta(days=30),
+        )
+        _t, raw = self._issue(
+            user=self.superuser, organization=self.org, name="ro-admin", scope=ApiTokenScope.READ_ONLY,
+        )
+
+        resp = self._bearer(raw).post(
+            reverse("aist_admin_api:pipeline_launch_request_clear_dispatched"), {"days": 1}, format="json",
+        )
+
         self.assertEqual(resp.status_code, 403)
+        self.assertTrue(PipelineLaunchRequest.objects.filter(pk=dispatched.pk).exists())
 
 
 class TokenCrossResourceDataScopeTests(TokenTestBase):

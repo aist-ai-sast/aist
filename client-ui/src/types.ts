@@ -1,3 +1,5 @@
+import type { IntegrationType } from "./lib/integrationTypes";
+
 export type RiskState = "risk_accepted" | "under_review" | "mitigated";
 export type Severity = "Critical" | "High" | "Medium" | "Low" | "Info";
 
@@ -163,6 +165,8 @@ export type Project = {
   organizationName?: string | null;
   allowedActions: ProjectAction[];
   fullRiskAcceptance: boolean;
+  /** Integration types the server lets this account override on this project. */
+  overridableIntegrationTypes: IntegrationType[];
 };
 
 export type RiskScore = {

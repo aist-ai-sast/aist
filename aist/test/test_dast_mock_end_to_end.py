@@ -274,7 +274,7 @@ class _DastContractGatewayFixture(AISTApiBase):
 
     def _onboard_and_sync(self):
         import_url = reverse(
-            "aist_api:organization_dast_integration_import",
+            "aist_admin_api:organization_dast_integration_import",
             kwargs={"org_id": self.organization.pk},
         )
         # Import schedules its own validation. This test drives validation and sync explicitly
@@ -349,7 +349,7 @@ class _DastContractGatewayFixture(AISTApiBase):
             params={"depth": "light"},
         )
         start_url = reverse(
-            "aist_api:project_launch_config_start",
+            "aist_admin_api:project_launch_config_start",
             kwargs={"project_id": self.project.pk, "config_id": config.pk},
         )
         response = self.client.post(start_url, {}, format="json")
@@ -427,7 +427,7 @@ class DastMockEndToEndTests(_DastContractGatewayFixture):
         # requests cancellation. The second preparation below is the normal recovery path
         # and must carry the persisted stop intent into the connector input.
         dast_execution._prepare_dast_runtime(cancel_request.pipeline_id)
-        stop_url = reverse("aist_api:pipeline_stop", kwargs={"pipeline_id": cancel_request.pipeline_id})
+        stop_url = reverse("aist_admin_api:pipeline_stop", kwargs={"pipeline_id": cancel_request.pipeline_id})
         with patch("aist.utils.pipeline.cleanup_pipeline_containers"):
             stopped = self.client.post(stop_url, format="json")
         self.assertEqual(stopped.status_code, 200)

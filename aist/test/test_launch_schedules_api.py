@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from django.urls import reverse
+from dojo.authorization.roles_permissions import Roles
 from rest_framework.test import APIClient
 
 from aist.models import (
@@ -17,12 +18,17 @@ from aist.test.test_api import AISTApiBase
 
 
 class LaunchSchedulesAPITests(AISTApiBase):
+
+    """Schedules launch pipelines unattended, so only a platform administrator manages them."""
+
     def setUp(self):
         super().setUp()
         self.organization = Organization.objects.create(
             name="Launch schedules API organization",
             product_type=self.prod_type,
         )
+        self.maintainer_session = self.client_for_member("schedule-maintainer", Roles.Maintainer, session=True)
+        self.login_as_superuser()
 
     def _json(self, resp):
         return json.loads(resp.content.decode("utf-8") or "{}")
@@ -38,7 +44,7 @@ class LaunchSchedulesAPITests(AISTApiBase):
 
     def _schedule_url(self, config):
         return reverse(
-            "aist_api:launch_config_schedule",
+            "aist_admin_api:launch_config_schedule",
             kwargs={"project_id": config.project_id, "config_id": config.pk},
         )
 
@@ -92,28 +98,21 @@ class LaunchSchedulesAPITests(AISTApiBase):
         self.assertTrue(retrieved.data["enabled"])
         self.assertEqual(LaunchSchedule.objects.count(), 2)
         sched = LaunchSchedule.objects.get(launch_config=first_config)
+        self.assertEqual(retrieved.data["id"], sched.id)
         self.assertEqual(sched.cron_expression, "*/10 * * * *")
         self.assertTrue(sched.enabled)
         self.assertEqual(sched.max_concurrent_runs, 3)
 
-    def test_config_scoped_crud_rejects_cross_org_and_read_only_pat_writes(self):
+    def test_project_maintainer_and_read_only_pat_cannot_schedule_or_run(self):
         own_config = self._create_config()
-        Organization.objects.create(
-            name="Foreign schedule organization",
-            product_type=self.other_prod_type,
-        )
-        foreign_config = AISTProjectLaunchConfig.objects.create(
-            project=self.other_project,
-            name="Foreign preset",
-            params={"project_version": {"id": self.other_pv.id}},
+        sched = LaunchSchedule.objects.create(
+            cron_expression="*/5 * * * *", enabled=False, max_concurrent_runs=1, launch_config=own_config,
         )
         payload = {
             "cron_expression": "*/5 * * * *",
             "enabled": True,
             "max_concurrent_runs": 1,
         }
-
-        cross_org = self.client.put(self._schedule_url(foreign_config), payload, format="json")
         _token, raw = AISTApiToken.issue(
             user=self.user,
             organization=self.organization,
@@ -122,13 +121,26 @@ class LaunchSchedulesAPITests(AISTApiBase):
         )
         token_client = APIClient()
         token_client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
-        read_only = token_client.put(self._schedule_url(own_config), payload, format="json")
+        run_once_url = reverse("aist_admin_api:launch_schedule_run_once", kwargs={"launch_schedule_id": sched.id})
 
-        self.assertEqual(cross_org.status_code, 404)
-        self.assertEqual(read_only.status_code, 403)
-        self.assertFalse(LaunchSchedule.objects.exists())
+        for client in (self.maintainer_session, token_client):
+            with self.subTest(client=client):
+                responses = [
+                    client.put(self._schedule_url(own_config), payload, format="json"),
+                    client.get(reverse("aist_admin_api:launch_schedule_list")),
+                    client.post(
+                        reverse("aist_admin_api:launch_schedule_preview"),
+                        {"cron_expression": "*/5 * * * *"},
+                        format="json",
+                    ),
+                    client.post(run_once_url),
+                ]
+                self.assertEqual([response.status_code for response in responses], [403, 403, 403, 403])
+        sched.refresh_from_db()
+        self.assertFalse(sched.enabled)
+        self.assertFalse(PipelineLaunchRequest.objects.exists())
 
-    def test_list_and_detail(self):
+    def test_list(self):
         cfg = self._create_config()
         sched = LaunchSchedule.objects.create(
             cron_expression="*/5 * * * *",
@@ -137,24 +149,21 @@ class LaunchSchedulesAPITests(AISTApiBase):
             launch_config=cfg,
         )
 
-        list_url = reverse("aist_api:launch_schedule_list")
+        list_url = reverse("aist_admin_api:launch_schedule_list")
         resp = self.client.get(list_url, data={"project_id": self.project.id})
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual([row["id"] for row in self._json(resp)["results"]], [sched.id])
-
-        detail_url = reverse("aist_api:launch_schedule_detail", kwargs={"launch_schedule_id": sched.id})
-        resp2 = self.client.get(detail_url)
-        self.assertEqual(resp2.status_code, 200)
-        detail = self._json(resp2)
-        self.assertEqual(detail["id"], sched.id)
+        rows = self._json(resp)["results"]
+        self.assertEqual([row["id"] for row in rows], [sched.id])
+        self.assertEqual(rows[0]["cron_expression"], "*/5 * * * *")
 
     def test_preview(self):
-        url = reverse("aist_api:launch_schedule_preview")
+        url = reverse("aist_admin_api:launch_schedule_preview")
         resp = self.client.post(url, data={"cron_expression": "*/5 * * * *", "count": 3}, format="json")
         self.assertEqual(resp.status_code, 200)
         data = self._json(resp)
         self.assertEqual(data["count"], 3)
         self.assertEqual(len(data["runs"]), 3)
+        self.assertEqual(LaunchSchedule.objects.count(), 0, "preview must not persist a LaunchSchedule")
 
     def test_bulk_disable(self):
         cfg = self._create_config()
@@ -164,7 +173,7 @@ class LaunchSchedulesAPITests(AISTApiBase):
             max_concurrent_runs=1,
             launch_config=cfg,
         )
-        url = reverse("aist_api:launch_schedule_bulk_disable")
+        url = reverse("aist_admin_api:launch_schedule_bulk_disable")
         resp = self.client.post(url, data={"project_id": self.project.id}, format="json")
         self.assertEqual(resp.status_code, 200)
         LaunchSchedule.objects.get(launch_config=cfg).refresh_from_db()
@@ -178,7 +187,7 @@ class LaunchSchedulesAPITests(AISTApiBase):
             max_concurrent_runs=1,
             launch_config=cfg,
         )
-        url = reverse("aist_api:launch_schedule_run_once", kwargs={"launch_schedule_id": sched.id})
+        url = reverse("aist_admin_api:launch_schedule_run_once", kwargs={"launch_schedule_id": sched.id})
         resp = self.client.post(url)
         self.assertEqual(resp.status_code, 200)
         data = self._json(resp)
@@ -193,7 +202,7 @@ class LaunchSchedulesAPITests(AISTApiBase):
             max_concurrent_runs=1,
             launch_config=cfg,
         )
-        url = reverse("aist_api:launch_schedule_run_once", kwargs={"launch_schedule_id": sched.id})
+        url = reverse("aist_admin_api:launch_schedule_run_once", kwargs={"launch_schedule_id": sched.id})
 
         first = self.client.post(url, HTTP_IDEMPOTENCY_KEY="run-once-42")
         replay = self.client.post(url, HTTP_IDEMPOTENCY_KEY="run-once-42")
@@ -259,32 +268,32 @@ class LaunchSchedulesAPITests(AISTApiBase):
         self.assertFalse(LaunchSchedule.objects.filter(launch_config=cfg).exists())
 
     def test_list_rejects_invalid_enabled(self):
-        url = reverse("aist_api:launch_schedule_list")
+        url = reverse("aist_admin_api:launch_schedule_list")
         resp = self.client.get(url, data={"enabled": "maybe"})
         self.assertEqual(resp.status_code, 400)
 
     def test_list_rejects_invalid_ordering(self):
-        url = reverse("aist_api:launch_schedule_list")
+        url = reverse("aist_admin_api:launch_schedule_list")
         resp = self.client.get(url, data={"ordering": "bad"})
         self.assertEqual(resp.status_code, 400)
 
     def test_list_rejects_invalid_pagination(self):
-        url = reverse("aist_api:launch_schedule_list")
+        url = reverse("aist_admin_api:launch_schedule_list")
         resp = self.client.get(url, data={"limit": "x", "offset": "y"})
         self.assertEqual(resp.status_code, 400)
 
     def test_preview_rejects_invalid_cron(self):
-        url = reverse("aist_api:launch_schedule_preview")
+        url = reverse("aist_admin_api:launch_schedule_preview")
         resp = self.client.post(url, data={"cron_expression": "bad"}, format="json")
         self.assertEqual(resp.status_code, 400)
 
     def test_bulk_disable_requires_scope(self):
-        url = reverse("aist_api:launch_schedule_bulk_disable")
+        url = reverse("aist_admin_api:launch_schedule_bulk_disable")
         resp = self.client.post(url, data={}, format="json")
         self.assertEqual(resp.status_code, 400)
 
     def test_run_once_not_found(self):
-        url = reverse("aist_api:launch_schedule_run_once", kwargs={"launch_schedule_id": 999999})
+        url = reverse("aist_admin_api:launch_schedule_run_once", kwargs={"launch_schedule_id": 999999})
         resp = self.client.post(url)
         self.assertEqual(resp.status_code, 404)
 
@@ -295,12 +304,11 @@ class LaunchScheduleTableAPITests(AISTApiBase):
 
     def setUp(self):
         super().setUp()
-        self.url = reverse("aist_api:launch_schedule_list")
+        self.login_as_superuser()
+        self.url = reverse("aist_admin_api:launch_schedule_list")
         # Created so that name order disagrees with creation order.
         self.minutely = self._schedule(self.project, "Smoke", "* * * * *")
         self.yearly = self._schedule(self.project, "Nightly", "0 0 1 1 *")
-        # Another organization's schedule: never listed, never counted.
-        self._schedule(self.other_project, "Foreign", "*/5 * * * *")
 
     def _schedule(self, project, name, cron):
         config = AISTProjectLaunchConfig.objects.create(project=project, name=name, description="", params={})

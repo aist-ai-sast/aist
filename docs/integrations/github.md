@@ -19,14 +19,34 @@ supported for the GitHub App SCM path.
 
 ### Import a repository
 
-1. On the Projects page, select **Connect GitHub**.
+Repository import is a
+[platform-administrator operation](../security/access-control-and-roles.md#platform-administrator-operations).
+
+1. On the administrative AIST projects page, select **Connect GitHub**.
 2. Install or update the AIST GitHub App and select the repositories to expose.
 3. Return to AIST and list repositories from the installation.
 4. Select one or more repositories and import them.
 
+GitHub returns the administrator to AIST through the App's **Setup URL**, which
+must point to `/aist-admin/api/v2/aist/github/import/connect/callback/` on the
+AIST host. The address `/api/v2/aist/github/import/connect/callback/`
+redirects there with its query string, so an App whose Setup URL names it
+keeps working. The connection's signed state carries only the administrator, a
+one-time nonce, and the target organization; the return is accepted only for
+the administrator who started the connection.
+
 AIST records the repository identity, its actual default branch, and detected
-languages for analyzer selection. The same connection flow can attach an
-existing AIST project to one repository.
+languages for analyzer selection.
+
+### Pull requests
+
+When a pull request is opened or updated in an imported repository, AIST
+records its head commit as a source version of the project and queues a SAST
+run for it, unless that commit already has an unfinished run. A version created
+this way builds with the project's newest script revision, or with a project
+copy of the shared default when the project has none. A pull request whose head branch lives in a fork starts nothing:
+its code comes from outside the repository, and a build would run that code on
+a worker host.
 
 ## GitHub Issues
 

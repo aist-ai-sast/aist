@@ -270,7 +270,7 @@ test("DAST onboarding imports a strict bundle without retaining the token", asyn
     await expect(page.getByText(token, { exact: false })).toHaveCount(0);
   } finally {
     if (integrationId) {
-      await page.request.post(`/api/v2/aist/dast-integrations/${integrationId}/disable/`);
+      await page.request.post(`/aist-admin/api/v2/aist/dast-integrations/${integrationId}/disable/`);
       await page.request.delete(`/api/v2/aist/integrations/${integrationId}/`);
     }
   }

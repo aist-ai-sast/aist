@@ -26,6 +26,7 @@ from aist.queries import (
     require_product_permission,
 )
 from aist.utils.ordering import ORDERING_PARAM, TableOrderingFilter
+from aist.utils.urls import url_template
 from aist.views._common import ERR_PROJECT_NOT_FOUND
 
 
@@ -195,13 +196,15 @@ def aist_project_list_view(request: HttpRequest) -> HttpResponse:
             "aist_status_choices": AISTStatus.choices,
             "aist_action_types": AISTLaunchConfigAction.ActionType.choices,
             "ai_filter_reference": get_ai_filter_reference(),
-            # URL template: replace literal "0" with a project id in JS.
-            "active_script_url_template": reverse("aist_api:project_active_script", kwargs={"project_id": 0}),
-            "project_scripts_url_template": reverse("aist_api:project_script_list_create", kwargs={"project_id": 0}),
-            # Both 0s are replaced in JS: first for project_id, second for version_id.
-            "project_version_script_url_template": reverse(
-                "aist_api:project_version_script_update",
-                kwargs={"project_id": 0, "version_id": 0},
+            "active_script_url_template": url_template(
+                reverse("aist_admin_api:project_active_script", kwargs={"project_id": 0}), "{project_id}",
+            ),
+            "project_scripts_url_template": url_template(
+                reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": 0}), "{project_id}",
+            ),
+            "project_version_script_url_template": url_template(
+                reverse("aist_admin_api:project_version_script_update", kwargs={"project_id": 0, "version_id": 0}),
+                "{project_id}", "{version_id}",
             ),
         },
     )

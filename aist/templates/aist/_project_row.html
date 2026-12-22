@@ -13,8 +13,8 @@
     data-project-repo-base-url="{{ p.repository.base_url|default_if_none:'' }}"
     data-project-versions="{{ p.versions.all|versions_json }}"
     data-update-url="{% url 'aist:aist_project_update' p.id %}"
-    data-delete-url="{% url 'aist_api:project_detail' project_id=p.id %}"
-    data-regenerate-url="{% url 'aist_api:project_regenerate_analysis' project_id=p.id %}">
+    data-delete-url="{% url 'aist_admin_api:project_detail' project_id=p.id %}"
+    data-regenerate-url="{% url 'aist_admin_api:project_regenerate_analysis' project_id=p.id %}">
     <td>{{ p.id }}</td>
     <td>
         <a class="product-name" href="{% url 'product_open_findings' product_id=p.product.id %}">

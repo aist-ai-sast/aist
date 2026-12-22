@@ -10,7 +10,7 @@ from rest_framework.response import Response
 
 from aist.api.schema import AISTApiTag
 from aist.api.throttling import SharedScopedRateThrottle
-from aist.authz import Action, AISTAPIView, ResourcePolicy
+from aist.authz import Action, AISTAPIView, Audience, ResourcePolicy
 from aist.integrations.dast_target_onboarding_contract import TargetOnboardingContractError
 from aist.models import (
     AISTApiToken,
@@ -23,6 +23,13 @@ from aist.models import (
 )
 from aist.services.dast_target_onboarding import DELETE_ACTION, OnboardingCommandError, enqueue_command
 from aist.tasks.dast_target_onboarding import process_dast_target_onboarding
+
+_PLATFORM_ONBOARDING_POLICY = ResourcePolicy(
+    resource=DastTargetOnboarding,
+    read=Action.PRODUCT_READ,
+    write=Action.PROJECT_OPERATE,
+    audience=Audience.PLATFORM_ADMIN,
+)
 
 
 class OnboardingConflict(APIException):
@@ -95,7 +102,12 @@ class OnboardingWriteThrottleMixin:
 
 @method_decorator(never_cache, name="dispatch")
 class ProjectDastOnboardingAPI(OnboardingWriteThrottleMixin, AISTAPIView):
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = ResourcePolicy(
+        resource=AISTProject,
+        read=Action.PRODUCT_READ,
+        write=Action.PROJECT_OPERATE,
+        audience=Audience.PLATFORM_ADMIN,
+    )
 
     @extend_schema(tags=[AISTApiTag.INTEGRATIONS], responses={200: OnboardingSerializer(many=True)})
     def get(self, request, project_id):
@@ -129,7 +141,7 @@ class ProjectDastOnboardingAPI(OnboardingWriteThrottleMixin, AISTAPIView):
 
 @method_decorator(never_cache, name="dispatch")
 class DastOnboardingTaskAPI(OnboardingWriteThrottleMixin, AISTAPIView):
-    authz = ResourcePolicy(resource=DastTargetOnboarding, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_ONBOARDING_POLICY
 
     @extend_schema(tags=[AISTApiTag.INTEGRATIONS], responses={200: OnboardingSerializer})
     def get(self, request, task_id):
@@ -184,7 +196,7 @@ class DastOnboardingTaskAPI(OnboardingWriteThrottleMixin, AISTAPIView):
 
 @method_decorator(never_cache, name="dispatch")
 class DastOnboardingCommandAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=DastTargetOnboarding, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_ONBOARDING_POLICY
 
     @extend_schema(tags=[AISTApiTag.INTEGRATIONS], responses={200: CommandReceiptSerializer})
     def get(self, request, task_id, request_id):

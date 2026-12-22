@@ -3,6 +3,7 @@ import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type { DastOnboardingBundle, OrgIntegrationPayload, VpnSecretPayload } from "../lib/mutations";
 import { useOrgIntegrations, type OrgIntegration } from "../lib/queries";
 import { ORG_INTEGRATION_TYPES, type IntegrationType } from "../lib/integrationTypes";
+import { useManageableIntegrationTypes } from "../lib/permissions";
 import SelectField from "./SelectField";
 import TextInput from "./TextInput";
 import SecretTextareaField from "./SecretTextareaField";
@@ -89,6 +90,7 @@ export function IntegrationFormFrame({
   isComplete: boolean;
   children: ReactNode;
 }) {
+  const manageableTypes = useManageableIntegrationTypes();
   return (
     <div className="rounded-2xl border border-night-500/80 bg-night-700/60 p-4 space-y-3">
       <div className="text-xs uppercase tracking-[0.2em] text-slate-400">
@@ -102,7 +104,9 @@ export function IntegrationFormFrame({
             onChange={(value) =>
               setForm((prev) => ({ ...prev, integration_type: value as IntegrationType, config: {} }))
             }
-            options={ORG_INTEGRATION_TYPES.map((t) => ({ value: t, label: TYPE_LABELS[t] }))}
+            options={ORG_INTEGRATION_TYPES
+              .filter((t) => manageableTypes.includes(t) || t === editing?.integration_type)
+              .map((t) => ({ value: t, label: TYPE_LABELS[t] }))}
             disabled={!!editing}
           />
         </div>

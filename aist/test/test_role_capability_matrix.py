@@ -10,6 +10,7 @@ from __future__ import annotations
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.urls import reverse
 from dojo.authorization.roles_permissions import Roles
 from dojo.models import (
     Product,
@@ -21,7 +22,7 @@ from dojo.models import (
 )
 
 from aist.authz.policy import ACTION_PERMISSIONS, Action
-from aist.models import AISTProject, Organization, OrgMemberAccessScope
+from aist.models import AISTApiToken, AISTProject, ApiTokenScope, Organization, OrgMemberAccessScope
 from aist.queries import get_authorized_aist_organizations, get_authorized_aist_products
 from aist.test.project_fixtures import grant_group_membership
 
@@ -274,3 +275,37 @@ class MultiTenancyMatrixTests(RoleCapabilityMatrixBase):
         """The OneToOne is what makes 'one tenant' well defined."""
         with self.assertRaises(IntegrityError), transaction.atomic():
             Organization.objects.create(name="Impostor", product_type=self.product_type)
+
+
+class PlatformAdministratorRouteTests(RoleCapabilityMatrixBase):
+
+    """No organization role reaches the administrator API; a platform administrator does, never with a personal access token."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner = self._user("route_owner")
+        Product_Type_Member.objects.create(
+            product_type=self.product_type, user=self.owner, role=self.roles[Roles.Owner],
+        )
+        self.superuser = User.objects.create_superuser("route_admin", "route_admin@example.com", "pass")
+        project = AISTProject.objects.get(product=self.product)
+        self.url = reverse("aist_admin_api:project_script_list_create", kwargs={"project_id": project.id})
+
+    def test_an_owner_session_is_refused_the_build_scripts_of_its_own_project(self):
+        self.client.force_login(self.owner)
+
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_a_platform_administrator_session_reads_them(self):
+        self.client.force_login(self.superuser)
+
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+
+    def test_a_platform_administrators_personal_access_token_is_refused(self):
+        _token, secret = AISTApiToken.issue(
+            user=self.superuser, organization=self.organization, name="admin-pat", scope=ApiTokenScope.READ_WRITE,
+        )
+
+        response = self.client.get(self.url, HTTP_AUTHORIZATION=f"Bearer {secret}")
+
+        self.assertEqual(response.status_code, 403)

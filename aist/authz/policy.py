@@ -9,10 +9,14 @@ Everything an endpoint is allowed to do is expressed here as data, not scattered
   ``Permissions`` value. Changing which role a capability needs = editing one row.
 - ``RESOURCE_GETTERS`` — resource model → its org-scoped ``aist.queries`` getter,
   so object resolution always knows its tenant-scoping query.
-- ``ResourcePolicy`` — an endpoint's declared contract: which resource, and which
-  action applies to reads vs writes. ``AISTAPIView`` resolves objects through it.
-- ``PUBLIC`` / ``INTERNAL_SERVICE`` — the only sanctioned escape hatches for
-  endpoints that are not org-owned-resource CRUD (login, callbacks, static refs).
+- ``ResourcePolicy`` — an endpoint's declared contract: which resource, which
+  action applies to reads vs writes, and its ``Audience`` (tenant members or
+  platform administrators only). ``AISTAPIView`` resolves objects through it.
+- ``PLATFORM_ADMINISTERED_ROWS`` — rows of a tenant resource that tenants may read
+  but only a platform administrator may change.
+- ``PUBLIC`` / ``INTERNAL_SERVICE`` / ``PLATFORM_ADMIN`` — the only sanctioned
+  escape hatches for endpoints that are not org-owned-resource CRUD (login,
+  callbacks, static refs, administrator-only helpers).
 
 This module holds NO request/response logic — it is pure policy data + resolution
 helpers, imported by ``aist.authz.base.AISTAPIView``.
@@ -23,10 +27,13 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from django.core.exceptions import PermissionDenied
+from django.db.models import Q
 from dojo.authorization.roles_permissions import Permissions
 from dojo.models import Engagement, Finding, Product, Test
 
 from aist import queries
+from aist.authz.permissions import is_administrator
 from aist.models import (
     AISTLaunchConfigAction,
     AISTPipeline,
@@ -39,6 +46,7 @@ from aist.models import (
     LaunchSchedule,
     Organization,
     OrgIntegration,
+    OrgIntegrationType,
     PipelineLaunchRequest,
     WorkItemProvider,
 )
@@ -50,18 +58,36 @@ if TYPE_CHECKING:
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
+class ActionTier(Enum):
+
+    """Whether an action reads or writes; only a platform administrator writes a platform-administered row."""
+
+    READ = "read"
+    WRITE = "write"
+
+
 class Action(Enum):
 
-    """The named capability ladder. Every read/write maps to exactly one here."""
+    """The named capability ladder. Every read/write maps to exactly one here, and carries its tier."""
+
+    def __new__(cls, value: str, tier: ActionTier = ActionTier.WRITE):
+        member = object.__new__(cls)
+        member._value_ = value
+        member.tier = tier
+        return member
+
+    @property
+    def is_read(self) -> bool:
+        return self.tier is ActionTier.READ
 
     # Read tiers (all *_View permissions are Reader-level; resource-specific so the
     # permission passed to the getter matches the object being read).
-    PRODUCT_READ = "product_read"
-    FINDING_READ = "finding_read"
-    TEST_READ = "test_read"
-    ENGAGEMENT_READ = "engagement_read"
-    ORG_READ = "org_read"
-    ORG_MANAGE_READ = "org_manage_read"
+    PRODUCT_READ = "product_read", ActionTier.READ
+    FINDING_READ = "finding_read", ActionTier.READ
+    TEST_READ = "test_read", ActionTier.READ
+    ENGAGEMENT_READ = "engagement_read", ActionTier.READ
+    ORG_READ = "org_read", ActionTier.READ
+    ORG_MANAGE_READ = "org_manage_read", ActionTier.READ
 
     # Write ladder.
     FINDING_EDIT = "finding_edit"        # T1  Writer+
@@ -71,6 +97,14 @@ class Action(Enum):
     ORG_MANAGE = "org_manage"            # T3  Maintainer+ (Manage_Members)
     PROJECT_OWNER_GRANT = "project_owner_grant"
     OWNER_GRANT = "owner_grant"          # T3  Owner (Add_Owner)
+
+
+class Audience(Enum):
+
+    """Who may call an endpoint at all, before tenant scoping narrows the objects."""
+
+    TENANT = "tenant"
+    PLATFORM_ADMIN = "platform_admin"
 
 
 # THE single action→permission table. One edit here changes a capability's tier
@@ -99,7 +133,38 @@ def queryset_for_action(*, resource: type[Model], action: Action, user) -> Query
     except KeyError as exc:
         msg = f"No org-scoped getter registered for {resource.__name__}"
         raise KeyError(msg) from exc
-    return getter(ACTION_PERMISSIONS[action], user=user)
+    queryset = getter(ACTION_PERMISSIONS[action], user=user)
+    administered = PLATFORM_ADMINISTERED_ROWS.get(resource)
+    if administered is not None and not action.is_read and not is_administrator(user):
+        queryset = queryset.exclude(administered)
+    return queryset
+
+
+def manageable_integration_types(user) -> frozenset[str]:
+    """Integration types the actor may create, change or remove where it manages integrations."""
+    every_type = frozenset(OrgIntegrationType.values)
+    if is_administrator(user):
+        return every_type
+    return every_type - OrgIntegrationType.platform_administered()
+
+
+def require_manageable_integration_type(user, integration_type: str) -> None:
+    """Refuse creating an integration of a type only a platform administrator manages."""
+    if integration_type not in manageable_integration_types(user):
+        msg = "Only a platform administrator can manage this integration type."
+        raise PermissionDenied(msg)
+
+
+def overridable_integration_types(user) -> frozenset[str]:
+    """Integration types the actor may override on a project it may configure."""
+    return manageable_integration_types(user) & OrgIntegrationType.project_overridable()
+
+
+def require_overridable_integration_type(user, integration_type: str) -> None:
+    """Refuse a project override of ``integration_type`` that the actor may not set."""
+    if integration_type not in overridable_integration_types(user):
+        msg = "Only a platform administrator can override this integration type."
+        raise PermissionDenied(msg)
 
 
 def write_token_organizations(user):
@@ -130,6 +195,10 @@ class ResourceActions:
     def organizations(cls, user):
         return cls(user, Organization, (Action.ORG_MANAGE, Action.OWNER_GRANT), create_write_token=write_token_organizations(user))
 
+    @classmethod
+    def org_integrations(cls, user):
+        return cls(user, OrgIntegration, (Action.ORG_MANAGE,))
+
     def for_resource(self, resource_id):
         return [name for name, ids in self.scopes.items() if resource_id in ids]
 
@@ -159,6 +228,12 @@ RESOURCE_GETTERS: dict[type[Model], object] = {
     WorkItemProvider: queries.get_authorized_work_item_providers,
 }
 
+# Rows tenants may read but only a platform administrator may change: every write
+# action's queryset excludes them for anyone else, so resolve() answers 404.
+PLATFORM_ADMINISTERED_ROWS: dict[type[Model], Q] = {
+    OrgIntegration: Q(integration_type__in=OrgIntegrationType.platform_administered()),
+}
+
 
 @dataclass(frozen=True, slots=True)
 class ResourcePolicy:
@@ -168,12 +243,15 @@ class ResourcePolicy:
 
     ``read``/``write`` are ``Action`` values; ``permission_for`` picks read for safe
     HTTP methods and write for mutating ones, then maps through ``ACTION_PERMISSIONS``.
-    ``getter`` is resolved from ``RESOURCE_GETTERS[resource]``.
+    ``getter`` is resolved from ``RESOURCE_GETTERS[resource]``. ``audience`` decides
+    who may call the endpoint at all: ``PLATFORM_ADMIN`` endpoints refuse everyone
+    but platform administrators and are mounted only under ``/aist-admin/``.
     """
 
     resource: type[Model]
     read: Action
     write: Action
+    audience: Audience = Audience.TENANT
 
     def __post_init__(self) -> None:
         if self.resource not in RESOURCE_GETTERS:
@@ -214,8 +292,16 @@ class _AuthzMarker:
 # The ONLY escape hatches. Anything else must be a ResourcePolicy.
 PUBLIC = _AuthzMarker("PUBLIC")                       # unauthenticated or self-scoped, no org resource
 INTERNAL_SERVICE = _AuthzMarker("INTERNAL_SERVICE")   # superuser service principal only
+PLATFORM_ADMIN = _AuthzMarker("PLATFORM_ADMIN")       # platform administrators only, no org resource
 
 
 def is_valid_authz(authz: object) -> bool:
     """True iff ``authz`` is a recognised declaration (policy or sanctioned marker)."""
-    return isinstance(authz, ResourcePolicy) or authz in {PUBLIC, INTERNAL_SERVICE}
+    return isinstance(authz, ResourcePolicy) or authz in {PUBLIC, INTERNAL_SERVICE, PLATFORM_ADMIN}
+
+
+def is_platform_admin_authz(authz: object) -> bool:
+    """True iff the declaration admits platform administrators only."""
+    return authz is PLATFORM_ADMIN or (
+        isinstance(authz, ResourcePolicy) and authz.audience is Audience.PLATFORM_ADMIN
+    )

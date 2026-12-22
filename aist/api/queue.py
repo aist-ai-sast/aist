@@ -11,7 +11,7 @@ from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
 from aist.api.schema import AISTApiTag
-from aist.authz import Action, AISTAPIView, AISTAuthzMixin, ResourcePolicy
+from aist.authz import Action, AISTAPIView, AISTAuthzMixin, Audience, ResourcePolicy
 from aist.execution.cancellation import CANCELLABLE_STATES, cancel_launch_request
 from aist.models import (
     AISTStatus,
@@ -23,11 +23,12 @@ from aist.models import (
 from aist.utils.ordering import TableOrderingFilter, TablePagination, choice_label
 from aist.utils.pipeline import stop_pipeline
 
-# Read = Product_View (Reader+); write (clear/delete) = Product_Edit (Maintainer+).
+# The launch queue is part of launching pipelines: platform administrators only.
 _LAUNCH_REQUEST_POLICY = ResourcePolicy(
     resource=PipelineLaunchRequest,
     read=Action.PRODUCT_READ,
     write=Action.PROJECT_OPERATE,
+    audience=Audience.PLATFORM_ADMIN,
 )
 
 # A request in one of these states is actively being worked by the claim/plan/dispatch

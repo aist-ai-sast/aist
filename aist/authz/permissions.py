@@ -33,14 +33,21 @@ def require_administrator(actor):
         raise PermissionDenied(msg)
 
 
-class IsInternalService(BasePermission):
+class IsPlatformAdministrator(BasePermission):
 
     """Allow only a superuser authenticated by session/stock token, never a scoped PAT."""
 
-    message = "This endpoint is restricted to the internal service principal."
+    message = "This endpoint is restricted to platform administrators."
 
     def has_permission(self, request, view) -> bool:
         # A scoped aistpat_ token is disqualified regardless of its owner's rights.
         if header_carries_scoped_token(request):
             return False
         return is_administrator(request.user)
+
+
+class IsInternalService(IsPlatformAdministrator):
+
+    """The internal service principal is the platform's superuser service account."""
+
+    message = "This endpoint is restricted to the internal service principal."

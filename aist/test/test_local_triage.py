@@ -767,8 +767,9 @@ class SendRequestRoutingTests(AISTApiBase):
             test=self.test_obj, title="F1", severity="High",
             date=timezone.now(), reporter=self.user,
         )
+        self.login_as_superuser()
 
-        url = reverse("aist_api:pipeline_send_request", kwargs={"pipeline_id": pipeline.id})
+        url = reverse("aist:send_request_to_ai", kwargs={"pipeline_id": pipeline.id})
         with self.captureOnCommitCallbacks(execute=True):
             resp = self.client.post(
                 url,
@@ -794,8 +795,9 @@ class SendRequestRoutingTests(AISTApiBase):
             test=self.test_obj, title="F2", severity="High",
             date=timezone.now(), reporter=self.user,
         )
+        self.login_as_superuser()
 
-        url = reverse("aist_api:pipeline_send_request", kwargs={"pipeline_id": pipeline.id})
+        url = reverse("aist:send_request_to_ai", kwargs={"pipeline_id": pipeline.id})
         with self.captureOnCommitCallbacks(execute=True):
             resp = self.client.post(
                 url,
@@ -846,7 +848,7 @@ class DeleteWhileRetriagingTests(LocalTriageFixtures, AISTApiBase):
 
 class ManualPushTests(AISTApiBase):
 
-    """A maintainer of one organization pushes the findings of a pipeline waiting for confirmation."""
+    """A platform administrator pushes the findings of a pipeline waiting for confirmation from the pipeline page."""
 
     def setUp(self):
         super().setUp()
@@ -856,13 +858,14 @@ class ManualPushTests(AISTApiBase):
         self.project.save(update_fields=["profile"])
         self.pipeline = self.make_pipeline("manual-push", status=AISTStatus.WAITING_CONFIRMATION_TO_PUSH_TO_AI)
         self.local_push = self.enterContext(patch("aist.tasks.ai.push_request_to_local_triage"))
+        self.login_as_superuser()
 
     def _send(self, finding_ids, pipeline=None):
         with self.captureOnCommitCallbacks(execute=True):
             return self.client.post(
-                reverse("aist_api:pipeline_send_request", kwargs={"pipeline_id": (pipeline or self.pipeline).id}),
-                data={"finding_ids": finding_ids, "filters": {}},
-                format="json",
+                reverse("aist:send_request_to_ai", kwargs={"pipeline_id": (pipeline or self.pipeline).id}),
+                data=json.dumps({"finding_ids": finding_ids, "filters": {}}),
+                content_type="application/json",
             )
 
     def test_findings_of_another_organization_are_never_pushed(self):

@@ -12,7 +12,10 @@ An organization owns its product type and AIST projects. Each project owns
 source versions, pipeline runs, findings, launch configuration, and review
 history. Organization configuration holds Google Auth, SCM, VPN, AI, DAST, Slack, email, and
 build environment integrations, plus work-item providers. Credentials remain with the
-organization configuration rather than being copied to projects.
+organization configuration rather than being copied to projects. DAST and build
+environment integrations are visible to organization managers but managed by a
+platform administrator; see
+[platform-administered integrations](../security/access-control-and-roles.md#platform-administered-integrations).
 
 ## Users and projects
 
@@ -68,5 +71,10 @@ that organization. Tokens for other organizations are unaffected.
 Projects resolve project-capable organization configuration by integration type. Google
 Auth is organization-only and cannot be overridden by a project. A project can
 select a particular integration, override non-secret settings, or disable that
-type. See [tenant isolation and access](../security/tenant-isolation-and-access.md)
+type. Members whose effective role on the project is Maintainer or Owner,
+including a restricted member through an explicit project grant, set overrides
+for every type except the platform-administered ones; DAST and build
+environment overrides are set by a platform administrator. Selecting a particular organization integration also
+needs access to the organization's integrations (Maintainer or Owner of the
+organization). See [tenant isolation and access](../security/tenant-isolation-and-access.md)
 and [project and source onboarding](project-and-source-onboarding.md).

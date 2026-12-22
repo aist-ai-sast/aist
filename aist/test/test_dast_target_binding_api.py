@@ -100,7 +100,7 @@ class DastTargetBindingAPITests(AISTApiBase):
 
     def _launch_configs_url(self):
         return reverse(
-            "aist_api:project_launch_config_list_create",
+            "aist_admin_api:project_launch_config_list_create",
             kwargs={"project_id": self.project.pk},
         )
 
@@ -273,7 +273,7 @@ class DastTargetBindingAPITests(AISTApiBase):
             format="json",
         )
         detail_url = reverse(
-            "aist_api:project_launch_config_detail",
+            "aist_admin_api:project_launch_config_detail",
             kwargs={"project_id": self.project.pk, "config_id": created.data["id"]},
         )
 
@@ -380,7 +380,7 @@ class DastTargetBindingAPITests(AISTApiBase):
             params={},
         )
         start_url = reverse(
-            "aist_api:project_launch_config_start",
+            "aist_admin_api:project_launch_config_start",
             kwargs={"project_id": self.project.pk, "config_id": config.pk},
         )
 
@@ -444,7 +444,7 @@ class DastTargetBindingAPITests(AISTApiBase):
                 },
                 format="json",
             ).status_code,
-            404,
+            403,
         )
 
     def test_launch_options_hide_disabled_or_unavailable_bindings(self):

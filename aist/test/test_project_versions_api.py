@@ -7,165 +7,128 @@ import zipfile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
+from dojo.authorization.roles_permissions import Roles
 
-from aist.api.project_versions import AISTProjectVersionCreateSerializer
 from aist.models import AISTProjectScript, AISTProjectVersion, RepositoryInfo, ScmType, VersionType
+from aist.test.project_fixtures import as_legacy_version_without_script
 from aist.test.test_api import AISTApiBase
 from aist.utils.report_import import ReportImportError, resolve_import_version
 
 
-class ProjectVersionsAPITests(AISTApiBase):
-    def _json(self, resp):
-        return json.loads(resp.content.decode("utf-8") or "{}")
+def _zip_with_files(files: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    return buf.getvalue()
 
-    def _zip_with_file(self, filename: str, content: str) -> bytes:
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr(filename, content)
-        return buf.getvalue()
 
-    def _zip_with_files(self, files: dict[str, str]) -> bytes:
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for name, content in files.items():
-                zf.writestr(name, content)
-        return buf.getvalue()
+class ProjectVersionCreateViewTests(AISTApiBase):
 
-    def test_create_version_file_hash_and_blob(self):
-        url = reverse("aist_api:project_version_create", kwargs={"project_id": self.project.id})
-        archive_bytes = self._zip_with_files(
-            {
-                "main.py": "print('ok')\n",
-                "README.txt": "readme\n",
-            },
+    """A platform administrator adds versions on the projects page; the form validates each one."""
+
+    def setUp(self):
+        super().setUp()
+        self.page = self.administrator_client("version-admin")
+        self.url = reverse("aist:project_version_create", kwargs={"project_id": self.project.id})
+
+    def _post(self, **fields):
+        return self.page.post(self.url, data={"description": "", "metadata": "{}", **fields})
+
+    def test_an_uploaded_archive_becomes_a_version_whose_files_are_readable(self):
+        upload = SimpleUploadedFile(
+            "src.zip", _zip_with_files({"main.py": "print('ok')\n", "README.txt": "readme\n"}),
+            content_type="application/zip",
         )
-        upload = SimpleUploadedFile("src.zip", archive_bytes, content_type="application/zip")
 
-        resp = self.client.post(
-            url,
-            data={"version_type": VersionType.FILE_HASH, "source_archive": upload},
-            format="multipart",
+        resp = self._post(version_type=VersionType.FILE_HASH, source_archive=upload)
+
+        self.assertEqual(resp.status_code, 200, resp.json().get("html"))
+        version_id = resp.json()["version"]["id"]
+        blob = self.client.get(
+            reverse("aist_api:project_version_file_blob", kwargs={"project_version_id": version_id, "subpath": "main.py"}),
         )
-        self.assertEqual(resp.status_code, 201)
-        data = self._json(resp)
-        version_id = data["id"]
+        self.assertEqual(blob.status_code, 200)
+        self.assertIn(b"print('ok')", b"".join(blob.streaming_content))
 
-        blob_url = reverse(
-            "aist_api:project_version_file_blob",
-            kwargs={"project_version_id": version_id, "subpath": "main.py"},
+    def test_a_new_version_runs_the_projects_newest_script_revision(self):
+        revision, _ = AISTProjectScript.get_or_create_for_project(
+            content="#!/bin/bash\necho build acme\n", project=self.project, user=self.user,
         )
-        blob_resp = self.client.get(blob_url)
-        self.assertEqual(blob_resp.status_code, 200)
-        content = b"".join(blob_resp.streaming_content)
-        self.assertIn(b"print('ok')", content)
 
-    def test_create_version_git_hash_requires_version(self):
-        url = reverse("aist_api:project_version_create", kwargs={"project_id": self.project.id})
-        resp = self.client.post(url, data={"version_type": VersionType.GIT_HASH}, format="json")
-        self.assertEqual(resp.status_code, 400)
+        resp = self._post(version_type=VersionType.GIT_BRANCH, version="release-2")
 
-    def test_create_version_file_hash_requires_archive(self):
-        url = reverse("aist_api:project_version_create", kwargs={"project_id": self.project.id})
-        resp = self.client.post(url, data={"version_type": VersionType.FILE_HASH}, format="json")
-        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.status_code, 200, resp.json().get("html"))
+        version = AISTProjectVersion.objects.get(pk=resp.json()["version"]["id"])
+        self.assertEqual(version.script_id, revision.pk)
 
-    def test_create_version_rejects_a_sourceless_type(self):
-        """
-        A DAST target version identifies a scan target and is created by the import that produces
-        its findings; an operator has nothing to fill in, so the API must not offer the choice.
-        """
-        url = reverse("aist_api:project_version_create", kwargs={"project_id": self.project.id})
-        resp = self.client.post(
-            url,
-            data={"version_type": VersionType.DAST_TARGET, "version": "perimeter"},
-            format="json",
-        )
+    def test_a_git_version_requires_a_ref_and_an_archive_version_requires_an_archive(self):
+        for version_type in (VersionType.GIT_HASH, VersionType.GIT_BRANCH, VersionType.FILE_HASH):
+            with self.subTest(version_type=version_type):
+                resp = self._post(version_type=version_type)
+                self.assertEqual(resp.status_code, 400)
+        self.assertEqual(self.project.versions.count(), 1)
+
+    def test_a_sourceless_type_is_not_offered(self):
+        """A DAST target version is created by the import that produces its findings, never by hand."""
+        resp = self._post(version_type=VersionType.DAST_TARGET, version="perimeter")
 
         self.assertEqual(resp.status_code, 400)
-        self.assertFalse(
-            AISTProjectVersion.objects.filter(version_type=VersionType.DAST_TARGET).exists(),
-        )
-        # The response body cannot be asserted on here: vendor's APITrailingSlashMiddleware
-        # replaces the body of every 400 on a POST to an api/v2 path without a trailing slash,
-        # and this route is declared without one. The rejected field is checked directly.
-        serializer = AISTProjectVersionCreateSerializer(
-            data={"version_type": VersionType.DAST_TARGET, "version": "perimeter"},
-            context={"project": self.project},
-        )
-        self.assertFalse(serializer.is_valid())
-        self.assertIn("version_type", serializer.errors)
+        self.assertFalse(AISTProjectVersion.objects.filter(version_type=VersionType.DAST_TARGET).exists())
 
-    def test_create_version_duplicate_git_hash(self):
-        AISTProjectVersion.objects.get_or_create(
-            project=self.project,
-            version_type=VersionType.GIT_HASH,
-            version="main",
-        )
-        url = reverse("aist_api:project_version_create", kwargs={"project_id": self.project.id})
-        resp = self.client.post(url, data={"version_type": VersionType.GIT_HASH, "version": "main"}, format="json")
+    def test_an_existing_version_is_not_created_twice(self):
+        resp = self._post(version_type=VersionType.GIT_HASH, version=self.pv.version)
+
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(self.project.versions.filter(version=self.pv.version).count(), 1)
 
-    def test_file_blob_missing_file(self):
-        url = reverse("aist_api:project_version_create", kwargs={"project_id": self.project.id})
-        archive_bytes = self._zip_with_file("src/only.py", "print('ok')\n")
-        upload = SimpleUploadedFile("src.zip", archive_bytes, content_type="application/zip")
-
-        resp = self.client.post(
-            url,
-            data={"version_type": VersionType.FILE_HASH, "source_archive": upload},
-            format="multipart",
-        )
-        self.assertEqual(resp.status_code, 201)
-        data = self._json(resp)
-        version_id = data["id"]
-
-        blob_url = reverse(
-            "aist_api:project_version_file_blob",
-            kwargs={"project_version_id": version_id, "subpath": "missing.py"},
-        )
-        blob_resp = self.client.get(blob_url)
-        self.assertEqual(blob_resp.status_code, 404)
-
-    def test_file_blob_returns_404_when_source_archive_is_missing_in_storage(self):
-        url = reverse("aist_api:project_version_create", kwargs={"project_id": self.project.id})
-        archive_bytes = self._zip_with_file("src/only.py", "print('ok')\n")
-        upload = SimpleUploadedFile("src.zip", archive_bytes, content_type="application/zip")
-
-        resp = self.client.post(
-            url,
-            data={"version_type": VersionType.FILE_HASH, "source_archive": upload},
-            format="multipart",
-        )
-        self.assertEqual(resp.status_code, 201)
-        version_id = self._json(resp)["id"]
-
-        version = AISTProjectVersion.objects.get(id=version_id)
-        archive_name = version.source_archive.name
-        self.assertTrue(default_storage.exists(archive_name))
-        default_storage.delete(archive_name)
-        self.assertFalse(default_storage.exists(archive_name))
-
-        blob_url = reverse(
-            "aist_api:project_version_file_blob",
-            kwargs={"project_version_id": version_id, "subpath": "src/only.py"},
-        )
-        blob_resp = self.client.get(blob_url)
-
-        self.assertEqual(blob_resp.status_code, 404)
-        self.assertEqual(blob_resp.json(), {"detail": "File not found in version archive"})
-
-    def test_create_git_version_refuses_a_name_that_is_not_a_git_ref(self):
-        url = reverse("aist_api:project_version_create", kwargs={"project_id": self.project.id})
+    def test_a_name_that_is_not_a_git_ref_is_refused(self):
         for version_type, name in (
             (VersionType.GIT_HASH, "../../acme/payroll/main"),
             (VersionType.GIT_BRANCH, "main/../../payroll"),
             (VersionType.GIT_BRANCH, "feature branch"),
         ):
             with self.subTest(version_type=version_type, name=name):
-                resp = self.client.post(url, data={"version_type": version_type, "version": name}, format="json")
+                resp = self._post(version_type=version_type, version=name)
 
                 self.assertEqual(resp.status_code, 400)
                 self.assertFalse(AISTProjectVersion.objects.filter(project=self.project, version=name).exists())
+
+
+class ProjectVersionFileBlobTests(AISTApiBase):
+
+    """Organization members read source files of their projects' versions; nobody reads another organization's."""
+
+    def _archive_version(self, project, files: dict[str, str]) -> AISTProjectVersion:
+        upload = SimpleUploadedFile("src.zip", _zip_with_files(files), content_type="application/zip")
+        return AISTProjectVersion.objects.create(project=project, version_type=VersionType.FILE_HASH, source_archive=upload)
+
+    def _blob(self, version: AISTProjectVersion, path: str):
+        return self.client.get(
+            reverse("aist_api:project_version_file_blob", kwargs={"project_version_id": version.id, "subpath": path}),
+        )
+
+    def test_a_file_missing_from_the_archive_is_not_found(self):
+        version = self._archive_version(self.project, {"src/only.py": "print('ok')\n"})
+
+        self.assertEqual(self._blob(version, "missing.py").status_code, 404)
+
+    def test_file_blob_returns_404_when_source_archive_is_missing_in_storage(self):
+        version = self._archive_version(self.project, {"src/only.py": "print('ok')\n"})
+        archive_name = version.source_archive.name
+        self.assertTrue(default_storage.exists(archive_name))
+        default_storage.delete(archive_name)
+        self.assertFalse(default_storage.exists(archive_name))
+
+        blob_resp = self._blob(version, "src/only.py")
+
+        self.assertEqual(blob_resp.status_code, 404)
+        self.assertEqual(blob_resp.json(), {"detail": "File not found in version archive"})
+
+    def test_file_blob_denies_other_product_version(self):
+        other_version = self._archive_version(self.other_project, {"main.py": "print('other')\n"})
+
+        self.assertEqual(self._blob(other_version, "main.py").status_code, 404)
 
     def test_report_import_refuses_a_commit_that_is_not_a_git_ref(self):
         self.project.repository = RepositoryInfo.objects.create(type=ScmType.GITHUB, repo_owner="acme", repo_name="widgets")
@@ -176,41 +139,21 @@ class ProjectVersionsAPITests(AISTApiBase):
 
         self.assertFalse(AISTProjectVersion.objects.filter(project=self.project, version__contains="..").exists())
 
-    def test_create_version_denies_other_product_project(self):
-        url = reverse("aist_api:project_version_create", kwargs={"project_id": self.other_project.id})
-        resp = self.client.post(
-            url,
-            data={"version_type": VersionType.GIT_HASH, "version": "cafebabecafebabecafebabecafebabecafebabe"},
-            format="json",
-        )
-        self.assertEqual(resp.status_code, 404)
-
-    def test_file_blob_denies_other_product_version(self):
-        archive_bytes = self._zip_with_file("main.py", "print('other')\n")
-        upload = SimpleUploadedFile("other.zip", archive_bytes, content_type="application/zip")
-        other_version = AISTProjectVersion.objects.create(
-            project=self.other_project,
-            version_type=VersionType.FILE_HASH,
-            source_archive=upload,
-        )
-        blob_url = reverse(
-            "aist_api:project_version_file_blob",
-            kwargs={"project_version_id": other_version.id, "subpath": "main.py"},
-        )
-        resp = self.client.get(blob_url)
-        self.assertEqual(resp.status_code, 404)
-
 
 class ProjectVersionScriptGetAPITests(AISTApiBase):
 
     """GET on the per-version script endpoint with inheritance resolution."""
+
+    def setUp(self):
+        super().setUp()
+        self.login_as_superuser()
 
     def _json(self, resp):
         return json.loads(resp.content.decode("utf-8") or "{}")
 
     def _url(self, project_id: int, version_id: int) -> str:
         return reverse(
-            "aist_api:project_version_script_update",
+            "aist_admin_api:project_version_script_update",
             kwargs={"project_id": project_id, "version_id": version_id},
         )
 
@@ -235,7 +178,7 @@ class ProjectVersionScriptGetAPITests(AISTApiBase):
 
     def test_version_without_script_shows_shared_default_even_with_revisions(self):
         """The version runs the shared default, so an unbound revision must not be shown instead."""
-        self.assertIsNone(self.pv.script_id)
+        self.pv = as_legacy_version_without_script(self.pv)
         AISTProjectScript.objects.create(
             project=self.project,
             is_shared=False,
@@ -251,8 +194,8 @@ class ProjectVersionScriptGetAPITests(AISTApiBase):
         self.assertTrue(data["is_shared"])
 
     def test_falls_back_to_shared_default_when_no_revisions(self):
-        self.assertIsNone(self.pv.script_id)
-        self.assertFalse(self.project.script_revisions.exists())
+        self.pv = as_legacy_version_without_script(self.pv)
+        self.project.script_revisions.all().delete()
 
         resp = self.client.get(self._url(self.project.id, self.pv.id))
         self.assertEqual(resp.status_code, 200)
@@ -262,9 +205,12 @@ class ProjectVersionScriptGetAPITests(AISTApiBase):
         self.assertEqual(data["source"], "shared_default")
         self.assertTrue(data["is_shared"])
 
-    def test_returns_404_for_other_org_project(self):
-        resp = self.client.get(self._url(self.other_project.id, self.other_pv.id))
-        self.assertEqual(resp.status_code, 404)
+    def test_an_organization_maintainer_cannot_read_a_versions_script(self):
+        maintainer = self.client_for_member("script-viewer", Roles.Maintainer, session=True)
+
+        resp = maintainer.get(self._url(self.project.id, self.pv.id))
+
+        self.assertEqual(resp.status_code, 403)
 
     def test_returns_404_for_version_not_in_project(self):
         # other_pv belongs to other_project, not self.project; must not leak.

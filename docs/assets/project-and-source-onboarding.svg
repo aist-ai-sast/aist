@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1450" height="650" viewBox="0 0 1450 650" role="img" aria-labelledby="title desc">
   <title id="title">Project and source onboarding</title>
-  <desc id="desc">A repository import checks the organization and integration, retrieves metadata, creates project records, and records an initial branch version that runs the project script. A source-version request for an existing project validates either a Git reference or uploaded archive and saves a project-owned version. Neither path starts a pipeline.</desc>
+  <desc id="desc">Both paths are platform-administrator operations. A repository import checks the organization and integration, retrieves metadata, creates project records, and records an initial branch version that runs the project script. A source-version request for an existing project validates either a Git reference or uploaded archive and saves a project-owned version. Neither path starts a pipeline.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><path d="M0 0L10 3.5 0 7z" fill="#52616b"/></marker>
     <style>
@@ -27,7 +27,7 @@
   <text class="head" x="200" y="246">Import request</text><text class="body" x="200" y="268">organization and repository</text>
   <rect class="box" x="360" y="185" width="210" height="130" rx="11" fill="#f4efff" stroke="#7d69aa"/>
   <use href="#ico-lock" x="456" y="199" width="18" height="18"/>
-  <text class="head" x="465" y="246">Authorise and resolve</text><text class="body" x="465" y="268">organization and integration</text>
+  <text class="head" x="465" y="240">Administrator only</text><text class="body" x="465" y="262">resolve organization</text><text class="body" x="465" y="283">and integration</text>
   <rect class="box" x="635" y="185" width="210" height="130" rx="11" fill="#fff8e8" stroke="#9e751d"/>
   <use href="#ico-tag" x="731" y="199" width="18" height="18"/>
   <text class="head" x="740" y="246">Retrieve metadata</text><text class="body" x="740" y="268">repository and default branch</text>
@@ -46,7 +46,7 @@
   <text class="head" x="210" y="491">Version request</text><text class="body" x="210" y="513">branch, hash, or archive</text>
   <rect class="box" x="385" y="430" width="210" height="130" rx="11" fill="#f4efff" stroke="#7d69aa"/>
   <use href="#ico-lock" x="481" y="444" width="18" height="18"/>
-  <text class="head" x="490" y="491">Authorise edit</text><text class="body" x="490" y="513">and validate required input</text>
+  <text class="head" x="490" y="485">Administrator only</text><text class="body" x="490" y="507">validate the reference</text><text class="body" x="490" y="528">or the uploaded archive</text>
   <rect class="box" x="665" y="430" width="225" height="130" rx="11" fill="#eaf8f1" stroke="#4d9874"/>
   <use href="#ico-file" x="768" y="444" width="18" height="18"/>
   <text class="head" x="777" y="485">Resolve project script</text><text class="body" x="777" y="507">latest project revision, or</text><text class="body" x="777" y="528">a project-scoped default copy</text>

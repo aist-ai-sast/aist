@@ -91,7 +91,7 @@ class LaunchingDashboardTests(AISTApiBase):
 
         response = self.client.put(
             reverse(
-                "aist_api:launch_config_schedule",
+                "aist_admin_api:launch_config_schedule",
                 kwargs={"project_id": self.project.id, "config_id": self.unscheduled.id},
             ),
             {key: values[key] for key in self.page.schedule_payload_keys},

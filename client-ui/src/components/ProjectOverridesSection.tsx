@@ -23,7 +23,9 @@ export default function ProjectOverridesSection({ orgId }: { orgId: number }) {
   const deleteOverride = useDeleteProjectIntegrationOverride(selectedProjectId ?? 0);
 
   const projects = (projectsQuery.data ?? []).filter((project) => project.organizationId === orgId);
-  const canOperate = projects.find((project) => project.id === selectedProjectId)?.allowedActions.includes("project_operate") ?? false;
+  const selectedProject = projects.find((project) => project.id === selectedProjectId);
+  const canOperate = selectedProject?.allowedActions.includes("project_operate") ?? false;
+  const overridableTypes = selectedProject?.overridableIntegrationTypes ?? [];
   const integrations = integrationsQuery.data ?? [];
   const overrides = overridesQuery.data ?? [];
 
@@ -92,6 +94,7 @@ export default function ProjectOverridesSection({ orgId }: { orgId: number }) {
 
             if (typeIntegrations.length === 0) return null;
 
+            const canChange = overridableTypes.includes(type);
             const isDisabled = override?.is_disabled ?? false;
             const disableToggle = PROJECT_DISABLEABLE_TYPES.includes(type) && (
               <div className="flex flex-wrap items-center gap-2">
@@ -103,7 +106,7 @@ export default function ProjectOverridesSection({ orgId }: { orgId: number }) {
                 <Checkbox
                   label={`Disable ${TYPE_LABELS[type]}`}
                   checked={isDisabled}
-                  disabled={!canOperate}
+                  disabled={!canChange}
                   onChange={(e) => handleToggleDisabled(type, e.target.checked)}
                 />
               </div>
@@ -132,11 +135,11 @@ export default function ProjectOverridesSection({ orgId }: { orgId: number }) {
                     onChange={(value) => handleSetOverride(type, Number(value))}
                     placeholder="org default"
                     options={typeIntegrations.map((i) => ({ value: String(i.id), label: i.name }))}
-                    disabled={isDisabled || !canOperate}
+                    disabled={isDisabled || !canChange}
                   />
                 </div>
                 {disableToggle}
-                {override && !isDisabled && canOperate && (
+                {override && !isDisabled && canChange && (
                   <button
                     className="shrink-0 text-[11px] text-slate-400 hover:text-danger-400 transition"
                     onClick={() => handleSetOverride(type, null)}

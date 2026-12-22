@@ -9,7 +9,10 @@ development machine.
 
 Prepare outside Git:
 
-- an AIST write PAT in `AIST_CANARY_TOKEN`;
+- a platform administrator's stock API token in `AIST_CANARY_TOKEN`. DAST
+  onboarding, launching, the launch queue, and stopping are
+  platform-administrator API, which refuses personal access tokens; the script
+  sends the token as `Authorization: Token <key>`;
 - the provider-generated v2 onboarding bundle in a mode-`0600` file;
 - an existing same-organization VPN integration ID;
 - exact and ancestor project-version IDs for approved staging revisions;
@@ -26,7 +29,7 @@ or request bodies.
 Run from the checked-out AIST repository on the deployed host:
 
 ```bash
-export AIST_CANARY_TOKEN='<write PAT from the approved secret store>'
+export AIST_CANARY_TOKEN='<administrator API token from the approved secret store>'
 python3 scripts/dast-staging-canary.py \
   --aist-url 'https://<aist-staging>' \
   --evidence /secure/canary/onboarding.json \
@@ -38,10 +41,10 @@ python3 scripts/dast-staging-canary.py \
 
 The command imports only contract major 2, validates through the configured VPN, waits for
 `READY`, synchronizes capabilities, and requires a non-empty catalog. If an active integration
-already exists, update it through the normal onboarding UI/API after review; the canary never
+already exists, update it through the onboarding UI or API after review; the canary never
 disables it automatically.
 
-Create or review project bindings and launch configs through the normal AIST UI. Every binding
+Create or review project bindings and launch configs on the administrative AIST pages. Every binding
 must be ready, autonomous-enabled, use the expected repository key, and reference only a target
 named in the approval. Do not put parameters, URLs, or tokens in the canary manifest.
 
@@ -101,7 +104,7 @@ python3 scripts/dast-staging-canary.py \
   --manifest /secure/canary/manifest.json
 ```
 
-The command uses the public AIST v2 API to enqueue each launch config, waits through generic
+The command uses the platform-administrator API to enqueue each launch config, waits through generic
 queue/capacity allocation, waits for a cancellation case to enter running state before requesting
 stop, polls terminal state, verifies normalized clean/findings/cancel outcomes, and downloads live
 logs only to record their size and digest. This first artifact is marked `provider_verified:

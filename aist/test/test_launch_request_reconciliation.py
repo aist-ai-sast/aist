@@ -282,8 +282,9 @@ class LaunchRequestReconciliationTests(AISTApiBase):
             self.captureOnCommitCallbacks(execute=True),
         ):
             if via_launch_request:
+                self.login_as_superuser()
                 response = self.client.post(reverse(
-                    "aist_api:pipeline_launch_request_cancel", kwargs={"request_id": request.pk},
+                    "aist_admin_api:pipeline_launch_request_cancel", kwargs={"request_id": request.pk},
                 ))
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.data["stopped_pipeline_id"], pipeline.pk)

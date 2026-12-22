@@ -5,11 +5,16 @@ from rest_framework import serializers, status
 from rest_framework.response import Response
 
 from aist.api.schema import AISTApiTag
-from aist.authz import Action, AISTAPIView, ResourcePolicy
-from aist.models import Organization, OrgIntegration, OrgIntegrationType, ScmGiteaBinding, ScmType
-from aist.scm_import import ScmImportConflictError, ScmImportRequest, import_scm_project
+from aist.authz import Action, AISTAPIView, Audience, ResourcePolicy
+from aist.models import Organization, OrgIntegrationType, ScmGiteaBinding, ScmType
+from aist.scm_import import (
+    ScmBindingCredentials,
+    ScmImportRequest,
+    analyzer_languages,
+    fetch_scm_import_source,
+    import_scm_project,
+)
 from aist.tasks.integrations import fetch_gitea_project_info
-from aist.utils.pipeline_imports import _load_analyzers_config  # same helper as GitLab/GH flows use
 
 
 class OptionalIntField(serializers.IntegerField):
@@ -46,7 +51,12 @@ class ImportProjectFromGiteaAPI(AISTAPIView):
     ``aist.scm_import.import_scm_project``.
     """
 
-    authz = ResourcePolicy(resource=Organization, read=Action.PROJECT_CREATE, write=Action.PROJECT_CREATE)
+    authz = ResourcePolicy(
+        resource=Organization,
+        read=Action.PROJECT_CREATE,
+        write=Action.PROJECT_CREATE,
+        audience=Audience.PLATFORM_ADMIN,
+    )
 
     @extend_schema(
         request=ImportGiteaRequestSerializer,
@@ -62,64 +72,27 @@ class ImportProjectFromGiteaAPI(AISTAPIView):
         if not repo_full_name or "/" not in repo_full_name:
             return Response({"detail": "repo_full_name must be 'owner/repo'."}, status=status.HTTP_400_BAD_REQUEST)
 
-        organization_id = serializer.validated_data.get("organization_id")
-        organization = self.resolve(pk=organization_id)
-
-        integration = (
-            OrgIntegration.objects.filter(
-                organization=organization,
-                integration_type=OrgIntegrationType.GITEA,
-                is_active=True,
-            )
-            .order_by("pk")
-            .first()
+        organization = self.resolve(pk=serializer.validated_data.get("organization_id"))
+        source = fetch_scm_import_source(
+            organization=organization,
+            integration_type=OrgIntegrationType.GITEA,
+            fetch_task=fetch_gitea_project_info,
+            reference=repo_full_name,
         )
-        if not integration:
-            return Response(
-                {"detail": "No active Gitea integration found for this organization."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        # Fetch project metadata via Celery worker (has Docker socket for VPN sidecar).
-        try:
-            proj_data = fetch_gitea_project_info.delay(integration.pk, repo_full_name).get(timeout=60)
-        except Exception:
-            return Response({"detail": "Gitea fetch timed out or failed."}, status=status.HTTP_502_BAD_GATEWAY)
-
-        if not proj_data.get("ok"):
-            if proj_data.get("response_code") == 404:
-                return Response({"detail": "Gitea project not found"}, status=status.HTTP_404_NOT_FOUND)
-            return Response({"detail": proj_data.get("error", "Gitea API error")}, status=status.HTTP_502_BAD_GATEWAY)
-
-        path_with_ns = proj_data["path_with_namespace"]
-        if "/" not in path_with_ns:
-            return Response({"detail": "Unexpected repo full name"}, status=status.HTTP_400_BAD_REQUEST)
-        owner_ns, repo_name = path_with_ns.rsplit("/", 1)
-
-        cfg = _load_analyzers_config()
-        if not cfg:
-            return Response({"detail": "Analyzers config not loaded"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        langs = cfg.convert_languages(proj_data["langs_raw"])
-
-        import_request = ScmImportRequest(
+        aist_project, repo_full = import_scm_project(ScmImportRequest(
             request_user=request.user,
             organization=organization,
             scm_type=ScmType.GITEA,
-            scm_label="gitea",
             binding_model=ScmGiteaBinding,
-            org_integration=integration,
-            repo_owner=owner_ns,
-            repo_name=repo_name,
-            description=proj_data["description"],
-            inferred_base=proj_data["inferred_base"],
-            supported_languages=langs,
+            credentials=ScmBindingCredentials(org_integration=source.integration),
+            repo_owner=source.repo_owner,
+            repo_name=source.repo_name,
+            description=source.metadata.description,
+            inferred_base=source.metadata.inferred_base,
+            supported_languages=analyzer_languages(source.metadata.langs_raw),
             auto_analyze=serializer.validated_data.get("auto_analyze", False),
-            default_branch=proj_data.get("default_branch") or "",
-        )
-        try:
-            aist_project, repo_full = import_scm_project(import_request)
-        except ScmImportConflictError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+            default_branch=source.metadata.default_branch,
+        ))
 
         out = ImportGiteaResponseSerializer(
             {

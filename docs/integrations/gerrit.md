@@ -18,7 +18,9 @@ clone paths for validation, repository discovery, and source acquisition.
 ## Import repositories
 
 1. Validate the Gerrit integration.
-2. On the Projects page, select **Import from Gerrit**.
+2. On the administrative AIST projects page, select **Import from Gerrit**.
+   Repository import is a
+   [platform-administrator operation](../security/access-control-and-roles.md#platform-administrator-operations).
 3. Choose the organization and list accessible projects.
 4. Select the projects to import.
 

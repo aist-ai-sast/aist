@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 from django.urls import reverse
 from dojo.authorization.roles_permissions import Roles
-from dojo.models import Product_Type, Product_Type_Member, Role
+from dojo.models import Product_Type
 from rest_framework.test import APIClient
 
 from aist.models import (
@@ -37,20 +37,24 @@ def _bundle(**overrides):
 
 class DastOnboardingAPITests(AISTApiBase):
 
+    """A DAST integration is platform-administered: administrators onboard it, the organization only sees it."""
+
     def setUp(self):
         super().setUp()
         self.organization = Organization.objects.create(name="DAST API org", product_type=self.prod_type)
         self.import_url = reverse(
-            "aist_api:organization_dast_integration_import",
+            "aist_admin_api:organization_dast_integration_import",
             kwargs={"org_id": self.organization.pk},
         )
+        self.org_owner_session = self.client_for_member("dast-org-owner", Roles.Owner, session=True)
+        self.login_as_superuser()
 
     def _import(self, **overrides):
         payload = {"name": "Primary DAST", "bundle": _bundle()}
         payload.update(overrides)
         return self.client.post(self.import_url, payload, format="json")
 
-    def test_maintainer_imports_reads_updates_rotates_and_disables_without_secret_disclosure(self):
+    def test_administrator_imports_reads_updates_and_disables_without_secret_disclosure(self):
         imported = self._import()
 
         self.assertEqual(imported.status_code, 201)
@@ -64,7 +68,7 @@ class DastOnboardingAPITests(AISTApiBase):
         )
 
         detail_url = reverse(
-            "aist_api:dast_integration_onboarding_detail",
+            "aist_admin_api:dast_integration_onboarding_detail",
             kwargs={"integration_id": integration.pk},
         )
         # A rename carries no bundle: the stored token cannot be read back, so demanding one would
@@ -93,26 +97,8 @@ class DastOnboardingAPITests(AISTApiBase):
         self.assertEqual(integration.secret, ROTATED_TOKEN)
         self.assertNotIn(ROTATED_TOKEN, str(updated.data))
 
-        rotate_url = reverse(
-            "aist_api:dast_integration_rotate_token",
-            kwargs={"integration_id": integration.pk},
-        )
-        rotated_again = f"{ROTATED_TOKEN}-again"
-        unknown_rotation = self.client.post(
-            rotate_url,
-            {"token": rotated_again, "integration_id": -1},
-            format="json",
-        )
-        self.assertEqual(unknown_rotation.status_code, 400)
-        integration.refresh_from_db()
-        self.assertEqual(integration.secret, ROTATED_TOKEN)
-
-        rotated = self.client.post(rotate_url, {"token": rotated_again}, format="json")
-        self.assertEqual(rotated.status_code, 200)
-        self.assertNotIn(rotated_again, str(rotated.data))
-
         disable_url = reverse(
-            "aist_api:dast_integration_disable",
+            "aist_admin_api:dast_integration_disable",
             kwargs={"integration_id": integration.pk},
         )
         disabled = self.client.post(disable_url, format="json")
@@ -146,7 +132,7 @@ class DastOnboardingAPITests(AISTApiBase):
             integration_id = self._import().data["id"]
         send_task.reset_mock()
         detail_url = reverse(
-            "aist_api:dast_integration_onboarding_detail",
+            "aist_admin_api:dast_integration_onboarding_detail",
             kwargs={"integration_id": integration_id},
         )
 
@@ -174,7 +160,7 @@ class DastOnboardingAPITests(AISTApiBase):
         integration.dast_state.save(update_fields=["validation_state"])
         send_task.reset_mock()
         detail_url = reverse(
-            "aist_api:dast_integration_onboarding_detail",
+            "aist_admin_api:dast_integration_onboarding_detail",
             kwargs={"integration_id": integration_id},
         )
 
@@ -204,7 +190,7 @@ class DastOnboardingAPITests(AISTApiBase):
         )
         send_task.reset_mock()
         detail_url = reverse(
-            "aist_api:dast_integration_onboarding_detail",
+            "aist_admin_api:dast_integration_onboarding_detail",
             kwargs={"integration_id": integration_id},
         )
 
@@ -287,7 +273,7 @@ class DastOnboardingAPITests(AISTApiBase):
         )
         routes = refused_vpn_routes(self.organization, other_organization)
         detail_url = reverse(
-            "aist_api:dast_integration_onboarding_detail",
+            "aist_admin_api:dast_integration_onboarding_detail",
             kwargs={"integration_id": integration_id},
         )
         send_task.reset_mock()
@@ -307,7 +293,7 @@ class DastOnboardingAPITests(AISTApiBase):
             integration_id = self._import().data["id"]
         send_task.reset_mock()
         disable_url = reverse(
-            "aist_api:dast_integration_disable",
+            "aist_admin_api:dast_integration_disable",
             kwargs={"integration_id": integration_id},
         )
 
@@ -347,7 +333,7 @@ class DastOnboardingAPITests(AISTApiBase):
         self.assertEqual(active.data["code"], "INTEGRATION_MUST_BE_DISABLED")
 
         disable_url = reverse(
-            "aist_api:dast_integration_disable",
+            "aist_admin_api:dast_integration_disable",
             kwargs={"integration_id": integration_id},
         )
         self.assertEqual(self.client.post(disable_url, format="json").status_code, 200)
@@ -368,7 +354,7 @@ class DastOnboardingAPITests(AISTApiBase):
         """
         Regression for H6/A17: an onboarding bundle identifies one export from the gateway
         role, not a permanent slot on an organization. Once consumed it must not be
-        replayable — not even by a fully authorized admin of a different organization.
+        replayable — not even by a platform administrator into a different organization.
         """
         with self.captureOnCommitCallbacks(execute=True):
             imported = self._import()
@@ -376,13 +362,8 @@ class DastOnboardingAPITests(AISTApiBase):
 
         other_product_type = Product_Type.objects.create(name="Other onboarding PT")
         other_organization = Organization.objects.create(name="Other onboarding org", product_type=other_product_type)
-        Product_Type_Member.objects.create(
-            product_type=other_product_type,
-            user=self.user,
-            role=self.role_maintainer,
-        )
         other_import_url = reverse(
-            "aist_api:organization_dast_integration_import",
+            "aist_admin_api:organization_dast_integration_import",
             kwargs={"org_id": other_organization.pk},
         )
 
@@ -424,65 +405,54 @@ class DastOnboardingAPITests(AISTApiBase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(OrgIntegration.objects.filter(organization=self.organization).exists())
 
-    def test_cross_org_and_reader_cannot_access_onboarding(self):
+    def test_an_organization_owner_sees_the_dast_integration_but_cannot_onboard_change_or_remove_it(self):
         integration_id = self._import().data["id"]
-        other_product_type = Product_Type.objects.create(name="Other DAST API PT")
-        other_organization = Organization.objects.create(name="Other DAST API org", product_type=other_product_type)
-        cross_org_url = reverse(
-            "aist_api:organization_dast_integration_import",
-            kwargs={"org_id": other_organization.pk},
-        )
-        self.assertEqual(self.client.get(cross_org_url).status_code, 404)
+        integration = OrgIntegration.objects.get(pk=integration_id)
 
-        foreign_integration = OrgIntegration.objects.create(
-            organization=other_organization,
-            integration_type=OrgIntegrationType.DAST,
-            name="Foreign DAST",
-            config={
-                "gateway_url": "https://foreign-gateway.example",
-                "ca_bundle": "",
-                "contract_major": 2,
-                "integrator_public_id": "pub_foreign",
-                "server_fingerprint": "sha256:foreign-fingerprint",
-            },
-            secret="pub_foreign.secretvaluevaluevalue",  # noqa: S106
+        administrator_routes = (
+            ("get", self.import_url, None),
+            ("post", self.import_url, {"name": "Owner DAST", "bundle": _bundle(integrator_public_id="pub_owner")}),
+            ("get", reverse("aist_admin_api:dast_integration_onboarding_detail", args=[integration_id]), None),
+            (
+                "patch",
+                reverse("aist_admin_api:dast_integration_onboarding_detail", args=[integration_id]),
+                {"bundle": _bundle(gateway_url="https://owner.example")},
+            ),
+            ("post", reverse("aist_admin_api:dast_integration_disable", args=[integration_id]), None),
         )
-        denied_requests = (
-            ("get", "dast_integration_onboarding_detail", None),
-            ("patch", "dast_integration_onboarding_detail", {"bundle": _bundle()}),
-            ("post", "dast_integration_disable", None),
-            ("post", "dast_integration_rotate_token", {"token": ROTATED_TOKEN}),
+        for method, url, payload in administrator_routes:
+            with self.subTest(method=method, url=url):
+                response = getattr(self.org_owner_session, method)(url, payload, format="json")
+                self.assertEqual(response.status_code, 403)
+
+        detail_url = reverse("aist_api:org_integration_detail", args=[integration_id])
+        tenant_writes = (
+            ("patch", detail_url, {"name": "Owner rename"}),
+            ("delete", detail_url, None),
+            ("post", reverse("aist_api:org_integration_validate", args=[integration_id]), None),
         )
-        for method, route_name, payload in denied_requests:
-            with self.subTest(route=route_name, method=method):
-                url = reverse(
-                    f"aist_api:{route_name}",
-                    kwargs={"integration_id": foreign_integration.pk},
-                )
-                response = getattr(self.client, method)(url, payload, format="json")
+        for method, url, payload in tenant_writes:
+            with self.subTest(method=method, url=url):
+                response = getattr(self.org_owner_session, method)(url, payload, format="json")
                 self.assertEqual(response.status_code, 404)
 
-        foreign_catalog_url = reverse(
-            "aist_admin_api:organization_dast_target_catalog",
-            kwargs={"org_id": other_organization.pk},
+        listing = self.org_owner_session.get(
+            reverse("aist_api:org_integration_list_create", kwargs={"org_id": self.organization.pk}),
         )
-        self.assertEqual(self.client.get(foreign_catalog_url).status_code, 403)
-
-        rotate_url = reverse(
-            "aist_api:dast_integration_rotate_token",
-            kwargs={"integration_id": integration_id},
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual([(row["id"], row["allowed_actions"]) for row in listing.data], [(integration_id, [])])
+        created = self.org_owner_session.post(
+            reverse("aist_api:org_integration_list_create", kwargs={"org_id": self.organization.pk}),
+            {"integration_type": "DAST", "name": "Owner DAST", "config": {}, "secret": TOKEN},
+            format="json",
         )
-        for role_id, role_name in ((Roles.Reader, "Reader"), (Roles.Writer, "Writer")):
-            role, _created = Role.objects.get_or_create(id=role_id, defaults={"name": role_name})
-            Product_Type_Member.objects.filter(product_type=self.prod_type, user=self.user).update(role=role)
-            with self.subTest(role=role_name):
-                self.assertEqual(
-                    self.client.post(rotate_url, {"token": ROTATED_TOKEN}, format="json").status_code,
-                    404,
-                )
+        self.assertEqual(created.status_code, 403)
+        integration.refresh_from_db()
+        self.assertEqual((integration.name, integration.is_active), ("Primary DAST", True))
+        self.assertEqual(integration.config["gateway_url"], "https://gateway.example")
+        self.assertEqual(OrgIntegration.objects.filter(integration_type=OrgIntegrationType.DAST).count(), 1)
 
-    def test_read_only_pat_cannot_import_or_rotate(self):
-        integration_id = self._import().data["id"]
+    def test_read_only_pat_cannot_import(self):
         _token, raw = AISTApiToken.issue(
             user=self.user,
             organization=self.organization,
@@ -493,8 +463,4 @@ class DastOnboardingAPITests(AISTApiBase):
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
 
         self.assertEqual(client.post(self.import_url, {"bundle": _bundle()}, format="json").status_code, 403)
-        rotate_url = reverse(
-            "aist_api:dast_integration_rotate_token",
-            kwargs={"integration_id": integration_id},
-        )
-        self.assertEqual(client.post(rotate_url, {"token": ROTATED_TOKEN}, format="json").status_code, 403)
+        self.assertFalse(OrgIntegration.objects.filter(organization=self.organization).exists())

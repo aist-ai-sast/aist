@@ -397,7 +397,7 @@ class BootstrapDemoAccessCommandTests(BootstrapDemoAccessBase):
                 f"{spec.username} should be in '{spec.organization_name}' only",
             )
 
-    def test_an_org_maintainer_can_launch_a_real_scan_of_the_live_scan_project(self):
+    def test_a_platform_administrator_launches_a_real_scan_of_the_live_scan_project_and_its_maintainer_cannot(self):
         """The live scan project is the one a development stand can run end to end, local AI triage included."""
         call_command("bootstrap_demo_access", "--demo", "--skip-admin", "--password", self.password)
 
@@ -412,13 +412,20 @@ class BootstrapDemoAccessCommandTests(BootstrapDemoAccessBase):
             spec.username for spec in DEMO_USERS
             if spec.organization_name == LIVE_SCAN_PROJECT.organization_name and spec.role_name == "Maintainer"
         )
-        client = APIClient()
-        client.force_authenticate(get_user_model().objects.get(username=maintainer))
-
-        response = client.post(
-            reverse("aist_api:project_launch_config_start", kwargs={"project_id": project.id, "config_id": config.id}),
-            data={}, format="json",
+        start_url = reverse(
+            "aist_admin_api:project_launch_config_start", kwargs={"project_id": project.id, "config_id": config.id},
         )
+        maintainer_client = APIClient()
+        maintainer_client.force_login(get_user_model().objects.get(username=maintainer))
+        seeded_requests = set(PipelineLaunchRequest.objects.values_list("pk", flat=True))
+        self.assertEqual(maintainer_client.post(start_url, data={}, format="json").status_code, 403)
+        self.assertEqual(set(PipelineLaunchRequest.objects.values_list("pk", flat=True)), seeded_requests)
+
+        administrator = get_user_model().objects.create_superuser("platform-admin", "platform-admin@example.com")
+        client = APIClient()
+        client.force_login(administrator)
+
+        response = client.post(start_url, data={}, format="json")
 
         self.assertEqual(response.status_code, 202, response.data)
         params = PipelineLaunchRequest.objects.get(pk=response.data["id"]).params_snapshot

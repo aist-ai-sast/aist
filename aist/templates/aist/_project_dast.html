@@ -2,7 +2,7 @@
          data-project-url="{% url 'aist_admin_api:project_dast_target_onboarding' project_id=0 %}"
          data-task-url="{% url 'aist_admin_api:dast_target_onboarding' task_id='00000000-0000-0000-0000-000000000001' %}"
          data-receipt-url="{% url 'aist_admin_api:dast_target_onboarding_command' task_id='00000000-0000-0000-0000-000000000001' request_id='00000000-0000-0000-0000-000000000002' %}"
-         data-integrations-url="{% url 'aist_admin_api:org_integrations' org_id=0 %}"
+         data-integrations-url="{% url 'aist_api:org_integration_list_create' org_id=0 %}"
          data-bindings-url="{% url 'aist_admin_api:project_dast_binding_list_create' project_id=0 %}"
          data-catalog-url="{% url 'aist_admin_api:organization_dast_target_catalog' org_id=0 %}"
          data-binding-detail-url="{% url 'aist_admin_api:project_dast_binding_detail' binding_id=0 %}">

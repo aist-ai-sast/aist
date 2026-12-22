@@ -194,6 +194,7 @@ export default function OrgIntegrationsSection({ orgId }: { orgId: number }) {
               isDastSyncInFlight(integration)
             }
             organizationId={orgId}
+            canManage={integration.allowed_actions.includes("org_manage")}
             destructiveLabel={
               integration.integration_type === "DAST" && integration.is_active ? "Disable" : "Delete"
             }

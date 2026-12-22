@@ -18,7 +18,7 @@ from rest_framework.response import Response
 from aist.api.common import StrictInputMixin
 from aist.api.launch_requests import enqueue_requested_launch
 from aist.api.schema import AISTApiTag
-from aist.authz import PUBLIC, Action, AISTAPIView, AISTAuthzMixin, ResourcePolicy
+from aist.authz import PLATFORM_ADMIN, Action, AISTAPIView, AISTAuthzMixin, Audience, ResourcePolicy
 from aist.models import (
     AISTProjectLaunchConfig,
     LaunchSchedule,
@@ -30,6 +30,14 @@ from aist.utils.ordering import (
     TableOrderingFilter,
     TablePagination,
     sorted_missing_last,
+)
+
+# A schedule launches pipelines on the worker host without a person in the loop.
+_PLATFORM_SCHEDULE_POLICY = ResourcePolicy(
+    resource=LaunchSchedule,
+    read=Action.PRODUCT_READ,
+    write=Action.PROJECT_OPERATE,
+    audience=Audience.PLATFORM_ADMIN,
 )
 
 
@@ -270,6 +278,7 @@ class LaunchConfigScheduleAPI(AISTAPIView):
         resource=AISTProjectLaunchConfig,
         read=Action.PRODUCT_READ,
         write=Action.PROJECT_OPERATE,
+        audience=Audience.PLATFORM_ADMIN,
     )
 
     def _resolve_config(self, *, project_id: int, config_id: int) -> AISTProjectLaunchConfig:
@@ -369,7 +378,7 @@ class LaunchScheduleListAPI(AISTAuthzMixin, generics.ListAPIView):
 
     """The Launch Scheduling page's schedules table: one filtered, searched, ordered page."""
 
-    authz = ResourcePolicy(resource=LaunchSchedule, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_SCHEDULE_POLICY
     serializer_class = LaunchScheduleSerializer
     pagination_class = TablePagination
     filter_backends = (django_filters.DjangoFilterBackend, SearchFilter)
@@ -431,21 +440,6 @@ class LaunchScheduleListAPI(AISTAuthzMixin, generics.ListAPIView):
         return super().get(request, *args, **kwargs)
 
 
-class LaunchScheduleDetailAPI(AISTAPIView):
-    serializer_class = LaunchScheduleSerializer
-    authz = ResourcePolicy(resource=LaunchSchedule, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-
-    @extend_schema(
-        operation_id="aist_launch_schedules_retrieve",
-        tags=[AISTApiTag.LAUNCH_SCHEDULES.value],
-        summary="Get launch schedule by id",
-        responses={200: LaunchScheduleSerializer, 404: OpenApiResponse(description="Not found")},
-    )
-    def get(self, request, launch_schedule_id: int, *args, **kwargs):
-        obj = self.resolve(id=launch_schedule_id)
-        return Response(LaunchScheduleSerializer(obj).data, status=status.HTTP_200_OK)
-
-
 class LaunchSchedulePreviewSerializer(serializers.Serializer):
     cron_expression = serializers.CharField()
     count = serializers.IntegerField(required=False, default=5, min_value=1, max_value=20)
@@ -470,10 +464,8 @@ class LaunchSchedulePreviewAPI(AISTAPIView):
     Backend calculates, UI only renders.
     """
 
-    # No org-owned resource (pure cron math). A POST that only computes a preview
-    # (no state change) — read-only tokens may call it.
-    authz = PUBLIC
-    token_read_only = True
+    # No org-owned resource (pure cron math) for the administrators' schedule form.
+    authz = PLATFORM_ADMIN
 
     @extend_schema(
         tags=[AISTApiTag.LAUNCH_SCHEDULES.value],
@@ -511,7 +503,7 @@ class LaunchScheduleBulkDisableAPI(AISTAPIView):
 
     """Quick action: disable schedules for org and/or project."""
 
-    authz = ResourcePolicy(resource=LaunchSchedule, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_SCHEDULE_POLICY
 
     @extend_schema(
         tags=[AISTApiTag.LAUNCH_SCHEDULES.value],
@@ -546,7 +538,7 @@ class LaunchScheduleRunOnceAPI(AISTAPIView):
     """
 
     serializer_class = serializers.Serializer
-    authz = ResourcePolicy(resource=LaunchSchedule, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_SCHEDULE_POLICY
 
     @extend_schema(
         tags=[AISTApiTag.LAUNCH_SCHEDULES.value],

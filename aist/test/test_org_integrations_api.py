@@ -8,10 +8,17 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.urls import reverse
 from dojo.authorization.roles_permissions import Roles
-from dojo.models import Product_Type, Product_Type_Member, Role
+from dojo.models import Product_Member, Product_Type, Product_Type_Member, Role
 from rest_framework.test import APIClient
 
-from aist.models import Organization, OrgIntegration, OrgIntegrationType, ProjectIntegrationOverride, WorkItemProvider
+from aist.models import (
+    Organization,
+    OrgIntegration,
+    OrgIntegrationType,
+    OrgMemberAccessScope,
+    ProjectIntegrationOverride,
+    WorkItemProvider,
+)
 from aist.tasks.validate import list_work_item_provider_ticket_options
 from aist.tasks.validate import validate_integration as validate_integration_task
 from aist.tasks.validate import validate_work_item_provider as validate_work_item_provider_task
@@ -116,13 +123,20 @@ class OrgIntegrationListCreateAPITests(AISTApiBase):
         self.assertIn("config", resp.data)
 
     def test_create_dast_integration(self):
-        resp = self.client.post(self.url, {
+        payload = {
             "integration_type": "DAST",
             "name": "Production DAST",
             "config": _dast_config(),
             "secret": "pub_abc123.secretvaluevaluevalue",
             "is_active": True,
-        }, format="json")
+        }
+        refused = self.client.post(self.url, payload, format="json")
+        self.assertEqual(refused.status_code, 403)
+        self.assertIn("Only a platform administrator can manage this integration type.", str(refused.data))
+        self.assertFalse(OrgIntegration.objects.exists())
+
+        self.login_as_superuser()
+        resp = self.client.post(self.url, payload, format="json")
         self.assertEqual(resp.status_code, 201)
         self.assertEqual(resp.data["integration_type"], "DAST")
         self.assertTrue(resp.data["has_secret"])
@@ -137,6 +151,7 @@ class OrgIntegrationListCreateAPITests(AISTApiBase):
             secret="pub_existing.secretvaluevaluevalue",  # noqa: S106
             is_active=True,
         )
+        self.login_as_superuser()
 
         resp = self.client.post(self.url, {
             "integration_type": "DAST",
@@ -157,6 +172,7 @@ class OrgIntegrationListCreateAPITests(AISTApiBase):
         )
 
     def test_create_dast_integration_requires_gateway_url(self):
+        self.login_as_superuser()
         resp = self.client.post(self.url, {
             "integration_type": "DAST",
             "name": "Bad DAST",
@@ -516,6 +532,67 @@ class ProjectIntegrationOverrideAPITests(AISTApiBase):
         )
         resp = self.client.put(url, {"config_override": {}}, format="json")
         self.assertEqual(resp.status_code, 400)
+        message = resp.json()["integration_type"]
+        self.assertIn("'VPN'", message)
+        self.assertNotIn("'GOOGLE_AUTH'", message)
+        self.assertNotIn("OrgIntegrationType.", message)
+
+    def test_deleting_an_override_of_a_type_no_project_may_override_is_a_bad_request_even_for_an_administrator(self):
+        self.login_as_superuser()
+        url = reverse(
+            "aist_api:project_integration_override_detail",
+            kwargs={"project_id": self.project.pk, "integration_type": "GOOGLE_AUTH"},
+        )
+
+        resp = self.client.delete(url)
+
+        self.assertEqual(resp.status_code, 400, resp.content[:300])
+        message = resp.json()["integration_type"]
+        self.assertIn("'VPN'", message)
+        self.assertNotIn("'GOOGLE_AUTH'", message)
+
+    def _vpn_override_url(self):
+        return reverse(
+            "aist_api:project_integration_override_detail",
+            kwargs={"project_id": self.project.pk, "integration_type": "VPN"},
+        )
+
+    def test_a_restricted_project_maintainer_cannot_bind_an_integration_it_cannot_read(self):
+        vpn = OrgIntegration.objects.create(organization=self.org, integration_type="VPN", name="Office VPN")
+        user = get_user_model().objects.create_user(username="restricted-maintainer", email="rm@example.com")
+        reader, _ = Role.objects.get_or_create(id=Roles.Reader, defaults={"name": "Reader"})
+        maintainer, _ = Role.objects.get_or_create(id=Roles.Maintainer, defaults={"name": "Maintainer"})
+        Product_Type_Member.objects.create(product_type=self.prod_type, user=user, role=reader)
+        OrgMemberAccessScope.objects.create(organization=self.org, user=user, restricted=True)
+        Product_Member.objects.create(product=self.project.product, user=user, role=maintainer)
+        client = APIClient()
+        client.force_authenticate(user=user)
+
+        resp = client.put(self._vpn_override_url(), {"org_integration": vpn.pk}, format="json")
+
+        self.assertEqual(resp.status_code, 400, resp.content[:300])
+        self.assertIn("does not exist", str(resp.data["org_integration"][0]))
+        self.assertFalse(
+            ProjectIntegrationOverride.objects.filter(project=self.project, integration_type="VPN").exists(),
+        )
+        self.assertFalse(ProjectIntegrationOverride.objects.filter(org_integration=vpn).exists())
+
+    def test_another_organizations_integration_is_answered_like_one_that_does_not_exist(self):
+        other_type = Product_Type.objects.create(name="Other Override Org PT")
+        other_org = Organization.objects.create(name="Other Override Org", product_type=other_type)
+        foreign_vpn = OrgIntegration.objects.create(organization=other_org, integration_type="VPN", name="Their VPN")
+        missing_pk = OrgIntegration.objects.order_by("-pk").values_list("pk", flat=True).first() + 1000
+        client = self.client_for_member("override-maintainer", Roles.Maintainer)
+
+        foreign = client.put(self._vpn_override_url(), {"org_integration": foreign_vpn.pk}, format="json")
+        missing = client.put(self._vpn_override_url(), {"org_integration": missing_pk}, format="json")
+
+        self.assertEqual((foreign.status_code, missing.status_code), (400, 400))
+        self.assertEqual(
+            str(foreign.data["org_integration"][0]).replace(str(foreign_vpn.pk), "<pk>"),
+            str(missing.data["org_integration"][0]).replace(str(missing_pk), "<pk>"),
+        )
+        self.assertFalse(ProjectIntegrationOverride.objects.filter(org_integration=foreign_vpn).exists())
 
 
 class CrossOrgDataLeakTests(AISTApiBase):

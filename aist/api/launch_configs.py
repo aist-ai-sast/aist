@@ -16,7 +16,7 @@ from aist.api.launch_requests import (
     launch_request_response,
 )
 from aist.api.schema import AISTApiTag
-from aist.authz import Action, AISTAPIView, AISTAuthzMixin, ResourcePolicy, queryset_for_action
+from aist.authz import Action, AISTAPIView, AISTAuthzMixin, Audience, ResourcePolicy, queryset_for_action
 from aist.integrations.dast_config import DastBindingParameters, DastConfigError
 from aist.integrations.dast_readiness import check_dast_launch_readiness
 from aist.models import (
@@ -32,6 +32,14 @@ from aist.models import (
 from aist.models.dast import launch_violation_errors
 from aist.pipeline_args import PipelineArguments
 from aist.utils.ordering import TableOrderingFilter, TablePagination
+
+# A launch config decides what runs on the worker host and when.
+_PLATFORM_LAUNCH_CONFIG_POLICY = ResourcePolicy(
+    resource=AISTProjectLaunchConfig,
+    read=Action.PRODUCT_READ,
+    write=Action.PROJECT_OPERATE,
+    audience=Audience.PLATFORM_ADMIN,
+)
 
 
 class LaunchConfigSerializer(serializers.ModelSerializer):
@@ -534,7 +542,12 @@ def create_launch_config_for_project(
 
 
 class ProjectLaunchConfigListCreateAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = ResourcePolicy(
+        resource=AISTProject,
+        read=Action.PRODUCT_READ,
+        write=Action.PROJECT_OPERATE,
+        audience=Audience.PLATFORM_ADMIN,
+    )
 
     @extend_schema(
         tags=[AISTApiTag.LAUNCH_CONFIGS.value],
@@ -623,7 +636,7 @@ class ProjectLaunchConfigListCreateAPI(AISTAPIView):
 
 
 class ProjectLaunchConfigDetailAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTProjectLaunchConfig, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_LAUNCH_CONFIG_POLICY
 
     @extend_schema(
         tags=[AISTApiTag.LAUNCH_CONFIGS.value],
@@ -694,11 +707,7 @@ class ProjectLaunchConfigDetailAPI(AISTAPIView):
 
 
 class ProjectLaunchConfigStartAPI(AISTAPIView):
-    authz = ResourcePolicy(
-        resource=AISTProjectLaunchConfig,
-        read=Action.PRODUCT_READ,
-        write=Action.PROJECT_OPERATE,
-    )
+    authz = _PLATFORM_LAUNCH_CONFIG_POLICY
 
     @extend_schema(
         tags=[AISTApiTag.LAUNCH_CONFIGS.value],
@@ -816,7 +825,7 @@ class ProjectLaunchConfigStartAPI(AISTAPIView):
 
 
 class ProjectLaunchConfigActionListCreateAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTProjectLaunchConfig, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_LAUNCH_CONFIG_POLICY
 
     @extend_schema(
         tags=[AISTApiTag.LAUNCH_CONFIGS.value],
@@ -854,7 +863,12 @@ class ProjectLaunchConfigActionListCreateAPI(AISTAPIView):
 
 
 class ProjectLaunchConfigActionDetailAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTLaunchConfigAction, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = ResourcePolicy(
+        resource=AISTLaunchConfigAction,
+        read=Action.PRODUCT_READ,
+        write=Action.PROJECT_OPERATE,
+        audience=Audience.PLATFORM_ADMIN,
+    )
 
     @extend_schema(
         tags=[AISTApiTag.LAUNCH_CONFIGS.value],
@@ -921,7 +935,7 @@ class LaunchConfigDashboardListAPI(AISTAuthzMixin, generics.ListAPIView):
 
     """The Launch Scheduling page's launch-config table: one filtered, searched, ordered page."""
 
-    authz = ResourcePolicy(resource=AISTProjectLaunchConfig, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_LAUNCH_CONFIG_POLICY
     serializer_class = LaunchConfigDashboardSerializer
     pagination_class = TablePagination
     filter_backends = (django_filters.DjangoFilterBackend, SearchFilter)

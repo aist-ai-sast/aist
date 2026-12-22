@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit, urlunsplit
 
 import gitlab
 import pygerrit2
@@ -25,6 +26,22 @@ def gerrit_rest(integration: OrgIntegration, session: requests.Session) -> tuple
     rest = pygerrit2.GerritRestAPI(url=base_url, auth=auth)
     rest.session = session
     return rest, base_url
+
+
+def repository_server_url(web_url: str, repo_path: str, fallback: str = "") -> str:
+    """
+    The server URL of a repository page: ``web_url`` without its trailing ``repo_path`` segments.
+
+    A path prefix the server is served under is kept. ``fallback`` when ``web_url`` does not end
+    with ``repo_path``.
+    """
+    parts = urlsplit(web_url)
+    segments = parts.path.rstrip("/").split("/")
+    repo_segments = [segment for segment in repo_path.strip("/").split("/") if segment]
+    if not repo_segments or segments[-len(repo_segments):] != repo_segments:
+        return fallback
+    server_path = "/".join(segments[:-len(repo_segments)])
+    return urlunsplit((parts.scheme, parts.netloc, server_path, "", ""))
 
 
 def gitea_headers(integration: OrgIntegration) -> dict:

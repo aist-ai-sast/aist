@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from celery import states
@@ -16,7 +17,15 @@ from rest_framework.throttling import ScopedRateThrottle
 
 from aist.api.common import VpnLinkField
 from aist.api.schema import AISTApiTag
-from aist.authz import Action, AISTAPIView, ResourcePolicy
+from aist.authz import (
+    Action,
+    AISTAPIView,
+    ResourcePolicy,
+    queryset_for_action,
+    require_manageable_integration_type,
+    require_overridable_integration_type,
+)
+from aist.authz.policy import ResourceActions
 from aist.execution.observability import AuditContext, audit_event
 from aist.integrations.build_env import build_env_name_violation
 from aist.integrations.claude import validate_claude_secret_format
@@ -27,7 +36,7 @@ from aist.integrations.dast_validation import (
     schedule_dast_validation,
 )
 from aist.integrations.google import validate_google_credentials
-from aist.integrations.vpn import split_ovpn_pem_blocks
+from aist.integrations.vpn import KEY_BLOCK_FIELDS, split_ovpn_pem_blocks
 from aist.models import (
     AISTProject,
     DastCapabilitySyncStatus,
@@ -38,6 +47,7 @@ from aist.models import (
     OrgIntegrationType,
     OrgIntegrationVPNSecret,
     ProjectIntegrationOverride,
+    TlsKeyType,
 )
 from aist.services.dast_integration_lifecycle import DastIntegrationLifecycleError, delete_dast_integration
 from aist.task_reports import (
@@ -94,13 +104,9 @@ class OrgIntegrationVPNSecretSerializer(serializers.ModelSerializer):
         allow_blank=True,
         style={"input_type": "password"},
     )
-    # Not sensitive — indicates whether the uploaded .ovpn used tls-auth or tls-crypt.
-    # Read-write so that manual PATCH requests can correct it if needed.
-    # No default here: the value is always derived from the uploaded .ovpn via
-    # split_ovpn_pem_blocks.  A default="tls-auth" would prevent the extracted
-    # "tls-crypt" from being applied (DRF always injects the default into attrs,
-    # making `if field not in attrs` always false for this field).
-    tls_key_type = serializers.CharField(required=False, allow_blank=True)
+    # Not sensitive: the inline block the TLS key belongs in. An uploaded .ovpn sets it from its own
+    # tag (see validate); a PATCH may correct it.
+    tls_key_type = serializers.ChoiceField(choices=TlsKeyType.choices, required=False)
     has_ovpn_content = serializers.SerializerMethodField()
     has_client_cert = serializers.SerializerMethodField()
     has_client_key = serializers.SerializerMethodField()
@@ -141,7 +147,7 @@ class OrgIntegrationVPNSecretSerializer(serializers.ModelSerializer):
         # those must be saved together with the new ovpn_content.
         ovpn_provided = "ovpn_content" in self.initial_data
         # Fields extracted from ovpn_content during validate():
-        ovpn_derived = {"ca_cert", "client_cert", "client_key", "tls_auth_key", "tls_key_type"}
+        ovpn_derived = KEY_BLOCK_FIELDS | {"tls_key_type"}
         secret_fields = (
             "ovpn_content",
             "ca_cert",
@@ -281,6 +287,12 @@ class OrgIntegrationSerializer(serializers.ModelSerializer):
     # Present only for BUILD_ENV integrations. A write replaces the whole set of variables.
     build_env = BuildEnvVarSerializer(source="build_env_vars", many=True, required=False)
     dast_state = serializers.SerializerMethodField()
+    allowed_actions = serializers.SerializerMethodField(
+        help_text=(
+            "Write actions the caller may take on this integration; a platform-administered row has none "
+            "unless the caller is a platform administrator."
+        ),
+    )
 
     # VPN routing FK — nullable; not applicable to VPN or BUILD_ENV integrations
     vpn_integration = VpnLinkField(
@@ -307,6 +319,7 @@ class OrgIntegrationSerializer(serializers.ModelSerializer):
             "build_env",
             "vpn_integration",
             "dast_state",
+            "allowed_actions",
             "is_active",
             "created_by",
             "created",
@@ -316,6 +329,14 @@ class OrgIntegrationSerializer(serializers.ModelSerializer):
 
     def get_has_secret(self, obj) -> bool:
         return bool(obj.secret)
+
+    @cached_property
+    def _actor_actions(self) -> ResourceActions:
+        # Computed when the first row is represented, so a row this request just created is in scope.
+        return ResourceActions.org_integrations(self.context["request"].user)
+
+    def get_allowed_actions(self, obj) -> list[str]:
+        return self._actor_actions.for_resource(obj.pk)
 
     @extend_schema_field(DastIntegrationStateSerializer(allow_null=True))
     def get_dast_state(self, obj) -> dict | None:
@@ -344,6 +365,8 @@ class OrgIntegrationSerializer(serializers.ModelSerializer):
         itype = attrs.get("integration_type") or (
             self.instance.integration_type if self.instance is not None else None
         )
+        if self.instance is None:
+            require_manageable_integration_type(self.context["request"].user, itype)
         spec = _spec_for(itype)
         if spec.validate_attrs is not None:
             spec.validate_attrs(self, attrs)
@@ -634,16 +657,22 @@ class ProjectIntegrationOverrideSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "project", "integration_type"]
 
+    def get_fields(self):
+        fields = super().get_fields()
+        request, project = self.context.get("request"), self.context.get("project")
+        fields["org_integration"].queryset = (
+            queryset_for_action(resource=OrgIntegration, action=Action.ORG_MANAGE_READ, user=request.user)
+            .filter(organization_id=project.organization_id)
+            if request is not None and project is not None
+            else OrgIntegration.objects.none()
+        )
+        return fields
+
     def validate_org_integration(self, value):
-        project = self.context["project"]
-        if value is not None:
-            if value.organization_id != project.organization_id:
-                msg = "Integration belongs to a different organization."
-                raise serializers.ValidationError(msg)
-            integration_type = self.instance.integration_type if self.instance is not None else None
-            if integration_type and value.integration_type != integration_type:
-                msg = "Integration type must match the override type."
-                raise serializers.ValidationError(msg)
+        integration_type = self.instance.integration_type if self.instance is not None else None
+        if value is not None and integration_type and value.integration_type != integration_type:
+            msg = "Integration type must match the override type."
+            raise serializers.ValidationError(msg)
         return value
 
 
@@ -671,7 +700,7 @@ class OrgIntegrationListCreateAPI(AISTAPIView):
     def get(self, request, org_id: int):
         org = self.resolve(pk=org_id)
         qs = org.integrations.prefetch_related("build_env_vars")
-        return Response(OrgIntegrationSerializer(qs, many=True).data)
+        return Response(OrgIntegrationSerializer(qs, many=True, context={"request": request}).data)
 
     @extend_schema(
         tags=[AISTApiTag.INTEGRATIONS],
@@ -687,7 +716,10 @@ class OrgIntegrationListCreateAPI(AISTAPIView):
     )
     def post(self, request, org_id: int):
         org = self.resolve(pk=org_id)
-        serializer = OrgIntegrationSerializer(data=request.data, context={"organization": org})
+        serializer = OrgIntegrationSerializer(
+            data=request.data,
+            context={"request": request, "organization": org},
+        )
         serializer.is_valid(raise_exception=True)
         try:
             with transaction.atomic():
@@ -734,7 +766,7 @@ class OrgIntegrationDetailAPI(AISTAPIView):
         responses={200: OrgIntegrationSerializer},
     )
     def get(self, request, integration_id: int):
-        return Response(OrgIntegrationSerializer(self._get_integration(integration_id)).data)
+        return Response(OrgIntegrationSerializer(self._get_integration(integration_id), context={"request": request}).data)
 
     @extend_schema(
         tags=[AISTApiTag.INTEGRATIONS],
@@ -752,7 +784,7 @@ class OrgIntegrationDetailAPI(AISTAPIView):
             integration,
             data=request.data,
             partial=True,
-            context={"organization": integration.organization},
+            context={"request": request, "organization": integration.organization},
         )
         serializer.is_valid(raise_exception=True)
         try:
@@ -928,14 +960,23 @@ class ProjectIntegrationOverrideDetailAPI(AISTAPIView):
     DELETE /projects/<project_id>/integration-overrides/<integration_type>/
     """
 
-    # G-2: mutating a project's integration override is a project config change
-    # (Product_Edit / Maintainer+); reads stay Product_View.
+    # Changing a project's integration override is project configuration (Maintainer+); a
+    # platform-administered type also needs a platform administrator. Reads stay Product_View.
     authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-
-    _VALID_TYPES = {t.value for t in OrgIntegrationType if t != OrgIntegrationType.GOOGLE_AUTH}
 
     def _get_project(self, project_id: int):
         return self.resolve(pk=project_id)
+
+    @staticmethod
+    def _unknown_type_response(integration_type: str) -> Response | None:
+        """The 400 for a type no project may override, or None for one that may be."""
+        overridable = OrgIntegrationType.project_overridable()
+        if integration_type in overridable:
+            return None
+        return Response(
+            {"integration_type": f"Must be one of {sorted(t.value for t in overridable)}"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     @extend_schema(
         tags=[AISTApiTag.INTEGRATIONS],
@@ -948,24 +989,24 @@ class ProjectIntegrationOverrideDetailAPI(AISTAPIView):
         responses={200: ProjectIntegrationOverrideSerializer, 400: OpenApiResponse(description="Validation error")},
     )
     def put(self, request, project_id: int, integration_type: str):
-        if integration_type not in self._VALID_TYPES:
-            return Response(
-                {"integration_type": f"Must be one of {sorted(self._VALID_TYPES)}"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        if (refused := self._unknown_type_response(integration_type)) is not None:
+            return refused
+        require_overridable_integration_type(request.user, integration_type)
         project = self._get_project(project_id)
-        override, _ = ProjectIntegrationOverride.objects.get_or_create(
-            project=project,
-            integration_type=integration_type,
-        )
-        serializer = ProjectIntegrationOverrideSerializer(
-            override,
-            data=request.data,
-            partial=True,
-            context={"project": project},
-        )
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
+        # A refused body leaves no override row behind.
+        with transaction.atomic():
+            override, _ = ProjectIntegrationOverride.objects.get_or_create(
+                project=project,
+                integration_type=integration_type,
+            )
+            serializer = ProjectIntegrationOverrideSerializer(
+                override,
+                data=request.data,
+                partial=True,
+                context={"request": request, "project": project},
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
         return Response(ProjectIntegrationOverrideSerializer(override).data)
 
     @extend_schema(
@@ -975,9 +1016,12 @@ class ProjectIntegrationOverrideDetailAPI(AISTAPIView):
             OpenApiParameter("project_id", int, OpenApiParameter.PATH),
             OpenApiParameter("integration_type", str, OpenApiParameter.PATH),
         ],
-        responses={204: None},
+        responses={204: None, 400: OpenApiResponse(description="Not an overridable integration type")},
     )
     def delete(self, request, project_id: int, integration_type: str):
+        if (refused := self._unknown_type_response(integration_type)) is not None:
+            return refused
+        require_overridable_integration_type(request.user, integration_type)
         project = self._get_project(project_id)
         deleted, _ = ProjectIntegrationOverride.objects.filter(
             project=project,

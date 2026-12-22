@@ -25,6 +25,12 @@ role-based access control (RBAC) and resource attributes:
   roles include the lower AIST capabilities listed on this page.
 - Full organization access can be narrowed for one project without changing
   access to other projects. Restricted membership is an allow-list of projects.
+- Platform administrators decide which repositories are imported, which build
+  scripts build them, and which launches are configured; no organization role
+  reaches those operations. GitHub pull requests from an imported repository's
+  own branches and existing schedules also start builds. The repository's own
+  content, which its contributors author, runs in the build as trusted code
+  (see [security boundaries](threat-register.md)).
 - An AIST personal access token (PAT) is bound to one organization and can only
   reduce the permissions of its current owner.
 - Non-superuser DefectDojo global roles are rejected by a Django security check.
@@ -39,8 +45,9 @@ role-based access control (RBAC) and resource attributes:
 |---|---|---|
 | Human user with a session | Browser and interactive API use | Current organization/project role and object scope |
 | Human user with an AIST PAT | Automation against the AIST API | Same current user permissions, intersected with one token organization and `read_only` or `read_write` scope |
-| Superuser | Platform administration and recovery | Global bypass for AIST object querysets; an AIST PAT still narrows a superuser to its token organization |
-| Internal service principal | Pipeline and AI callbacks that are not tenant-user CRUD | `INTERNAL_SERVICE`: authenticated superuser via session or stock DRF token; AIST PATs are rejected |
+| Superuser (platform administrator) | Platform administration and recovery | Global bypass for AIST object querysets; an AIST PAT still narrows a superuser to its token organization |
+| Platform-administrator endpoint mode | Project lifecycle, build scripts, launching, repository import, and DAST operation | `PLATFORM_ADMIN`, or a resource policy with the platform-administrator audience: authenticated superuser via session or stock DRF token; every organization role and every AIST PAT is rejected. These endpoints are mounted only under `/aist-admin/api/v2/aist/` |
+| Internal service principal | Pipeline and AI callbacks that are not tenant-user CRUD | `INTERNAL_SERVICE`: the same superuser check as platform-administrator endpoints; AIST PATs are rejected |
 | `PUBLIC` endpoint mode | Login, self-scoped account/token operations, callbacks with their own validation, or non-tenant reference data | Does **not** mean every endpoint is anonymous; its explicit authentication and validation still apply |
 
 `aist-service` is the provisioned internal-service account. Internal-service
@@ -68,11 +75,11 @@ organization visible.
 | Edit finding fields, severity, status, notes, duplicate state, and bulk status | — | ✓ | ✓ | ✓ |
 | Close/reopen findings and approve risk acceptance | — | ✓ | ✓ | ✓ |
 | Create, update, or remove finding work-item links | — | ✓ | ✓ | ✓ |
-| Create project versions and import a report | — | — | ✓ | ✓ |
-| Start, stop, or delete pipelines; request or remove AI triage results | — | — | ✓ | ✓ |
-| Manage project scripts, SCM links, integration overrides, launch configurations, schedules, actions, and queue entries | — | — | ✓ | ✓ |
-| Create/import a project in an existing organization | — | — | ✓ | ✓ |
-| View membership/integration management data; manage members, integrations, and work-item providers | — | — | ✓ | ✓ |
+| Import a report into a project | — | — | ✓ | ✓ |
+| Delete a finished pipeline | — | — | ✓ | ✓ |
+| Edit project tags | — | — | ✓ | ✓ |
+| Manage project integration overrides, except for platform-administered integration types | — | — | ✓ | ✓ |
+| View membership/integration management data; manage members, work-item providers, and integrations other than platform-administered ones | — | — | ✓ | ✓ |
 | Assign Reader, Writer, or Maintainer membership/project roles | — | — | ✓ | ✓ |
 | Assign, edit, or remove an Owner role | — | — | — | ✓ |
 | Create a `read_only` AIST PAT for a visible organization | ✓ | ✓ | ✓ | ✓ |
@@ -87,7 +94,9 @@ Creating an organization requires platform administrator access. A personal
 access token is bound to a single existing organization, even for a superuser.
 
 The server returns `allowed_actions` for the account, each organization,
-each project, member and invitation. Global navigation uses the account actions.
+each project, member, invitation and organization integration. The account also
+lists the integration types it may create, and each project in the project list
+names the integration types the caller may override for it. Global navigation uses the account actions.
 Organization controls use the current organization’s actions. Finding and
 project controls use the selected project’s actions. A read-only token receives
 no mutation actions. Role names and icons describe the membership. They confer no authority in the browser.
@@ -111,17 +120,54 @@ The upstream `API_Importer` enum still exists for DefectDojo compatibility, but
 it is intentionally excluded from AIST's assignable roles and management UI. It
 must not be treated as an AIST role between Reader and Writer.
 
-DAST token accounting, work-queue reads and commands, and complete target bindings
-are administrative surfaces under `/aist-admin/`, restricted to superusers.
-Organization roles can select a prepared DAST target through the scoped launch-options
-API, which returns selection labels and the source-repository requirement, without
-provider schemas, binding parameters, or operator diagnostics. Integration settings,
-secrets and project integration overrides remain manageable by Maintainer and Owner.
+### Platform-administrator operations
+
+A project's build script, base image, source, and launch decide what code runs
+on a worker host, with that host's Docker trust (see
+[security boundaries](threat-register.md)). These operations therefore belong
+to platform administrators, not to any organization role:
+
+- creating and deleting projects, adding source versions, and importing
+  repositories from GitHub, GitLab, Gerrit, or Gitea;
+- editing build scripts and builder base images, and regenerating a script;
+- starting and stopping pipelines; managing launch configurations, their
+  actions, schedules, and the launch queue;
+- requesting AI triage for selected findings and removing an AI result;
+- importing, replacing, synchronizing, and disabling a DAST integration,
+  onboarding and binding DAST targets, and reading DAST token accounting and
+  work queues.
+
+Platform administrators perform them on the administrative pages under
+`/aist-admin/aist/` or through the platform-administrator API under
+`/aist-admin/api/v2/aist/`. An endpoint declares this audience in its
+authorization policy, and the base view then admits only a superuser
+authenticated by session or stock DRF token, before any object lookup. An
+organization Owner receives a denial even for a project of its own
+organization, and a PAT is refused even when its owner is a superuser.
+
+### Platform-administered integrations
+
+DAST and build environment integrations belong to an organization but are
+platform-administered. Maintainers and Owners see them in the organization's
+integration list, with an empty `allowed_actions`, and cannot create, change,
+validate, or delete them or override them for a project. A change to an
+existing one is answered as not found; creating one or overriding it for a
+project is refused. Every other integration type, including VPN, remains
+manageable by Maintainer and Owner, together with its secrets and project
+overrides.
+
+For a manual result import, organization roles select a prepared DAST target
+through the scoped launch-options API, which returns selection labels and the source-repository
+requirement, without provider schemas, binding parameters, or operator
+diagnostics.
 
 ## Named actions and underlying permissions
 
 Every AIST API class declares its authorization mode. Resource policies govern
-tenant operations. `INTERNAL_SERVICE` restricts service endpoints. `PUBLIC` also
+tenant operations; a policy with the platform-administrator audience still
+scopes objects through its actions but first admits platform administrators
+only. `PLATFORM_ADMIN` covers administrator endpoints with no tenant object,
+and `INTERNAL_SERVICE` restricts service endpoints. `PUBLIC` also
 covers authenticated operations such as organization creation, which requires
 an explicit administrator check. For resource policies, safe HTTP methods use
 the declared read action and mutating methods use the declared write action,
@@ -138,9 +184,9 @@ map is:
 | `ORG_MANAGE_READ` | `Product_Type_Manage_Members` | Maintainer | Membership and sensitive organization configuration reads |
 | `FINDING_EDIT` | `Finding_Edit` | Writer | Finding mutations and work-item-link mutations |
 | `RISK_ACCEPT` | `Risk_Acceptance` | Writer | Risk-acceptance approval |
-| `PROJECT_OPERATE` | `Product_Edit` | Maintainer | Pipeline execution, project configuration, versions, imports |
-| `PROJECT_CREATE` | `Product_Type_Add_Product` | Maintainer | SCM onboarding/project creation inside an existing organization |
-| `ORG_MANAGE` | `Product_Type_Manage_Members` | Maintainer | Members, integrations, work-item providers |
+| `PROJECT_OPERATE` | `Product_Edit` | Maintainer | Report import, pipeline deletion, project tags, project integration overrides; object scope of platform-administrator project endpoints |
+| `PROJECT_CREATE` | `Product_Type_Add_Product` | Maintainer | Object scope of platform-administrator repository import |
+| `ORG_MANAGE` | `Product_Type_Manage_Members` | Maintainer | Members, integrations other than platform-administered ones, work-item providers |
 | `PROJECT_OWNER_GRANT` | `Product_Member_Add_Owner` | Owner | Project Owner assignment, replacement and removal |
 | `OWNER_GRANT` | `Product_Type_Member_Add_Owner` | Owner | Organization Owner assignment |
 
@@ -232,7 +278,7 @@ one organization.
 | Read requests | Allowed when the owner's current role and object scope allow | Allowed when the owner's current role and object scope allow |
 | Mutating requests | Denied, except endpoints explicitly classified as non-mutating POST reads | Evaluated against the owner's current named-action permission and object scope |
 | Tenant reach | Exactly the token's organization | Exactly the token's organization |
-| Vendor `/aist-admin/` API | Rejected | Rejected |
+| Platform-administrator API and vendor API under `/aist-admin/` | Rejected | Rejected |
 | Internal-service endpoints | Rejected | Rejected |
 
 Token lifecycle and storage controls:
@@ -264,10 +310,15 @@ AND token read/write scope
 ## Enforcement points
 
 - [`aist/authz/policy.py`](../../aist/authz/policy.py) is the single named
-  action-to-permission and resource-to-queryset map.
+  action-to-permission and resource-to-queryset map, and declares which rows
+  of a tenant resource only a platform administrator may change.
 - [`aist/authz/base.py`](../../aist/authz/base.py) requires every concrete AIST
-  API class to declare `ResourcePolicy`, `PUBLIC`, or `INTERNAL_SERVICE` at
-  import time and supplies the tenant-scoped object resolver.
+  API class to declare `ResourcePolicy`, `PUBLIC`, `INTERNAL_SERVICE`, or
+  `PLATFORM_ADMIN` at import time, enforces the administrator check for
+  platform-administrator and internal-service declarations so that a subclass
+  cannot weaken it, and supplies the tenant-scoped object resolver.
+- [`aist/admin_api_urls.py`](../../aist/admin_api_urls.py) is the only mount
+  point for platform-administrator endpoints.
 - [`aist/queries.py`](../../aist/queries.py) computes effective organization,
   project, nested-object, group, superuser, and token scope.
 - [`aist/authz/vendor_filters.py`](../../aist/authz/vendor_filters.py) answers
@@ -298,9 +349,10 @@ This mapping explains design alignment; it is not evidence of certification.
 
 ## Current limitations
 
-- `INTERNAL_SERVICE` authorizes any authenticated superuser using a session or
-  stock DRF token. The deployment intends `aist-service`, but the authorization
-  barrier is not cryptographically bound to that service identity.
+- `INTERNAL_SERVICE` and platform-administrator endpoints authorize any
+  authenticated superuser using a session or stock DRF token. The deployment
+  intends `aist-service` for service calls, but the authorization barrier is not
+  cryptographically bound to that service identity.
 - AIST PATs are bearer tokens: they are not sender-constrained, do not carry an
   OAuth audience, and can be replayed if stolen until expiry, deletion, account
   disablement, or membership removal.

@@ -285,7 +285,7 @@ services:
     build:
       context: ./sast-combinator/vpn-sidecar
       dockerfile: Dockerfile
-    image: "aist-vpn-sidecar:v2"
+    image: "aist-vpn-sidecar:v3"
     # This service exists only to make `docker compose build` rebuild the VPN sidecar image.
     # The image is started on-demand by vpn_sidecar_context() in aist/utils/vpn.py — not by
     # docker compose up. The entrypoint is overridden, not the command: the image declares its

@@ -21,9 +21,11 @@ The schedule preview shows upcoming times in the server's configured timezone.
 Changing a schedule affects future ticks; it does not rewrite pipelines or
 launch requests that already exist.
 
-Creating or changing a schedule requires project-operate permission. Readers
-who can access the project can view the schedule and its resulting pipeline
-history.
+Creating, changing, previewing, and running schedules are
+[platform-administrator operations](../security/access-control-and-roles.md#platform-administrator-operations),
+performed on the launch dashboard of the administration area. Organization
+members who can access the project see the pipelines a schedule produces in
+the project's history.
 
 ## From a due tick to a pipeline
 

@@ -116,7 +116,7 @@ AIST_PROJECTS_BUILD_DIR = env("AIST_PROJECTS_BUILD_DIR", default="/tmp/aist/proj
 AIST_TRIAGE_OUTPUT_DIR = env("AIST_TRIAGE_OUTPUT_DIR", default="/tmp/aist/triage-output")  # noqa: F405,S108
 # Tagged, not :latest — the image is built only when absent, so a changed readiness contract needs
 # a new tag or an existing deployment keeps the old entrypoint.
-AIST_VPN_SIDECAR_IMAGE = env("AIST_VPN_SIDECAR_IMAGE", default="aist-vpn-sidecar:v2")  # noqa: F405
+AIST_VPN_SIDECAR_IMAGE = env("AIST_VPN_SIDECAR_IMAGE", default="aist-vpn-sidecar:v3")  # noqa: F405
 
 # Manual report import accepts every registered scan_type. Registered parsers validate
 # their report format, while this setting bounds the upload payload size.

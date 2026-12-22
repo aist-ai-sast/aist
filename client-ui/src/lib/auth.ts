@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { ApiError, fetchJson, fetchText } from "./api";
+import type { IntegrationType } from "./integrationTypes";
 import { getRoute } from "./routes";
 
 export type OrganizationAction = "org_manage" | "owner_grant" | "create_write_token";
@@ -22,6 +23,7 @@ export type UserProfile = {
   account_label?: string;
   allowed_actions?: ("org_manage" | AccountAction)[];
   organization_memberships?: OrganizationMembership[];
+  manageable_integration_types?: IntegrationType[];
 };
 
 export async function loginWithSession(username: string, password: string) {

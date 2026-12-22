@@ -120,6 +120,7 @@ export function ResourceRow({
   isPendingValidate,
   isPendingSynchronize,
   organizationId,
+  canManage,
   statusLabel,
   fingerprint,
   destructiveLabel = "Delete",
@@ -139,6 +140,8 @@ export function ResourceRow({
   isPendingValidate: boolean;
   isPendingSynchronize?: boolean;
   organizationId: number;
+  /** The server's decision for this row; without it the row follows the organization's org_manage. */
+  canManage?: boolean;
   statusLabel?: string;
   fingerprint?: string;
   destructiveLabel?: string;
@@ -177,7 +180,14 @@ export function ResourceRow({
           )}
         </div>
       </div>
-      <PermissionGate action="org_manage" organizationId={organizationId}>
+      <PermissionGate
+        action="org_manage"
+        organizationId={organizationId}
+        decision={canManage}
+        fallback={canManage === false && (
+          <span className="text-[11px] text-slate-500 sm:shrink-0">Managed by the platform administrator</span>
+        )}
+      >
       <div className="flex flex-wrap gap-1 sm:shrink-0">
         <button
           className="aist-icon-button border-night-400/60 bg-night-700/60 text-slate-300 text-[11px] px-2.5 py-1.5"

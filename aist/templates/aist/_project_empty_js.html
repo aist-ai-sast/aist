@@ -3,7 +3,7 @@ function initEmptyProject() {
     var emptyProjectModal = document.getElementById("emptyProjectModal");
     var emptyProjectForm = document.getElementById("empty-project-form");
     var emptyProjectErrorBox = document.getElementById("empty-project-error");
-    var emptyProjectCreateUrl = "{% url 'aist_api:project_list' %}";
+    var emptyProjectCreateUrl = "{% url 'aist_admin_api:project_create' %}";
     if (emptyProjectOpenBtn && emptyProjectModal) {
         emptyProjectOpenBtn.addEventListener("click", function () {
             if (emptyProjectErrorBox) {

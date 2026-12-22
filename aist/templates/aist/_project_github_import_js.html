@@ -10,9 +10,9 @@ function initGithubImport() {
     var githubReposContainer = document.getElementById("github-repos-container");
     var githubReposTbody = document.getElementById("github-repos-tbody");
     var githubSelectAll = document.getElementById("github-select-all");
-    var githubConnectStartUrl = "{% url 'aist_api:github_import_connect_start' %}";
-    var githubReposUrl = "{% url 'aist_api:github_import_repositories' %}";
-    var githubImportExecuteUrl = "{% url 'aist_api:github_import_execute' %}";
+    var githubConnectStartUrl = "{% url 'aist_admin_api:github_import_connect_start' %}";
+    var githubReposUrl = "{% url 'aist_admin_api:github_import_repositories' %}";
+    var githubImportExecuteUrl = "{% url 'aist_admin_api:github_import_execute' %}";
     var picker = createImportPicker(githubReposTbody, githubReposContainer, githubSelectAll, githubImportBtn, "github-repo-checkbox", null);
     var generation = 0;
     var listedOrg = "";

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import socket
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -72,3 +73,10 @@ def public_finding_url(finding_id: int) -> str:
 
 def build_callback_url(pipeline_id: str) -> str:
     return public_url(reverse("aist_api:pipeline_callback", kwargs={"pipeline_id": str(pipeline_id)}))
+
+
+def url_template(url: str, *placeholders: str) -> str:
+    """``url``, reversed with 0 for each integer parameter, with those parameters written as ``placeholders`` in path order."""
+    for placeholder in placeholders:
+        url = re.sub(r"/0(/|$)", lambda match, value=placeholder: f"/{value}{match.group(1)}", url, count=1)
+    return url

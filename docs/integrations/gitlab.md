@@ -18,7 +18,9 @@ and is used for repository discovery, metadata, source access, and HTTPS clone.
 To import source:
 
 1. Validate the GitLab integration.
-2. On the Projects page, select **Import from GitLab**.
+2. On the administrative AIST projects page, select **Import from GitLab**.
+   Repository import is a
+   [platform-administrator operation](../security/access-control-and-roles.md#platform-administrator-operations).
 3. Choose the organization and list its accessible GitLab projects.
 4. Select the projects to import.
 

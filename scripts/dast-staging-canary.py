@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 API_PREFIX = "/api/v2/aist"
+# DAST onboarding, launching, the launch queue and stopping are platform-administrator API.
+ADMIN_API_PREFIX = "/aist-admin/api/v2/aist"
 TERMINAL_PIPELINE_STATES = {"FINISHED", "FINISHED_WITH_WARNINGS"}
 TERMINAL_REQUEST_STATES = {"FAILED", "EXPIRED", "SUPERSEDED", "CANCELLED"}
 ALLOWED_OUTCOMES = {"SUCCESS_CLEAN", "SUCCESS_WITH_FINDINGS", "CANCELLED"}
@@ -35,20 +37,23 @@ class AistClient:
         if not token or token != token.strip():
             raise CanaryError("AIST_CANARY_TOKEN must be non-empty with no surrounding whitespace.")
         self.api_root = f"{base_url.rstrip('/')}{API_PREFIX}"
+        self.admin_root = f"{base_url.rstrip('/')}{ADMIN_API_PREFIX}"
         self.timeout = timeout
+        # A platform administrator's API token: the administrator API refuses personal access tokens.
         self._headers = {
             "Accept": "application/json",
-            "Authorization": f"Bearer {token}",
+            "Authorization": f"Token {token}",
             "Content-Type": "application/json",
         }
         self._ssl_context = ssl.create_default_context()
 
-    def request(self, method: str, path: str, payload: dict | None = None) -> Any:
+    def request(self, method: str, path: str, payload: dict | None = None, *, admin: bool = False) -> Any:
         body = None
         if payload is not None:
             body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        root = self.admin_root if admin else self.api_root
         request = urllib.request.Request(
-            f"{self.api_root}/{path.lstrip('/')}",
+            f"{root}/{path.lstrip('/')}",
             data=body,
             headers=self._headers,
             method=method,
@@ -116,6 +121,7 @@ def onboard(client: AistClient, args) -> dict:
             "vpn_integration_id": args.vpn_integration_id,
             "bundle": bundle,
         },
+        admin=True,
     )
     integration_id = imported.get("id") if isinstance(imported, dict) else None
     if not isinstance(integration_id, int):
@@ -135,9 +141,9 @@ def onboard(client: AistClient, args) -> dict:
     if validation_result.get("state") != "READY" or validation_result.get("valid") is not True:
         raise CanaryError("DAST integration validation did not reach READY.")
 
-    client.request("POST", f"dast-integrations/{integration_id}/sync-capabilities/")
+    client.request("POST", f"dast-integrations/{integration_id}/sync-capabilities/", admin=True)
     integration = _poll(
-        lambda: client.request("GET", f"dast-integrations/{integration_id}/onboarding/"),
+        lambda: client.request("GET", f"dast-integrations/{integration_id}/onboarding/", admin=True),
         lambda value: bool((value.get("dast_state") or {}).get("capabilities_synced_at"))
         or bool((value.get("dast_state") or {}).get("sync_error_code")),
         timeout=args.timeout,
@@ -147,7 +153,7 @@ def onboard(client: AistClient, args) -> dict:
     state = integration.get("dast_state") or {}
     if state.get("sync_error_code"):
         raise CanaryError("DAST capability synchronization failed.")
-    targets = client.request("GET", f"organizations/{args.organization_id}/dast-targets/")
+    targets = client.request("GET", f"organizations/{args.organization_id}/dast-targets/", admin=True)
     if not isinstance(targets, list) or not targets:
         raise CanaryError("DAST capability catalog is empty.")
     return {
@@ -193,7 +199,7 @@ def _load_run_manifest(path: Path) -> dict:
 
 
 def _queue_item(client: AistClient, request_id: int) -> dict:
-    item = client.request("GET", f"launch-requests/{request_id}/")
+    item = client.request("GET", f"launch-requests/{request_id}/", admin=True)
     if not isinstance(item, dict) or item.get("id") != request_id:
         raise CanaryError("Launch request response is invalid.")
     return item
@@ -204,6 +210,7 @@ def _run_case(client: AistClient, project_id: int, case: dict, args) -> dict:
         "POST",
         f"projects/{project_id}/launch-configs/{case['launch_config_id']}/start/",
         {"project_version_id": case["project_version_id"]},
+        admin=True,
     )
     request_id = started.get("id") if isinstance(started, dict) else None
     if not isinstance(request_id, int):
@@ -227,7 +234,7 @@ def _run_case(client: AistClient, project_id: int, case: dict, args) -> dict:
             interval=args.poll_interval,
             label=f"running pipeline for {case['name']}",
         )
-        client.request("POST", f"pipelines/{pipeline_id}/stop/")
+        client.request("POST", f"pipelines/{pipeline_id}/stop/", admin=True)
     pipeline = _poll(
         lambda: client.request("GET", f"pipelines/{pipeline_id}"),
         lambda value: value.get("status") in TERMINAL_PIPELINE_STATES,

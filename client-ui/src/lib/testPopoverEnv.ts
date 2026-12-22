@@ -1,11 +1,21 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, vi } from "vitest";
 
-/** Opens the SelectField ``select`` once it is enabled and picks the option named ``option``. */
-export async function chooseSelectOption(select: HTMLElement, option: string) {
+async function openSelect(select: HTMLElement) {
   await waitFor(() => expect(select).toBeEnabled());
   fireEvent.click(select);
+}
+
+/** Opens the SelectField ``select`` once it is enabled and picks the option named ``option``. */
+export async function chooseSelectOption(select: HTMLElement, option: string) {
+  await openSelect(select);
   fireEvent.click(await screen.findByRole("option", { name: option }));
+}
+
+/** Opens the SelectField ``select`` once it is enabled and returns the names of the options it offers. */
+export async function listSelectOptions(select: HTMLElement): Promise<string[]> {
+  await openSelect(select);
+  return (await screen.findAllByRole("option")).map((option) => option.textContent?.trim() ?? "");
 }
 
 /**

@@ -89,6 +89,9 @@ class ExampleAPI(AISTAPIView):
   explicit documented justification.
 - `PUBLIC` and `INTERNAL_SERVICE` are explicit exceptional policies, not substitutes
   for tenant scoping.
+- Building, launching and repository import are platform-administrator operations: declare
+  `ResourcePolicy(..., audience=Audience.PLATFORM_ADMIN)` (or the `PLATFORM_ADMIN` marker for an
+  endpoint without a resource) and mount the view only in `aist/admin_api_urls.py`.
 
 **Security checklist — verify before finalizing any change:**
 

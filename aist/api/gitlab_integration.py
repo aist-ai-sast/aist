@@ -1,25 +1,20 @@
 from __future__ import annotations
 
-from django.db import transaction
-from dojo.models import DojoMeta, Product
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 
 from aist.api.schema import AISTApiTag
-from aist.authz import Action, AISTAPIView, ResourcePolicy
-from aist.models import (
-    AISTProject,
-    Organization,
-    OrgIntegration,
-    OrgIntegrationType,
-    RepositoryInfo,
-    ScmGitlabBinding,
-    ScmType,
+from aist.authz import Action, AISTAPIView, Audience, ResourcePolicy
+from aist.models import Organization, OrgIntegrationType, ScmGitlabBinding, ScmType
+from aist.scm_import import (
+    ScmBindingCredentials,
+    ScmImportRequest,
+    analyzer_languages,
+    fetch_scm_import_source,
+    import_scm_project,
 )
-from aist.scm_import import queue_import_auto_analyze, seed_imported_project
 from aist.tasks.integrations import fetch_gitlab_project_info
-from aist.utils.pipeline_imports import _load_analyzers_config  # same helper as GH flow uses
 
 
 class OptionalIntField(serializers.IntegerField):
@@ -49,9 +44,18 @@ class ImportProjectFromGitlabAPI(AISTAPIView):
     """
     Create Product + RepositoryInfo(GITLAB) + ScmGitlabBinding + AISTProject
     from a GitLab project id.
+
+    GitLab-specific concerns only (request shape, metadata fetch via the GitLab
+    Celery task); the generic creation workflow shared by every SCM provider
+    lives in ``aist.scm_import.import_scm_project``.
     """
 
-    authz = ResourcePolicy(resource=Organization, read=Action.PROJECT_CREATE, write=Action.PROJECT_CREATE)
+    authz = ResourcePolicy(
+        resource=Organization,
+        read=Action.PROJECT_CREATE,
+        write=Action.PROJECT_CREATE,
+        audience=Audience.PLATFORM_ADMIN,
+    )
 
     @extend_schema(
         request=ImportGitlabRequestSerializer,
@@ -63,114 +67,35 @@ class ImportProjectFromGitlabAPI(AISTAPIView):
     def post(self, request, *args, **kwargs):
         serializer = ImportGitlabRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        project_id = serializer.validated_data["project_id"]
-
-        organization_id = serializer.validated_data.get("organization_id")
-        organization = self.resolve(pk=organization_id)
-
-        integration = (
-            OrgIntegration.objects.filter(
-                organization=organization,
-                integration_type=OrgIntegrationType.GITLAB,
-                is_active=True,
-            )
-            .order_by("pk")
-            .first()
+        organization = self.resolve(pk=serializer.validated_data.get("organization_id"))
+        source = fetch_scm_import_source(
+            organization=organization,
+            integration_type=OrgIntegrationType.GITLAB,
+            fetch_task=fetch_gitlab_project_info,
+            reference=serializer.validated_data["project_id"],
         )
-        if not integration:
-            return Response(
-                {"detail": "No active GitLab integration found for this organization."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        # Fetch project metadata via Celery worker (has Docker socket for VPN sidecar).
-        try:
-            proj_data = fetch_gitlab_project_info.delay(integration.pk, project_id).get(timeout=60)
-        except Exception:
-            return Response({"detail": "GitLab fetch timed out or failed."}, status=status.HTTP_502_BAD_GATEWAY)
-
-        if not proj_data.get("ok"):
-            if proj_data.get("response_code") == 404:
-                return Response({"detail": "GitLab project not found"}, status=status.HTTP_404_NOT_FOUND)
-            return Response({"detail": proj_data.get("error", "GitLab API error")}, status=status.HTTP_502_BAD_GATEWAY)
-
-        # path_with_namespace like "group/subgroup/name"
-        path_with_ns = proj_data["path_with_namespace"]
-        if "/" not in path_with_ns:
-            return Response({"detail": "Unexpected path_with_namespace"}, status=status.HTTP_400_BAD_REQUEST)
-
-        owner_ns, repo_name = path_with_ns.rsplit("/", 1)
-        description = proj_data["description"] or "Empty description. Admin, fix me"
-        inferred_base = proj_data["inferred_base"]
-        langs_raw = proj_data["langs_raw"]
-
-        cfg = _load_analyzers_config()
-        if not cfg:
-            return Response({"detail": "Analyzers config not loaded"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        langs = cfg.convert_languages(langs_raw)
-
-        product_type = organization.ensure_product_type()
-
-        # 3) Create Product in resolved Product Type
-        product, created_product = Product.objects.get_or_create(
-            name=path_with_ns,
-            defaults={"prod_type": product_type, "description": description},
-        )
-        if not created_product:
-            self.resolve(action=Action.PROJECT_OPERATE, resource=Product, pk=product.pk)
-            if product.prod_type_id != product_type.id:
-                msg = "Product already exists under another product type. Move it first or choose another organization."
-                return Response({"detail": msg}, status=status.HTTP_409_CONFLICT)
-
-        DojoMeta.objects.update_or_create(
-            product=product,
-            name="scm-type",
-            defaults={"value": "gitlab"},
-        )
-
-        # 4) Create/Update RepositoryInfo (GITLAB)
-        repo_info, _ = RepositoryInfo.objects.get_or_create(
-            type=ScmType.GITLAB,
-            repo_owner=owner_ns,
-            repo_name=repo_name,
-            defaults={"base_url": inferred_base},
-        )
-
-        binding, _ = ScmGitlabBinding.objects.get_or_create(scm=repo_info)
-
-        if binding.org_integration_id != integration.id:
-            binding.org_integration = integration
-            binding.save(update_fields=["org_integration"])
-
-        initial_version = None
-        with transaction.atomic():
-            aist_project, project_created = AISTProject.objects.get_or_create(
-                product=product,
-                defaults={
-                    "supported_languages": langs,
-                    "compilable": False,
-                    "profile": {},
-                    "repository": repo_info,
-                },
-            )
-            if project_created:
-                # VPN-aware: fetch_gitlab_project_info resolved default_branch through
-                # the scoped session above.
-                initial_version = seed_imported_project(aist_project, proj_data.get("default_branch") or "")
-            elif aist_project.organization_id and aist_project.organization_id != organization.id:
-                msg = "Project is already linked to another organization."
-                return Response({"detail": msg}, status=status.HTTP_409_CONFLICT)
-
-        if serializer.validated_data.get("auto_analyze") and aist_project.repository:
-            queue_import_auto_analyze(aist_project, initial_version)
+        aist_project, repo_full = import_scm_project(ScmImportRequest(
+            request_user=request.user,
+            organization=organization,
+            scm_type=ScmType.GITLAB,
+            binding_model=ScmGitlabBinding,
+            credentials=ScmBindingCredentials(org_integration=source.integration),
+            repo_owner=source.repo_owner,
+            repo_name=source.repo_name,
+            description=source.metadata.description,
+            inferred_base=source.metadata.inferred_base,
+            supported_languages=analyzer_languages(source.metadata.langs_raw),
+            auto_analyze=serializer.validated_data.get("auto_analyze", False),
+            default_branch=source.metadata.default_branch,
+        ))
 
         out = ImportGitlabResponseSerializer(
             {
-                "product_id": product.id,
-                "product_name": product.name,
+                "product_id": aist_project.product_id,
+                "product_name": aist_project.product.name,
                 "aist_project_id": aist_project.id,
-                "repository_id": repo_info.id,
-                "repo_full": f"{owner_ns}/{repo_name}",
+                "repository_id": aist_project.repository_id,
+                "repo_full": repo_full,
             },
         )
         return Response(out.data, status=status.HTTP_201_CREATED)

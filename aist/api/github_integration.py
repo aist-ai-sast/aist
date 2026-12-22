@@ -10,29 +10,32 @@ from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.core import signing
 from django.core.cache import cache
-from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from django_github_app.models import Installation
-from dojo.models import DojoMeta, Product
 from drf_spectacular.utils import OpenApiResponse, extend_schema
-from rest_framework import serializers, status
+from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from aist.api.schema import AISTApiTag
-from aist.authz import PUBLIC, Action, AISTAPIView, ResourcePolicy, queryset_for_action
+from aist.authz import PLATFORM_ADMIN, Action, AISTAPIView, Audience, ResourcePolicy, queryset_for_action
 from aist.authz.permissions import require_administrator
+from aist.integrations.scm import repository_server_url
 from aist.models import (
     AISTProject,
     Organization,
-    RepositoryInfo,
     ScmGithubBinding,
     ScmType,
 )
-from aist.scm_import import queue_import_auto_analyze, seed_imported_project
-from aist.utils.pipeline_imports import _load_analyzers_config
+from aist.scm_import import (
+    ScmBindingCredentials,
+    ScmImportConflictError,
+    ScmImportRequest,
+    analyzer_languages,
+    import_scm_project,
+)
 
 STATE_SALT = "aist.github.connect"
 STATE_MAX_AGE_SECONDS = 600
@@ -42,39 +45,36 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class GithubConnectState:
-    flow: str
+
+    """The signed state of one administrator's "connect GitHub, then import into this organization" round trip."""
+
     user_id: int
     nonce: str
     organization_id: int | None = None
-    project_id: int | None = None
 
     def to_payload(self) -> dict[str, str | int | None]:
         return {
-            "flow": self.flow,
             "user_id": self.user_id,
             "nonce": self.nonce,
             "organization_id": self.organization_id,
-            "project_id": self.project_id,
         }
 
     @classmethod
     def from_payload(cls, payload: dict[str, object]) -> GithubConnectState:
         return cls(
-            flow=str(payload.get("flow") or ""),
             user_id=int(payload.get("user_id") or 0),
             nonce=str(payload.get("nonce") or ""),
             organization_id=_coerce_optional_int(payload.get("organization_id")),
-            project_id=_coerce_optional_int(payload.get("project_id")),
         )
 
 
-class OrganizationOutSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
-    name = serializers.CharField()
-
-
-class GithubImportOptionsResponseSerializer(serializers.Serializer):
-    organizations = OrganizationOutSerializer(many=True)
+# Importing a repository creates a project whose source the platform builds: platform administrators only.
+_PLATFORM_IMPORT_POLICY = ResourcePolicy(
+    resource=Organization,
+    read=Action.PROJECT_CREATE,
+    write=Action.PROJECT_CREATE,
+    audience=Audience.PLATFORM_ADMIN,
+)
 
 
 class GithubConnectStartImportSerializer(serializers.Serializer):
@@ -131,45 +131,8 @@ class GithubImportExecuteResponseSerializer(serializers.Serializer):
     failed = GithubImportResultItemSerializer(many=True)
 
 
-class GithubProjectStatusResponseSerializer(serializers.Serializer):
-    connected = serializers.BooleanField()
-    installation_id = serializers.IntegerField(allow_null=True)
-    repository = serializers.DictField(allow_null=True)
-
-
-class GithubProjectRepositoriesQuerySerializer(serializers.Serializer):
-    installation_id = serializers.IntegerField(required=False, min_value=1)
-
-
-class GithubProjectLinkRepositorySerializer(serializers.Serializer):
-    installation_id = serializers.IntegerField(min_value=1)
-    repository_full_name = serializers.RegexField(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-
-
-class GithubProjectLinkRepositoryResponseSerializer(serializers.Serializer):
-    ok = serializers.BooleanField()
-    repository_id = serializers.IntegerField()
-    repository_full_name = serializers.CharField()
-
-
-class GithubImportOptionsAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=Organization, read=Action.PROJECT_CREATE, write=Action.PROJECT_CREATE)
-
-    @extend_schema(
-        tags=[AISTApiTag.GITHUB.value],
-        responses={200: GithubImportOptionsResponseSerializer},
-        summary="GitHub import options",
-    )
-    def get(self, request, *args, **kwargs):
-        organizations = self.authorized_queryset().order_by("name")
-        serializer = GithubImportOptionsResponseSerializer(
-            {"organizations": [{"id": org.id, "name": org.name} for org in organizations]},
-        )
-        return Response(serializer.data)
-
-
 class GithubImportConnectStartAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=Organization, read=Action.PROJECT_CREATE, write=Action.PROJECT_CREATE)
+    authz = _PLATFORM_IMPORT_POLICY
 
     @extend_schema(
         tags=[AISTApiTag.GITHUB.value],
@@ -184,7 +147,6 @@ class GithubImportConnectStartAPI(AISTAPIView):
         org = self.resolve(id=serializer.validated_data["organization_id"])
         state = _create_state(
             GithubConnectState(
-                flow="import",
                 user_id=request.user.id,
                 nonce=_create_nonce(request),
                 organization_id=org.id,
@@ -195,8 +157,8 @@ class GithubImportConnectStartAPI(AISTAPIView):
 
 
 class GithubConnectCallbackAPI(AISTAPIView):
-    # import action; scopes org/project internally via getters
-    authz = PUBLIC
+    # GitHub redirects the administrator who started the import back here (the App's Setup URL).
+    authz = PLATFORM_ADMIN
 
     @extend_schema(
         tags=[AISTApiTag.GITHUB.value],
@@ -216,35 +178,17 @@ class GithubConnectCallbackAPI(AISTAPIView):
         installation_id = serializer.validated_data["installation_id"]
         _ensure_installation_exists(installation_id)
 
-        if state.flow == "import":
-            if state.organization_id is None:
-                raise serializers.ValidationError({"state": "organization_id is required in import flow."})
-            _get_organization_for_import_or_403(request.user, state.organization_id)
-            cache.set(_import_installation_cache_key(request.user.id, state.organization_id), installation_id, timeout=1800)
-            target = reverse("aist:aist_project_list")
-            query = f"organization_id={state.organization_id}&github_installation_id={installation_id}"
-            return redirect(f"{target}?{query}")
-
-        if state.flow == "project_link":
-            if state.project_id is None:
-                raise serializers.ValidationError({"state": "project_id is required in project_link flow."})
-            project = get_object_or_404(
-                queryset_for_action(
-                    resource=AISTProject,
-                    action=Action.PROJECT_OPERATE,
-                    user=request.user,
-                ),
-                id=state.project_id,
-            )
-            cache.set(_project_installation_cache_key(request.user.id, project.id), installation_id, timeout=1800)
-            target = reverse("aist:aist_project_update", kwargs={"project_id": project.id})
-            return redirect(f"{target}?github_installation_id={installation_id}")
-
-        raise serializers.ValidationError({"state": "Unsupported flow."})
+        if state.organization_id is None:
+            raise serializers.ValidationError({"state": "organization_id is required."})
+        _get_organization_for_import_or_403(request.user, state.organization_id)
+        cache.set(_import_installation_cache_key(request.user.id, state.organization_id), installation_id, timeout=1800)
+        target = reverse("aist:aist_project_list")
+        query = f"organization_id={state.organization_id}&github_installation_id={installation_id}"
+        return redirect(f"{target}?{query}")
 
 
 class GithubImportRepositoriesAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=Organization, read=Action.PROJECT_CREATE, write=Action.PROJECT_CREATE)
+    authz = _PLATFORM_IMPORT_POLICY
 
     @extend_schema(
         tags=[AISTApiTag.GITHUB.value],
@@ -274,7 +218,7 @@ class GithubImportRepositoriesAPI(AISTAPIView):
 
 
 class GithubImportExecuteAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=Organization, read=Action.PROJECT_CREATE, write=Action.PROJECT_CREATE)
+    authz = _PLATFORM_IMPORT_POLICY
 
     @extend_schema(
         tags=[AISTApiTag.GITHUB.value],
@@ -302,13 +246,14 @@ class GithubImportExecuteAPI(AISTAPIView):
                 continue
             try:
                 aist_project = _import_github_repository(
+                    request_user=request.user,
                     installation_id=installation_id,
                     organization=org,
                     repo_full=repo_full,
                     auto_analyze=auto_analyze,
                 )
-            except _ImportConflictError as exc:
-                result["skipped"].append({"repo": repo_full, "reason": str(exc)})
+            except ScmImportConflictError as exc:
+                result["skipped"].append({"repo": repo_full, "reason": str(exc.detail)})
                 continue
             except Exception as exc:
                 logger.exception("GitHub import failed for repository %s", repo_full)
@@ -319,167 +264,6 @@ class GithubImportExecuteAPI(AISTAPIView):
         return Response(GithubImportExecuteResponseSerializer(result).data)
 
 
-class GithubProjectStatusAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-
-    @extend_schema(
-        tags=[AISTApiTag.GITHUB.value],
-        responses={200: GithubProjectStatusResponseSerializer},
-        summary="GitHub status for AIST project",
-    )
-    def get(self, request, project_id: int, *args, **kwargs):
-        project = self.resolve(id=project_id)
-        repo = project.repository
-        if not repo or repo.type != ScmType.GITHUB:
-            return Response(
-                GithubProjectStatusResponseSerializer(
-                    {"connected": False, "installation_id": None, "repository": None},
-                ).data,
-            )
-
-        binding = ScmGithubBinding.objects.filter(scm=repo).first()
-        return Response(
-            GithubProjectStatusResponseSerializer(
-                {
-                    "connected": bool(binding and binding.installation_id),
-                    "installation_id": binding.installation_id if binding else None,
-                    "repository": {"full_name": repo.repo_full},
-                },
-            ).data,
-        )
-
-
-class GithubProjectConnectStartAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-
-    @extend_schema(
-        tags=[AISTApiTag.GITHUB.value],
-        request=None,
-        responses={200: GithubConnectStartResponseSerializer},
-        summary="Start GitHub connect for existing project",
-    )
-    def post(self, request, project_id: int, *args, **kwargs):
-        project = self.resolve(id=project_id)
-
-        state = _create_state(
-            GithubConnectState(
-                flow="project_link",
-                user_id=request.user.id,
-                nonce=_create_nonce(request),
-                project_id=project.id,
-            ),
-        )
-        response = GithubConnectStartResponseSerializer({"redirect_url": _build_install_redirect_url(state)})
-        return Response(response.data)
-
-
-class GithubProjectRepositoriesAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-
-    @extend_schema(
-        tags=[AISTApiTag.GITHUB.value],
-        parameters=[GithubProjectRepositoriesQuerySerializer],
-        responses={200: GithubRepositoriesResponseSerializer},
-        summary="List GitHub repositories for existing project",
-    )
-    def get(self, request, project_id: int, *args, **kwargs):
-        project = self.resolve(id=project_id)
-
-        serializer = GithubProjectRepositoriesQuerySerializer(data=request.query_params)
-        serializer.is_valid(raise_exception=True)
-        installation_id = serializer.validated_data.get("installation_id")
-        if installation_id is None:
-            installation_id = cache.get(_project_installation_cache_key(request.user.id, project.id))
-
-        if installation_id is None and project.repository and project.repository.type == ScmType.GITHUB:
-            binding = ScmGithubBinding.objects.filter(scm=project.repository).first()
-            installation_id = binding.installation_id if binding else None
-
-        if not installation_id:
-            raise serializers.ValidationError({"installation_id": "GitHub installation is not connected."})
-
-        repos = _list_installation_repositories(int(installation_id))
-        response = GithubRepositoriesResponseSerializer(
-            {
-                "installation_id": int(installation_id),
-                "repositories": repos,
-            },
-        )
-        return Response(response.data)
-
-
-class GithubProjectLinkRepositoryAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-
-    @extend_schema(
-        tags=[AISTApiTag.GITHUB.value],
-        request=GithubProjectLinkRepositorySerializer,
-        responses={200: GithubProjectLinkRepositoryResponseSerializer},
-        summary="Link GitHub repository to existing AIST project",
-    )
-    def post(self, request, project_id: int, *args, **kwargs):
-        project = self.resolve(id=project_id)
-
-        serializer = GithubProjectLinkRepositorySerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        installation_id = serializer.validated_data["installation_id"]
-        repo_full = serializer.validated_data["repository_full_name"]
-
-        allowed_repos = {repo["full_name"] for repo in _list_installation_repositories(installation_id)}
-        if repo_full not in allowed_repos:
-            raise serializers.ValidationError({"repository_full_name": "Repository is not available for this installation."})
-
-        owner, name = repo_full.split("/", 1)
-        repo_info, _ = RepositoryInfo.objects.get_or_create(
-            type=ScmType.GITHUB,
-            repo_owner=owner,
-            repo_name=name,
-            defaults={"base_url": "https://github.com"},
-        )
-
-        other_project = AISTProject.objects.filter(repository=repo_info).exclude(id=project.id).first()
-        if other_project is not None:
-            return Response(
-                {"detail": "Repository is already linked to another AIST project."},
-                status=status.HTTP_409_CONFLICT,
-            )
-
-        binding, _ = ScmGithubBinding.objects.get_or_create(scm=repo_info)
-        if binding.installation_id != installation_id:
-            binding.installation_id = installation_id
-            binding.save(update_fields=["installation_id"])
-
-        if project.repository_id != repo_info.id:
-            project.repository = repo_info
-            project.save(update_fields=["repository"])
-
-        details, languages = _fetch_repository_details(installation_id, repo_full)
-        cfg = _load_analyzers_config()
-        if cfg:
-            project.supported_languages = cfg.convert_languages(languages or {})
-            project.save(update_fields=["supported_languages"])
-
-        if details.get("description"):
-            project.product.description = details["description"]
-            project.product.save(update_fields=["description"])
-        DojoMeta.objects.update_or_create(
-            product=project.product,
-            name="scm-type",
-            defaults={"value": "github"},
-        )
-
-        return Response(
-            GithubProjectLinkRepositoryResponseSerializer(
-                {
-                    "ok": True,
-                    "repository_id": repo_info.id,
-                    "repository_full_name": repo_info.repo_full,
-                },
-            ).data,
-        )
-
-
 def _coerce_optional_int(value: object) -> int | None:
     if value in {None, ""}:
         return None
@@ -488,10 +272,6 @@ def _coerce_optional_int(value: object) -> int | None:
 
 def _import_installation_cache_key(user_id: int, organization_id: int) -> str:
     return f"aist:github:import_installation:{user_id}:{organization_id}"
-
-
-def _project_installation_cache_key(user_id: int, project_id: int) -> str:
-    return f"aist:github:project_installation:{user_id}:{project_id}"
 
 
 def _create_nonce(request) -> str:
@@ -591,88 +371,30 @@ async def _afetch_repository_details(installation: Installation, repo_full: str)
     return details, languages
 
 
-class _ImportConflictError(Exception):
-    pass
-
-
 def _import_github_repository(
     *,
+    request_user,
     installation_id: int,
     organization: Organization,
     repo_full: str,
     auto_analyze: bool = False,
 ) -> AISTProject:
+    """Import one repository of a GitHub App installation through the shared SCM import workflow."""
     owner, name = repo_full.split("/", 1)
     details, languages = _fetch_repository_details(installation_id, repo_full)
-
-    cfg = _load_analyzers_config()
-    supported_languages = cfg.convert_languages(languages or {}) if cfg else []
-
     html_url = (details.get("html_url") or f"https://github.com/{repo_full}").rstrip("/")
-    base_url = html_url.split("/" + owner + "/")[0]
-    description = details.get("description") or "Empty description. Admin, fix me"
-
-    product_type = organization.ensure_product_type()
-    product, created_product = Product.objects.get_or_create(
-        name=repo_full,
-        defaults={"prod_type": product_type, "description": description},
-    )
-    if not created_product and product.prod_type_id != product_type.id:
-        reason = "product_exists_under_another_product_type"
-        raise _ImportConflictError(reason)
-
-    DojoMeta.objects.update_or_create(
-        product=product,
-        name="scm-type",
-        defaults={"value": "github"},
-    )
-
-    repo_info, _ = RepositoryInfo.objects.get_or_create(
-        type=ScmType.GITHUB,
+    aist_project, _ = import_scm_project(ScmImportRequest(
+        request_user=request_user,
+        organization=organization,
+        scm_type=ScmType.GITHUB,
+        binding_model=ScmGithubBinding,
+        credentials=ScmBindingCredentials(installation_id=installation_id),
         repo_owner=owner,
         repo_name=name,
-        defaults={"base_url": base_url},
-    )
-
-    other_project = AISTProject.objects.filter(repository=repo_info).exclude(product=product).first()
-    if other_project is not None:
-        reason = "repository_linked_to_another_project"
-        raise _ImportConflictError(reason)
-
-    binding, _ = ScmGithubBinding.objects.get_or_create(scm=repo_info)
-    if binding.installation_id != installation_id:
-        binding.installation_id = installation_id
-        binding.save(update_fields=["installation_id"])
-
-    with transaction.atomic():
-        aist_project, created_project = AISTProject.objects.get_or_create(
-            product=product,
-            defaults={
-                "supported_languages": supported_languages,
-                "compilable": False,
-                "profile": {},
-                "repository": repo_info,
-            },
-        )
-
-        if created_project:
-            # `details` already carries default_branch from the GitHub API fetch above.
-            initial_version = seed_imported_project(aist_project, details.get("default_branch") or "")
-            if auto_analyze:
-                queue_import_auto_analyze(aist_project, initial_version)
-        else:
-            if aist_project.organization_id and aist_project.organization_id != organization.id:
-                reason = "project_linked_to_another_organization"
-                raise _ImportConflictError(reason)
-
-            updates: list[str] = []
-            if aist_project.repository_id != repo_info.id:
-                aist_project.repository = repo_info
-                updates.append("repository")
-            if aist_project.supported_languages != supported_languages:
-                aist_project.supported_languages = supported_languages
-                updates.append("supported_languages")
-            if updates:
-                aist_project.save(update_fields=updates)
-
+        description=details.get("description") or "",
+        inferred_base=repository_server_url(html_url, repo_full, fallback="https://github.com"),
+        supported_languages=analyzer_languages(languages),
+        auto_analyze=auto_analyze,
+        default_branch=details.get("default_branch") or "",
+    ))
     return aist_project

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+from functools import cached_property
+
 from django.db import transaction
 from django.db.models import Q
-from django.shortcuts import get_object_or_404
 from dojo.models import Product, SLA_Configuration
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics, serializers, status
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from aist.api.project_scripts import (
@@ -15,8 +15,15 @@ from aist.api.project_scripts import (
     AISTProjectScriptSerializer,
 )
 from aist.api.schema import AISTApiTag
-from aist.authz import Action, AISTAPIView, AISTAuthzMixin, ResourcePolicy, queryset_for_action
-from aist.authz.permissions import IsInternalService
+from aist.authz import (
+    Action,
+    AISTAPIView,
+    AISTAuthzMixin,
+    Audience,
+    ResourcePolicy,
+    overridable_integration_types,
+    queryset_for_action,
+)
 from aist.authz.policy import ResourceActions
 from aist.integrations.claude import claude_auth_env
 from aist.integrations.resolver import resolve_integration
@@ -36,6 +43,14 @@ from aist.utils.pipeline_imports import _load_analyzers_config
 
 # Script content hard cap: 256 KB is more than enough for any real entrypoint script.
 _SCRIPT_MAX_BYTES = 256 * 1024
+
+# Project lifecycle and build configuration: what gets built and how it runs on the worker host.
+_PLATFORM_PROJECT_POLICY = ResourcePolicy(
+    resource=AISTProject,
+    read=Action.PRODUCT_READ,
+    write=Action.PROJECT_OPERATE,
+    audience=Audience.PLATFORM_ADMIN,
+)
 
 
 class ProjectProfileField(serializers.JSONField):
@@ -76,12 +91,29 @@ class AISTProjectSerializer(serializers.ModelSerializer):
 class AISTProjectListItemSerializer(AISTProjectSerializer):
     enable_full_risk_acceptance = serializers.BooleanField(source="product.enable_full_risk_acceptance", read_only=True)
     allowed_actions = serializers.SerializerMethodField()
+    overridable_integration_types = serializers.SerializerMethodField(
+        help_text="Integration types the caller may override on this project; empty without project_operate.",
+    )
 
     class Meta(AISTProjectSerializer.Meta):
-        fields = [*AISTProjectSerializer.Meta.fields, "allowed_actions", "enable_full_risk_acceptance"]
+        fields = [
+            *AISTProjectSerializer.Meta.fields,
+            "allowed_actions",
+            "enable_full_risk_acceptance",
+            "overridable_integration_types",
+        ]
 
     def get_allowed_actions(self, project) -> list[str]:
         return self.context["actions"].for_resource(project.pk)
+
+    @cached_property
+    def _caller_overridable_types(self) -> list[str]:
+        return sorted(overridable_integration_types(self.context["request"].user))
+
+    def get_overridable_integration_types(self, project) -> list[str]:
+        if Action.PROJECT_OPERATE.value not in self.get_allowed_actions(project):
+            return []
+        return self._caller_overridable_types
 
 
 def _validate_script_content(value: str) -> str:
@@ -179,12 +211,6 @@ class AISTProjectCreateResponseSerializer(serializers.Serializer):
     project = AISTProjectSerializer()
 
 
-class DefaultAnalyzersRequestSerializer(serializers.Serializer):
-    project = serializers.IntegerField(required=False)
-    time_class_level = serializers.CharField(required=False)
-    languages = serializers.ListField(child=serializers.CharField(), required=False)
-
-
 class ProjectUpdateRequestSerializer(serializers.Serializer):
     supported_languages = serializers.ListField(child=serializers.CharField(), required=False, default=list)
     compilable = serializers.BooleanField(required=False, default=False)
@@ -226,6 +252,13 @@ class AISTProjectListAPI(AISTAuthzMixin, generics.ListAPIView):
 
     def get_serializer_context(self):
         return {**super().get_serializer_context(), "actions": ResourceActions.projects(self.request.user)}
+
+
+class AISTProjectCreateAPI(AISTAPIView):
+
+    """Create an empty AIST project in an organization."""
+
+    authz = _PLATFORM_PROJECT_POLICY
 
     @extend_schema(
         operation_id="aist_projects_create",
@@ -286,10 +319,8 @@ class AISTProjectListAPI(AISTAuthzMixin, generics.ListAPIView):
         return Response({"ok": True, "project": out.data}, status=status.HTTP_201_CREATED)
 
 
-class AISTProjectDetailAPI(AISTAuthzMixin, generics.RetrieveDestroyAPIView):
-    serializer_class = AISTProjectSerializer
-    lookup_field = "id"
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+class AISTProjectDetailAPI(AISTAPIView):
+    authz = _PLATFORM_PROJECT_POLICY
 
     @extend_schema(
         responses={204: OpenApiResponse(description="AIST project deleted"), 404: OpenApiResponse(description="Not found")},
@@ -301,32 +332,6 @@ class AISTProjectDetailAPI(AISTAuthzMixin, generics.RetrieveDestroyAPIView):
         p = self.resolve(id=project_id)
         p.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
-
-    @extend_schema(
-        responses={404: OpenApiResponse(description="Not found")},
-        tags=[AISTApiTag.PROJECTS.value],
-        summary="Get AIST project",
-        description="Get the specified AISTProject by id.",
-    )
-    def get(self, request, project_id: int, *args, **kwargs) -> Response:
-        project = self.resolve(id=project_id)
-        serializer = AISTProjectSerializer(project)
-        return Response(serializer.data, status=status.HTTP_200_OK)
-
-    @extend_schema(
-        operation_id="aist_projects_update",
-        request=ProjectUpdateRequestSerializer,
-        responses={200: OpenApiResponse(description="Project updated")},
-        tags=[AISTApiTag.PROJECTS.value],
-    )
-    def post(self, request, project_id: int, *args, **kwargs) -> Response:
-        project = self.resolve(id=project_id)
-        serializer = ProjectUpdateRequestSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
-        payload, errors = update_project_from_payload(project=project, payload=serializer.validated_data)
-        if errors:
-            return Response({"ok": False, "errors": errors}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({"ok": True, "project": payload})
 
 
 class RegenerateAnalysisRequestSerializer(serializers.Serializer):
@@ -350,7 +355,7 @@ class AISTProjectRegenerateAnalysisAPI(AISTAPIView):
     the generated script is bound to exactly that version.
     """
 
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_PROJECT_POLICY
 
     @extend_schema(
         request=RegenerateAnalysisRequestSerializer,
@@ -416,7 +421,7 @@ class AISTProjectScriptListCreateAPI(AISTAPIView):
 
     """List script revisions or create a new revision for a project."""
 
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_PROJECT_POLICY
 
     @extend_schema(
         responses={200: AISTProjectScriptSerializer(many=True)},
@@ -456,9 +461,6 @@ class AISTProjectScriptListCreateAPI(AISTAPIView):
         set_active = serializer.validated_data["set_active"]
 
         if scope == ScriptUpdateScope.GLOBAL:
-            if not IsInternalService().has_permission(request, self):
-                msg = "Updating the shared default requires a platform superuser session or service credential."
-                raise PermissionDenied(msg)
             # Serialize shared-default edits to avoid lost updates.
             try:
                 with transaction.atomic():
@@ -497,37 +499,11 @@ class AISTProjectScriptListCreateAPI(AISTAPIView):
         return Response(AISTProjectScriptContentSerializer(script).data, status=response_status)
 
 
-class AISTProjectScriptDetailAPI(AISTAPIView):
-
-    """Retrieve a single script revision (with content)."""
-
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-
-    @extend_schema(
-        responses={
-            200: AISTProjectScriptContentSerializer,
-            404: OpenApiResponse(description="Not found"),
-        },
-        tags=[AISTApiTag.PROJECTS.value],
-        summary="Get script revision",
-        description="Returns the content of a specific script revision.",
-    )
-    def get(self, request, project_id: int, script_id: int) -> Response:
-        project = self.resolve(id=project_id)
-        script = get_object_or_404(
-            AISTProjectScript.objects.select_related("created_by").filter(
-                Q(project_id=None) | Q(project_id=project.id),
-            ),
-            pk=script_id,
-        )
-        return Response(AISTProjectScriptContentSerializer(script).data)
-
-
 class AISTProjectActiveScriptAPI(AISTAPIView):
 
     """Retrieve the active script content for a project (shared or project-specific)."""
 
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = _PLATFORM_PROJECT_POLICY
 
     @extend_schema(
         responses={
@@ -626,32 +602,3 @@ class AISTProjectMetaAPI(AISTAPIView):
     def get(self, request, project_id: int):
         project = self.resolve(id=project_id)
         return Response(project_meta_payload(project))
-
-
-class AISTDefaultAnalyzersAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTProject, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-
-    @extend_schema(
-        request=DefaultAnalyzersRequestSerializer,
-        responses={200: OpenApiResponse(description="Default analyzers")},
-        tags=[AISTApiTag.PROJECTS.value],
-    )
-    def post(self, request):
-        serializer = DefaultAnalyzersRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        project_id = serializer.validated_data.get("project")
-        time_class = serializer.validated_data.get("time_class_level")
-        langs = serializer.validated_data.get("languages", [])
-
-        project = self.authorized_queryset_for_request().filter(id=project_id).first()
-        if not project:
-            return Response({"detail": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
-
-        return Response(
-            default_analyzers_payload(
-                project=project,
-                project_id=str(project_id) if project_id is not None else None,
-                langs=langs,
-                time_class=time_class,
-            ),
-        )

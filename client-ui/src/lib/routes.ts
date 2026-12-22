@@ -68,7 +68,6 @@ type RouteMap = {
   org_member_project_grant_detail_url: string;
   me_tokens_url: string;
   me_token_detail_url: string;
-  admin_api_tokens_url: string;
   manageable_orgs_url: string;
   org_integrations_url: string;
   org_integration_detail_url: string;
@@ -77,9 +76,7 @@ type RouteMap = {
   org_integration_validate_status_url: string;
   dast_integration_import_url: string;
   dast_integration_onboarding_url: string;
-  dast_integration_rotate_token_url: string;
   project_dast_bindings_url: string;
-  project_launch_configs_url: string;
   project_integration_overrides_url: string;
   project_integration_override_detail_url: string;
 };

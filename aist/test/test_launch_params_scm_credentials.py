@@ -16,7 +16,6 @@ from django.urls import reverse
 from django.utils import timezone
 from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product, Product_Type, Product_Type_Member, Role, SLA_Configuration
-from rest_framework.test import APIClient
 
 from aist.execution.enqueue import LaunchPrincipal, enqueue_pipeline_launch
 from aist.forms import AISTLaunchConfigForm
@@ -35,6 +34,7 @@ from aist.models import (
 )
 from aist.pipeline_args import PipelineArguments
 from aist.tasks.launch_schedule import process_launch_schedules
+from aist.test.test_api import session_client
 
 GITLAB_PAT = "xglpat-launchparams1234567890".removeprefix("x")
 ROTATED_GITLAB_PAT = "xglpat-rotated0987654321".removeprefix("x")
@@ -97,15 +97,17 @@ class LaunchParamsScmCredentialBase(TestCase):
             user=self.maintainer,
             role=self.role_maintainer,
         )
-        self.client = APIClient()
-        self.client.force_authenticate(user=self.maintainer)
+        # Launch presets and the launch queue are platform-administrator API.
+        self.client = session_client(
+            get_user_model().objects.create_superuser("launch_params_admin", "launch_params_admin@example.com"),
+        )
 
     def _list_create_url(self):
-        return reverse("aist_api:project_launch_config_list_create", kwargs={"project_id": self.project.id})
+        return reverse("aist_admin_api:project_launch_config_list_create", kwargs={"project_id": self.project.id})
 
     def _detail_url(self, config_id: int):
         return reverse(
-            "aist_api:project_launch_config_detail",
+            "aist_admin_api:project_launch_config_detail",
             kwargs={"project_id": self.project.id, "config_id": config_id},
         )
 
@@ -204,7 +206,7 @@ class LaunchConfigParamsPersistenceTests(LaunchParamsScmCredentialBase):
 
 class LaunchConfigReaderExposureTests(LaunchParamsScmCredentialBase):
 
-    """A Reader in the org can list presets and launch requests; neither leaks the PAT."""
+    """Only a platform administrator lists presets and launch requests; neither listing leaks the PAT."""
 
     def setUp(self):
         super().setUp()
@@ -234,9 +236,17 @@ class LaunchConfigReaderExposureTests(LaunchParamsScmCredentialBase):
             principal=LaunchPrincipal.for_user(organization=self.organization, requester=self.maintainer),
             launch_config=self.config,
         )
-        self.client.force_authenticate(user=self.reader)
+        self.reader_session = session_client(self.reader)
 
-    def test_reader_launch_config_list_hides_the_credential(self):
+    def test_reader_lists_neither_presets_nor_launch_requests(self):
+        presets = self.reader_session.get(self._list_create_url())
+        requests = self.reader_session.get(reverse("aist_admin_api:pipeline_launch_request_list"))
+
+        self.assertEqual([presets.status_code, requests.status_code], [403, 403])
+        self.assert_no_credential(presets.content)
+        self.assert_no_credential(requests.content)
+
+    def test_launch_config_list_hides_the_credential(self):
         resp = self.client.get(self._list_create_url())
 
         self.assertEqual(resp.status_code, 200)
@@ -247,8 +257,8 @@ class LaunchConfigReaderExposureTests(LaunchParamsScmCredentialBase):
         self.assertIn("@gitlab.example.com", resp.data[0]["params"]["env"]["REPO_URL"])
         self.assertEqual(resp.data[0]["params"]["env"]["FOO"], "1")
 
-    def test_reader_launch_request_list_hides_the_credential(self):
-        resp = self.client.get(reverse("aist_api:pipeline_launch_request_list"))
+    def test_launch_request_list_hides_the_credential(self):
+        resp = self.client.get(reverse("aist_admin_api:pipeline_launch_request_list"))
 
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.data["results"])

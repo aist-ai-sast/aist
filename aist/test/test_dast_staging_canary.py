@@ -9,6 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from django.test import SimpleTestCase
+from django.urls import Resolver404, resolve
+
+from aist import admin_api_urls, api_urls
 
 SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "dast-staging-canary.py"
 SPEC = importlib.util.spec_from_file_location("dast_staging_canary", SCRIPT_PATH)
@@ -19,11 +22,25 @@ sys.modules[SPEC.name] = CANARY
 SPEC.loader.exec_module(CANARY)
 
 
+def _served_by_administrator_api(path: str) -> bool:
+    """Whether the AIST URLconfs serve ``path`` on the administrator API; a path neither serves is an error."""
+    for urlconf, administrator in ((admin_api_urls, True), (api_urls, False)):
+        try:
+            resolve("/" + path, urlconf=urlconf)
+        except Resolver404:
+            continue
+        return administrator
+    raise AssertionError(f"No AIST API serves {path}")
+
+
 class FakeCanaryClient:
     def __init__(self):
         self.calls = []
 
-    def request(self, method, path, payload=None):
+    def request(self, method, path, payload=None, *, admin=False):
+        expected_admin = _served_by_administrator_api(path)
+        if admin != expected_admin:
+            raise AssertionError(f"{method} {path} must use the {'administrator' if expected_admin else 'tenant'} API")
         self.calls.append((method, path, payload))
         if path.endswith("dast-integration/import/"):
             return {"id": 41, "secret": "must-not-be-recorded"}

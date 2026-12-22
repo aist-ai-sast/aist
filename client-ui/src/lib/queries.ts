@@ -23,6 +23,7 @@ import type {
 import { fetchJson, normalizeList } from "./api";
 import { type FindingsFilterUrlState, toFindingsApiFilters } from "./findingsFilterUrl";
 import { getRoute } from "./routes";
+import type { OrganizationAction } from "./auth";
 import type { IntegrationType } from "./integrationTypes";
 import { normalizeDastRunSummary, type DastRunSummaryApi } from "./dastRun";
 
@@ -86,6 +87,7 @@ type AistProjectApi = {
   organization_name?: string | null;
   allowed_actions: Project["allowedActions"];
   enable_full_risk_acceptance: boolean;
+  overridable_integration_types: Project["overridableIntegrationTypes"];
 };
 
 type ProductSummaryApi = {
@@ -387,6 +389,7 @@ export function useProjects() {
         organizationName: item.organization_name ?? null,
         allowedActions: item.allowed_actions,
         fullRiskAcceptance: item.enable_full_risk_acceptance,
+        overridableIntegrationTypes: item.overridable_integration_types,
       }));
     },
   });
@@ -1163,6 +1166,8 @@ export type OrgIntegration = {
   build_env?: BuildEnvVariableStatus[];
   vpn_integration?: number | null;
   is_active: boolean;
+  /** Write actions the server allows this account on this integration. */
+  allowed_actions: OrganizationAction[];
   created: string;
   updated: string;
   dast_state?: {

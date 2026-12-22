@@ -1,4 +1,9 @@
-"""DAST integration lifecycle endpoints: importing an onboarding bundle, replacing it, rotating the token, disabling."""
+"""
+DAST integration lifecycle endpoints: importing an onboarding bundle, replacing it, disabling.
+
+Platform administrators only: a DAST integration is platform-administered (``OrgIntegrationType.platform_administered``).
+Token rotation is a replacement bundle sent through the onboarding update.
+"""
 from __future__ import annotations
 
 from django.db import IntegrityError, transaction
@@ -12,12 +17,19 @@ from rest_framework.throttling import ScopedRateThrottle
 from aist.api.common import VpnLinkField
 from aist.api.org_integrations import OrgIntegrationSerializer
 from aist.api.schema import AISTApiTag
-from aist.authz import Action, AISTAPIView, ResourcePolicy
+from aist.authz import Action, AISTAPIView, Audience, ResourcePolicy
 from aist.execution.observability import AuditContext, audit_event
 from aist.integrations.dast_config import DastConfigError, DastOnboardingBundle
 from aist.integrations.dast_validation import schedule_dast_validation
 from aist.models import DastOnboardingBundleUse, Organization, OrgIntegration, OrgIntegrationType
 from aist.services.dast_integration_lifecycle import disable_dast_integration
+
+_PLATFORM_DAST_INTEGRATION_POLICY = ResourcePolicy(
+    resource=OrgIntegration,
+    read=Action.ORG_MANAGE_READ,
+    write=Action.ORG_MANAGE,
+    audience=Audience.PLATFORM_ADMIN,
+)
 
 
 class DastOnboardingBundleSerializer(serializers.Serializer):
@@ -92,7 +104,7 @@ class DastIntegrationOnboardingSerializer(serializers.Serializer):
             integration_type=OrgIntegrationType.DAST,
             config=bundle.config.to_snapshot(),
             secret=bundle.token,
-            created_by=self.context["requester"],
+            created_by=self.context["request"].user,
             is_active=True,
             **validated_data,
         )
@@ -120,32 +132,7 @@ class DastIntegrationOnboardingSerializer(serializers.Serializer):
         return instance
 
     def to_representation(self, instance):
-        return OrgIntegrationSerializer(instance).data
-
-
-class DastTokenRotationSerializer(serializers.Serializer):
-
-    token = serializers.CharField(
-        write_only=True,
-        trim_whitespace=False,
-        max_length=DastOnboardingBundle.MAX_TOKEN_BYTES,
-        style={"input_type": "password"},
-    )
-
-    def __repr__(self):
-        return f"{self.__class__.__name__}(token=<write-only>)"
-
-    def to_internal_value(self, data):
-        if not isinstance(data, dict) or set(data) != {"token"}:
-            msg = "A token rotation object with no unknown fields is required."
-            raise serializers.ValidationError({"non_field_errors": [msg]})
-        return super().to_internal_value(data)
-
-    def validate_token(self, value):
-        if not value or value != value.strip():
-            msg = "token must be non-empty and contain no surrounding whitespace."
-            raise serializers.ValidationError(msg)
-        return value
+        return OrgIntegrationSerializer(instance, context=self.context).data
 
 
 class OrganizationDastIntegrationImportAPI(AISTAPIView):
@@ -161,7 +148,12 @@ class OrganizationDastIntegrationImportAPI(AISTAPIView):
             return []
         return [ScopedRateThrottle()]
 
-    authz = ResourcePolicy(resource=Organization, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
+    authz = ResourcePolicy(
+        resource=Organization,
+        read=Action.ORG_MANAGE_READ,
+        write=Action.ORG_MANAGE,
+        audience=Audience.PLATFORM_ADMIN,
+    )
     serializer_class = DastIntegrationOnboardingSerializer
 
     @extend_schema(
@@ -178,7 +170,7 @@ class OrganizationDastIntegrationImportAPI(AISTAPIView):
         ).first()
         if integration is None:
             raise Http404
-        return Response(OrgIntegrationSerializer(integration).data)
+        return Response(OrgIntegrationSerializer(integration, context={"request": request}).data)
 
     @extend_schema(
         tags=[AISTApiTag.INTEGRATIONS],
@@ -196,7 +188,7 @@ class OrganizationDastIntegrationImportAPI(AISTAPIView):
         organization = self.resolve(pk=org_id)
         serializer = DastIntegrationOnboardingSerializer(
             data=request.data,
-            context={"organization": organization, "requester": request.user},
+            context={"request": request, "organization": organization},
         )
         serializer.is_valid(raise_exception=True)
         integrator_public_id = serializer.validated_data["bundle"]["integrator_public_id"]
@@ -248,7 +240,7 @@ class DastIntegrationOnboardingDetailAPI(AISTAPIView):
             return []
         return [ScopedRateThrottle()]
 
-    authz = ResourcePolicy(resource=OrgIntegration, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
+    authz = _PLATFORM_DAST_INTEGRATION_POLICY
     serializer_class = DastIntegrationOnboardingSerializer
 
     def _integration(self, integration_id: int):
@@ -263,7 +255,7 @@ class DastIntegrationOnboardingDetailAPI(AISTAPIView):
         responses={200: OrgIntegrationSerializer},
     )
     def get(self, request, integration_id: int):
-        return Response(OrgIntegrationSerializer(self._integration(integration_id)).data)
+        return Response(OrgIntegrationSerializer(self._integration(integration_id), context={"request": request}).data)
 
     @extend_schema(
         tags=[AISTApiTag.INTEGRATIONS],
@@ -277,7 +269,7 @@ class DastIntegrationOnboardingDetailAPI(AISTAPIView):
             integration,
             data=request.data,
             partial=True,
-            context={"organization": integration.organization, "requester": request.user},
+            context={"request": request, "organization": integration.organization},
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -294,7 +286,7 @@ class DastIntegrationOnboardingDetailAPI(AISTAPIView):
 
 class DastIntegrationDisableAPI(AISTAPIView):
 
-    authz = ResourcePolicy(resource=OrgIntegration, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
+    authz = _PLATFORM_DAST_INTEGRATION_POLICY
     serializer_class = OrgIntegrationSerializer
 
     @extend_schema(
@@ -317,43 +309,4 @@ class DastIntegrationDisableAPI(AISTAPIView):
                 actor_id=request.user.pk,
             ),
         )
-        return Response(OrgIntegrationSerializer(integration).data)
-
-
-class DastIntegrationTokenRotateAPI(AISTAPIView):
-
-    # Each write here can store a new DAST connection, and storing one schedules a probe of the
-    # tenant-supplied gateway URL. Bound how often one actor can drive that; reads stay free.
-    throttle_scope = "aist_dast_gateway_probe"
-
-    def get_throttles(self):
-        if self.request.method in SAFE_METHODS:
-            return []
-        return [ScopedRateThrottle()]
-
-    authz = ResourcePolicy(resource=OrgIntegration, read=Action.ORG_MANAGE_READ, write=Action.ORG_MANAGE)
-
-    @extend_schema(
-        tags=[AISTApiTag.INTEGRATIONS],
-        summary="Store a newly rotated DAST integrator token",
-        request=DastTokenRotationSerializer,
-        responses={200: OrgIntegrationSerializer, 400: OpenApiResponse(description="Invalid token")},
-    )
-    def post(self, request, integration_id: int):
-        integration = self.resolve(pk=integration_id)
-        if integration.integration_type != OrgIntegrationType.DAST:
-            raise Http404
-        serializer = DastTokenRotationSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        integration.secret = serializer.validated_data["token"]
-        integration.save(update_fields=["secret", "updated"])
-        schedule_dast_validation(integration)
-        audit_event(
-            "dast_token_rotated",
-            context=AuditContext(
-                organization_id=integration.organization_id,
-                integration_id=integration.pk,
-                actor_id=request.user.pk,
-            ),
-        )
-        return Response(OrgIntegrationSerializer(integration).data)
+        return Response(OrgIntegrationSerializer(integration, context={"request": request}).data)

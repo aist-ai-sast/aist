@@ -13,7 +13,8 @@ import type {
   ValidationTaskStatus,
   WorkItemProviderSummary,
 } from "../lib/queries";
-import { chooseSelectOption, installPopoverTestEnv } from "../lib/testPopoverEnv";
+import { ORG_INTEGRATION_TYPES } from "../lib/integrationTypes";
+import { chooseSelectOption, installPopoverTestEnv, listSelectOptions } from "../lib/testPopoverEnv";
 import type { Project } from "../types";
 
 window.__AIST_ROUTES__ = {
@@ -24,8 +25,15 @@ window.__AIST_ROUTES__ = {
 
 let canManage = true;
 vi.mock("../components/PermissionGate", () => ({
-  default: ({ children, fallback = null }: { children: ReactNode; fallback?: ReactNode }) =>
-    canManage ? children : fallback,
+  default: ({ children, fallback = null, decision }: { children: ReactNode; fallback?: ReactNode; decision?: boolean }) =>
+    (decision ?? canManage) ? children : fallback,
+}));
+
+// The account's creatable types and each row's allowed_actions come from the server; by default the
+// page is seen by a platform administrator, who may manage every type.
+let manageableTypes: string[] = [...ORG_INTEGRATION_TYPES];
+vi.mock("../lib/permissions", () => ({
+  useManageableIntegrationTypes: () => manageableTypes,
 }));
 
 const toastPush = vi.fn();
@@ -43,6 +51,7 @@ let mockIntegrations: Array<{
   vpn_integration: number | null;
   build_env?: BuildEnvVariableStatus[];
   dast_state?: { validation_state: string; sync_status?: string; sync_error_code?: string };
+  allowed_actions?: string[];
 }> = [];
 let mockValidationStatus: ValidationTaskStatus | undefined;
 let mockProjects: Project[] = [];
@@ -72,7 +81,11 @@ let mockTicketOptionsStatus: TicketOptionsTaskStatus | undefined;
 vi.mock("../lib/queries", async () => ({
   isDastSyncInFlight: (await vi.importActual<typeof import("../lib/queries")>("../lib/queries")).isDastSyncInFlight,
   useManageableOrgs: () => ({ data: [{ id: 1, name: "Acme" }], isLoading: false }),
-  useOrgIntegrations: () => ({ data: mockIntegrations, isLoading: false, isError: false }),
+  useOrgIntegrations: () => ({
+    data: mockIntegrations.map((integration) => ({ allowed_actions: canManage ? ["org_manage"] : [], ...integration })),
+    isLoading: false,
+    isError: false,
+  }),
   useWorkItemProviders: () => ({ data: mockWorkItemProviders, isLoading: false, isError: false }),
   useProjectIntegrationOverrides: () => ({ data: mockOverrides }),
   useProjects: () => ({ data: mockProjects }),
@@ -536,7 +549,14 @@ describe("OrgIntegrationsPage — build environment integration", () => {
 
   async function openProjectOverrides(allowedActions: Project["allowedActions"]) {
     mockIntegrations = [storedConan];
-    mockProjects = [{ id: 9, name: "acme-client", organizationId: 1, productId: 3, fullRiskAcceptance: true, allowedActions }];
+    // As the server sends it to a platform administrator: every overridable type when the project is operable.
+    const overridableIntegrationTypes = allowedActions.includes("project_operate")
+      ? ORG_INTEGRATION_TYPES.filter((type) => type !== "GOOGLE_AUTH")
+      : [];
+    mockProjects = [{
+      id: 9, name: "acme-client", organizationId: 1, productId: 3, fullRiskAcceptance: true, allowedActions,
+      overridableIntegrationTypes,
+    }];
     const { rerenderPage } = renderPage();
     const overrides = within(screen.getByText("Per-Project Overrides").closest("section")!);
     await chooseSelectOption(overrides.getByRole("combobox"), "acme-client");
@@ -856,5 +876,69 @@ describe("OrgIntegrationsPage — ticket creation", () => {
       priority_by_severity: { Critical: "Urgent" },
       link_created_tickets: false,
     });
+  });
+});
+
+describe("OrgIntegrationsPage — an organization Maintainer and platform-administered integrations", () => {
+  beforeEach(() => {
+    mockProjects = [];
+    mockOverrides = [];
+    canManage = true;
+    manageableTypes = ORG_INTEGRATION_TYPES.filter((type) => type !== "DAST" && type !== "BUILD_ENV");
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    manageableTypes = [...ORG_INTEGRATION_TYPES];
+    cleanup();
+  });
+
+  it("shows a build environment row without its controls and keeps the Maintainer's own GitLab editable", () => {
+    mockIntegrations = [
+      { id: 21, name: "conan", integration_type: "BUILD_ENV", is_active: true, has_secret: false, config: {},
+        vpn_integration: null, build_env: [], allowed_actions: [] },
+      { id: 22, name: "corp-gitlab", integration_type: "GITLAB", is_active: true, has_secret: true,
+        config: { base_url: "https://gitlab.acme.example" }, vpn_integration: null },
+    ];
+
+    renderPage();
+
+    const buildEnvRow = screen.getByText("conan").closest("div.rounded-2xl")!;
+    const gitlabRow = screen.getByText("corp-gitlab").closest("div.rounded-2xl")!;
+    expect(within(buildEnvRow as HTMLElement).getByText("Managed by the platform administrator")).toBeInTheDocument();
+    expect(within(buildEnvRow as HTMLElement).queryByRole("button", { name: /edit/i })).toBeNull();
+    expect(within(gitlabRow as HTMLElement).getByRole("button", { name: /edit/i })).toBeInTheDocument();
+  });
+
+  it("does not offer DAST or build environment when adding an integration", async () => {
+    mockIntegrations = [];
+    renderPage();
+    const section = orgSection();
+    fireEvent.click(within(section).getByRole("button", { name: /add/i }));
+
+    const offered = await listSelectOptions(within(within(section).getByText("Type").closest("div")!).getByRole("combobox"));
+    expect(offered).toContain("VPN");
+    expect(offered).not.toContain("DAST");
+    expect(offered).not.toContain("Build environment");
+  });
+
+  it("leaves the build environment override of an operable project to the platform administrator", async () => {
+    mockIntegrations = [
+      { id: 21, name: "conan", integration_type: "BUILD_ENV", is_active: true, has_secret: false, config: {},
+        vpn_integration: null, build_env: [], allowed_actions: [] },
+      { id: 23, name: "office-vpn", integration_type: "VPN", is_active: true, has_secret: true, config: {},
+        vpn_integration: null },
+    ];
+    mockProjects = [{
+      id: 9, name: "acme-client", organizationId: 1, productId: 3, fullRiskAcceptance: true,
+      allowedActions: ["project_operate"], overridableIntegrationTypes: ["VPN"],
+    }];
+    renderPage();
+    const overrides = within(screen.getByText("Per-Project Overrides").closest("section")!);
+    await chooseSelectOption(overrides.getByRole("combobox"), "acme-client");
+
+    expect(overrides.getByRole("checkbox", { name: "Disable Build environment" })).toBeDisabled();
+    expect(overrides.getByRole("combobox", { name: "Build environment" })).toBeDisabled();
+    expect(overrides.getByRole("checkbox", { name: "Disable VPN" })).toBeEnabled();
   });
 });

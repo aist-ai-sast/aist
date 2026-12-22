@@ -28,8 +28,9 @@ store, or runtime with the other.
 
 ![AIST/DAST service boundary](../assets/aist-dast-service-boundary.svg)
 
-1. **Admit the run.** An authorized user submits a one-off DAST launch or starts
-   an enabled DAST launch configuration; AIST validates project authority,
+1. **Admit the run.** A platform administrator submits a one-off DAST launch or
+   starts an enabled DAST launch configuration, or a schedule does; AIST
+   validates project authority,
    integration readiness, target capability, source compatibility, and
    execution capacity.
 2. **Prepare provider execution.** AIST resolves the project binding and the

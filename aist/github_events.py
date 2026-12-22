@@ -107,6 +107,11 @@ async def on_pr_event(event, gh, **_):
         base_ref,
         is_from_fork,
     )
+    if is_from_fork:
+        # A fork's code is written by someone outside the organization; building it runs that code
+        # on the worker host, so only a platform administrator may launch it, never the webhook.
+        logger.info("Pull request %s comes from a fork of %s; no pipeline is launched.", pr_number, repo_full)
+        return
 
     repo_info = await sync_to_async(RepositoryInfo.objects.select_related(
         "project",

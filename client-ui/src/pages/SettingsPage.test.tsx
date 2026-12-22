@@ -70,6 +70,7 @@ describe("SettingsPage — organization membership name is rendered as literal t
           allowed_actions: ["org_manage", "owner_grant", "create_write_token"],
         },
       ],
+      manageable_integration_types: ["GITLAB"],
     };
 
     render(<SettingsPage />);
@@ -86,6 +87,7 @@ it("keeps email read-only and removes password controls from Google accounts", (
   mockAccountData = {
     username: "member", email: "member@example.test", first_name: "", last_name: "",
     account_label: "Client", allowed_actions: ["edit_profile"], organization_memberships: [],
+    manageable_integration_types: [],
   };
   render(<SettingsPage />);
   expect(screen.getByDisplayValue(mockAccountData.email)).toHaveAttribute("readonly");

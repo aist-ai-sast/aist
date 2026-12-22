@@ -20,7 +20,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from single_session.signals import remove_all_sessions
 
 from aist.api.schema import AISTApiTag
-from aist.authz import PUBLIC, AISTAPIView
+from aist.authz import PUBLIC, AISTAPIView, manageable_integration_types
 from aist.authz.accounts import (
     account_actions,
     can_manage_password,
@@ -49,6 +49,9 @@ class AISTMeSerializer(serializers.ModelSerializer):
     allowed_actions = serializers.SerializerMethodField()
     organization_memberships = serializers.SerializerMethodField()
     account_label = serializers.SerializerMethodField()
+    manageable_integration_types = serializers.SerializerMethodField(
+        help_text="Integration types this account may create where it manages an organization's integrations.",
+    )
 
     class Meta:
         model = User
@@ -60,6 +63,7 @@ class AISTMeSerializer(serializers.ModelSerializer):
             "account_label",
             "allowed_actions",
             "organization_memberships",
+            "manageable_integration_types",
         )
         read_only_fields = ("account_label", "email")
         extra_kwargs = {
@@ -77,6 +81,9 @@ class AISTMeSerializer(serializers.ModelSerializer):
 
     def get_allowed_actions(self, user) -> list[str]:
         return [*account_actions(user), *self.actions.navigation()]
+
+    def get_manageable_integration_types(self, user) -> list[str]:
+        return sorted(manageable_integration_types(user))
 
     def get_organization_memberships(self, obj) -> list[dict]:
         memberships = organization_memberships(obj)

@@ -100,6 +100,25 @@ class OrgIntegrationType(models.TextChoices):
     BUILD_ENV = "BUILD_ENV", "Build environment"
     GOOGLE_AUTH = "GOOGLE_AUTH", "Google Auth"
 
+    @classmethod
+    def platform_administered(cls) -> frozenset[OrgIntegrationType]:
+        """Types whose rows only a platform administrator may create, change, validate or remove."""
+        return frozenset({cls.DAST, cls.BUILD_ENV})
+
+    @classmethod
+    def project_overridable(cls) -> frozenset[OrgIntegrationType]:
+        """Types a project may override; Google sign-in belongs to the organization only."""
+        return frozenset(cls) - {cls.GOOGLE_AUTH}
+
+
+class TlsKeyType(models.TextChoices):
+
+    """The OpenVPN inline block a VPN's TLS key belongs in; the tag is the value."""
+
+    TLS_AUTH = "tls-auth", "tls-auth"
+    TLS_CRYPT = "tls-crypt", "tls-crypt"
+    TLS_CRYPT_V2 = "tls-crypt-v2", "tls-crypt-v2"
+
 
 class VpnLinkViolation(models.TextChoices):
     NOT_VPN = "NOT_VPN", "The selected integration is not a VPN integration."
@@ -285,9 +304,9 @@ class OrgIntegrationVPNSecret(models.Model):
     client_cert = EncryptedCharField(max_length=8192, blank=True, default="")
     client_key = EncryptedCharField(max_length=8192, blank=True, default="")
     tls_auth_key = EncryptedCharField(max_length=4096, blank=True, default="")
-    # Which OpenVPN inline block was used: "tls-auth" (legacy) or "tls-crypt" (modern).
-    # Not encrypted — not sensitive. Determines correct block tag on sidecar reassembly.
-    tls_key_type = models.CharField(max_length=16, blank=True, default="tls-auth")
+    # Which OpenVPN inline block holds tls_auth_key. Not sensitive; the sidecar writes the key back
+    # under this tag, and the server drops packets when it is the wrong one.
+    tls_key_type = models.CharField(max_length=16, choices=TlsKeyType.choices, default=TlsKeyType.TLS_AUTH)
     # Optional auth-user-pass credentials
     vpn_username = EncryptedCharField(max_length=512, blank=True, default="")
     vpn_password = EncryptedCharField(max_length=512, blank=True, default="")

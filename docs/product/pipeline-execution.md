@@ -8,9 +8,13 @@ imported tests and findings, and any later AI responses.
 
 ## Start with durable intent
 
-A run can begin from a direct user action, a saved launch configuration, a due
-schedule, or a verified SCM event. Each of these paths first creates a launch
-request. The request records what should run while AIST confirms that its stored
+A run can begin from a direct start, a saved launch configuration, a due
+schedule, or a verified SCM event. Starting and stopping runs, and saving
+launch configurations and schedules, are
+[platform-administrator operations](../security/access-control-and-roles.md#platform-administrator-operations).
+The SCM event is a pull request opened or updated in a repository imported
+from GitHub; a pull request whose branch lives in a fork starts nothing. Each
+of these paths first creates a launch request. The request records what should run while AIST confirms that its stored
 authority, configuration, and execution target are still valid. A request freezes
 only non-secret inputs: what a run needs from the organization's integrations,
 including the credentialed source location and any
@@ -56,7 +60,7 @@ what makes a perimeter result reachable when filtering findings by project.
 An operator never creates such a version by hand — the import that produces the
 findings owns it.
 
-The manual start page can build either a one-off SAST or DAST launch. A one-off
+The administrative start page can build either a one-off SAST or DAST launch. A one-off
 DAST launch selects an enabled binding and target-schema-valid parameters in
 memory, plus an explicit Git source version when the binding's target requires
 one. It does not create or alter a saved launch configuration.

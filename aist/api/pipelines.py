@@ -11,28 +11,27 @@ from django.db import close_old_connections
 from django.db.models import Count
 from django_filters import rest_framework as django_filters
 from dojo.models import Test
-from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import generics, serializers, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
-from rest_framework.settings import api_settings
 
-from aist.ai_filter import AIFilterError
 from aist.api.bootstrap import _import_sast_pipeline_package  # noqa: F401
-from aist.api.common import StrictInput
-from aist.api.launch_requests import (
-    LaunchRequestResponseSerializer,
-    enqueue_requested_launch,
-    launch_request_response,
-)
 from aist.api.schema import AISTApiTag
-from aist.authz import INTERNAL_SERVICE, Action, AISTAPIView, AISTAuthzMixin, ResourcePolicy, queryset_for_action
-from aist.launch_data import AIMode, PipelineLaunchData
+from aist.authz import (
+    INTERNAL_SERVICE,
+    Action,
+    AISTAPIView,
+    AISTAuthzMixin,
+    Audience,
+    ResourcePolicy,
+    queryset_for_action,
+)
+from aist.launch_data import PipelineLaunchData
 from aist.logging_transport import (
     get_redis,
 )
-from aist.models import AISTPipeline, AISTProjectVersion, AISTStatus, DastExecutionState, TestDeduplicationProgress
-from aist.pipeline_args import PipelineArguments
+from aist.models import AISTPipeline, AISTStatus, DastExecutionState, TestDeduplicationProgress
 from aist.progress import EnrichProgress, progress_percent
 from aist.services.dast_outcomes import public_dast_outcome_code
 from aist.services.dast_run_metadata import dast_run_coverage, dast_run_detail
@@ -67,25 +66,6 @@ PIPELINE_API_CHOICES = PipelineApiChoices(
     status=[status for status, _label in AISTStatus.choices],
     ordering=["created", "-created", "updated", "-updated"],
 )
-
-
-class PipelineStartRequestSerializer(StrictInput):
-    project_version_id = serializers.PrimaryKeyRelatedField(
-        queryset=AISTProjectVersion.objects.none(),
-        write_only=True,
-    )
-    ai_filter = serializers.JSONField(required=False, allow_null=True)
-
-    def get_fields(self):
-        fields = super().get_fields()
-        request = self.context.get("request")
-        if request and getattr(request, "user", None) and request.user.is_authenticated:
-            fields["project_version_id"].queryset = queryset_for_action(
-                resource=AISTProjectVersion,
-                action=Action.PROJECT_OPERATE,
-                user=request.user,
-            )
-        return fields
 
 
 class PipelineResponseSerializer(serializers.Serializer):
@@ -168,64 +148,6 @@ class PipelineLogsProgressiveQuerySerializer(serializers.Serializer):
     # ``_render_log_days``); echoing it back is what lets a delta poll know the
     # announcement is still standing.
     day = serializers.DateField(required=False)
-
-
-class PipelineStartAPI(AISTAPIView):
-
-    """Queue a new AIST pipeline launch request."""
-
-    authz = ResourcePolicy(resource=AISTProjectVersion, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
-
-    @extend_schema(
-        request=PipelineStartRequestSerializer,
-        parameters=[
-            OpenApiParameter(
-                name="Idempotency-Key",
-                type=str,
-                location=OpenApiParameter.HEADER,
-                required=False,
-            ),
-        ],
-        responses={
-            202: OpenApiResponse(LaunchRequestResponseSerializer, description="Launch request queued"),
-            404: OpenApiResponse(description="Project version not found"),
-        },
-        examples=[
-            OpenApiExample(
-                "Start by version id",
-                value={
-                    "project_version_id": 123,
-                    "ai_filter": {"severity": [
-                        {"comparison": "EQUALS", "value": "High"},
-                        {"comparison": "EQUALS", "value": "Critical"},
-                    ]},
-                },
-                request_only=True,
-            ),
-        ],
-        tags=[AISTApiTag.PIPELINES.value],
-        summary="Queue pipeline launch",
-        description="Queues a durable SAST launch request for an existing AISTProjectVersion.",
-    )
-    def post(self, request, *args, **kwargs) -> Response:
-        if api_settings.URL_FORMAT_OVERRIDE:
-            setattr(request, api_settings.URL_FORMAT_OVERRIDE, None)
-
-        serializer = PipelineStartRequestSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
-        project_version = serializer.validated_data["project_version_id"]
-        project = project_version.project
-        raw = {
-            "ai_mode": AIMode.AUTO_DEFAULT,
-            "ai_filter_snapshot": serializer.validated_data.get("ai_filter") or None,
-            "project_version": project_version.as_dict(),
-        }
-        try:
-            arguments = PipelineArguments.for_sast(project=project, raw_params=raw)
-        except AIFilterError as exc:
-            return Response({"ai_filter": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        launch_request = enqueue_requested_launch(request, arguments=arguments)
-        return Response(launch_request_response(launch_request), status=status.HTTP_202_ACCEPTED)
 
 
 class PipelineListAPI(AISTAuthzMixin, generics.ListAPIView):
@@ -342,8 +264,12 @@ class PipelineDastRunAPI(AISTAPIView):
 
     """Provider-reported run metadata of the DAST report accepted onto this pipeline."""
 
-    authz = ResourcePolicy(resource=AISTPipeline, read=Action.PRODUCT_READ, write=Action.PRODUCT_READ)
-    token_read_only = True
+    authz = ResourcePolicy(
+        resource=AISTPipeline,
+        read=Action.PRODUCT_READ,
+        write=Action.PRODUCT_READ,
+        audience=Audience.PLATFORM_ADMIN,
+    )
 
     @extend_schema(
         responses={
@@ -501,7 +427,12 @@ def pipeline_enrich_progress_response(pipeline_id: str) -> StreamingHttpResponse
 
 
 class PipelineStopAPI(AISTAPIView):
-    authz = ResourcePolicy(resource=AISTPipeline, read=Action.PRODUCT_READ, write=Action.PROJECT_OPERATE)
+    authz = ResourcePolicy(
+        resource=AISTPipeline,
+        read=Action.PRODUCT_READ,
+        write=Action.PROJECT_OPERATE,
+        audience=Audience.PLATFORM_ADMIN,
+    )
 
     @extend_schema(
         request=None,

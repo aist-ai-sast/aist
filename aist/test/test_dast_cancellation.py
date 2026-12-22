@@ -5,8 +5,6 @@ from unittest.mock import Mock, patch
 from celery.exceptions import Retry
 from django.urls import reverse
 from django.utils import timezone
-from dojo.authorization.roles_permissions import Roles
-from dojo.models import Product_Type_Member, Role
 from rest_framework.test import APIClient
 
 from aist.integrations.dast_config import DastTargetSnapshot
@@ -236,7 +234,7 @@ class DastCancellationTests(AISTApiBase):
         self.assertEqual(request.state, PipelineLaunchRequestState.CANCELLED)
         finish.assert_called_once_with(pipeline.id, degraded=True)
 
-    def test_reader_and_cross_org_user_cannot_request_remote_stop(self):
+    def test_only_a_platform_administrator_can_request_remote_stop(self):
         own_pipeline, _request = self._pipeline_with_request()
         foreign_pipeline = AISTPipeline.objects.create(
             id="foreign-dast-cancel",
@@ -245,26 +243,31 @@ class DastCancellationTests(AISTApiBase):
             execution_type=PipelineExecutionType.DAST,
             status=AISTStatus.EXECUTING,
         )
-        reader_role, _created = Role.objects.get_or_create(
-            id=Roles.Reader,
-            defaults={"name": "Reader"},
-        )
-        Product_Type_Member.objects.filter(product_type=self.prod_type, user=self.user).update(role=reader_role)
+        maintainer_session = APIClient()
+        maintainer_session.force_login(self.user)
 
         with patch("aist.api.pipelines.stop_pipeline") as stop:
-            own_response = self.client.post(
-                reverse("aist_api:pipeline_stop", kwargs={"pipeline_id": own_pipeline.id}),
+            own_response = maintainer_session.post(
+                reverse("aist_admin_api:pipeline_stop", kwargs={"pipeline_id": own_pipeline.id}),
             )
-            foreign_response = self.client.post(
-                reverse("aist_api:pipeline_stop", kwargs={"pipeline_id": foreign_pipeline.id}),
+            foreign_response = maintainer_session.post(
+                reverse("aist_admin_api:pipeline_stop", kwargs={"pipeline_id": foreign_pipeline.id}),
+            )
+            stop.assert_not_called()
+            self.login_as_superuser()
+            admin_response = self.client.post(
+                reverse("aist_admin_api:pipeline_stop", kwargs={"pipeline_id": own_pipeline.id}),
             )
 
-        self.assertEqual(own_response.status_code, 404)
-        self.assertEqual(foreign_response.status_code, 404)
-        stop.assert_not_called()
+        self.assertEqual([own_response.status_code, foreign_response.status_code], [403, 403])
+        self.assertEqual(admin_response.status_code, 200)
+        stop.assert_called_once()
+        self.assertEqual(stop.call_args.args[0].id, own_pipeline.id)
 
-    def test_read_only_pat_cannot_request_remote_stop(self):
+    def test_a_superusers_read_only_pat_cannot_request_remote_stop(self):
         pipeline, _request = self._pipeline_with_request()
+        self.user.is_superuser = True
+        self.user.save(update_fields=["is_superuser"])
         _token, raw = AISTApiToken.issue(
             user=self.user,
             organization=self.organization,
@@ -276,7 +279,7 @@ class DastCancellationTests(AISTApiBase):
 
         with patch("aist.api.pipelines.stop_pipeline") as stop:
             response = client.post(
-                reverse("aist_api:pipeline_stop", kwargs={"pipeline_id": pipeline.id}),
+                reverse("aist_admin_api:pipeline_stop", kwargs={"pipeline_id": pipeline.id}),
             )
 
         self.assertEqual(response.status_code, 403)

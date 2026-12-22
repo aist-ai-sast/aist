@@ -3,8 +3,9 @@ Bounds on how often one actor can make this installation call a tenant-supplied 
 
 Storing a DAST connection schedules a probe of whatever `gateway_url` the bundle names. Several
 cheap writes each mean "the connection changed" — toggling `is_active` is enough — so without a
-bound an organization admin could loop one and turn AIST into a traffic source aimed at that
-host. Two layers cover it: scheduling debounces bursts, and the write endpoints are throttled.
+bound the administrator managing the integration could loop one and turn AIST into a traffic
+source aimed at that host. Two layers cover it: scheduling debounces bursts, and the write
+endpoints are throttled.
 """
 
 from unittest.mock import patch
@@ -57,6 +58,8 @@ class DastGatewayProbeLimitTests(AISTApiBase):
             integration=self.integration,
             validation_state=DastIntegrationValidationState.READY,
         )
+        # A DAST integration is platform-administered: only an administrator can validate it.
+        self.login_as_superuser()
 
     def test_a_scheduled_validation_is_delayed_so_a_burst_collapses(self):
         with patch("aist.integrations.dast_validation.current_app.send_task") as send_task, \

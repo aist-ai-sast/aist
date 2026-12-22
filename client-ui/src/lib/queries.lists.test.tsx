@@ -19,7 +19,8 @@ const option = { id: 11, display_name: "Demo target", source_repo_key: "", requi
 const override = { id: 12, project: 1, integration_type: "VPN", org_integration: null, config_override: {}, is_disabled: true };
 const integration = {
   id: 13, organization: 1, integration_type: "VPN", integration_type_display: "VPN", name: "Demo VPN",
-  config: {}, has_secret: true, is_active: true, created: "2024-01-01T00:00:00Z", updated: "2024-01-01T00:00:00Z",
+  config: {}, has_secret: true, is_active: true, allowed_actions: ["org_manage"],
+  created: "2024-01-01T00:00:00Z", updated: "2024-01-01T00:00:00Z",
 };
 const workItem = { id: 14, external_key: "TEST-1", external_url: "https://issues.example.test/TEST-1", title: "Review finding" };
 

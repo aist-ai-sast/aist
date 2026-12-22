@@ -48,7 +48,8 @@ logger = logging.getLogger(__name__)
 
 # Public so the VPN leak sweep can recognise a warm-egress sidecar and leave it to the reaper below.
 NAME_PREFIX = "aist-vpn-egress-"
-_ACCESS_LOG = "/tmp/tinyproxy-access.log"  # noqa: S108 -- path inside the sidecar container, not this host
+# Path inside the sidecar container, where only its root writes.
+_ACCESS_LOG = "/run/aist-proxy/access.log"
 
 
 # --- Naming (deterministic; derivable without any registry) ------------------

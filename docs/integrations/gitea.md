@@ -17,7 +17,9 @@ source access, and HTTPS clone.
 ## Import repositories
 
 1. Validate the Gitea integration.
-2. On the Projects page, select **Import from Gitea**.
+2. On the administrative AIST projects page, select **Import from Gitea**.
+   Repository import is a
+   [platform-administrator operation](../security/access-control-and-roles.md#platform-administrator-operations).
 3. Choose the organization and list accessible repositories.
 4. Select the repositories to import.
 

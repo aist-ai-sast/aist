@@ -1,15 +1,9 @@
 """
-Utilities for validating shell scripts before persisting them.
+Best-effort static analysis of a shell script via the ``shellcheck`` binary.
 
-Two independent checks are provided:
-
-1. ``check_dangerous_patterns`` — pure-Python regex scan for the most
-   dangerous shell constructs (RCE, destructive FS ops, privilege escalation).
-   No external tools required; always runs.
-
-2. ``validate_with_shellcheck`` — best-effort static analysis via the
-   ``shellcheck`` binary (installable as ``shellcheck-py`` from PyPI).
-   Returns an empty list gracefully when the binary is absent.
+Advisory only: a build script is platform-administrator configuration and is not
+screened for what it does. ``shellcheck`` is installable as ``shellcheck-py`` from
+PyPI; when the binary is absent the check returns an empty list.
 """
 from __future__ import annotations
 
@@ -20,24 +14,6 @@ import tempfile
 from pathlib import Path
 
 _logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Dangerous-pattern detector (stub — AI-agent resolver planned)
-# ---------------------------------------------------------------------------
-
-
-def check_dangerous_patterns(content: str) -> list[str]:
-    """
-    Scan *content* for dangerous shell patterns.
-
-    TODO: replace regex heuristics with an AI-agent-based security resolver
-    that can understand context and avoid false positives on legitimate patterns
-    (e.g. ``curl | bash`` used for trusted package manager setup scripts).
-
-    Currently returns an empty list (stub) — no issues flagged.
-    """
-    return []
-
 
 # ---------------------------------------------------------------------------
 # shellcheck wrapper (requires shellcheck-py or system shellcheck)

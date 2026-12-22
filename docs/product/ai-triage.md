@@ -10,7 +10,8 @@ or local CLI backend.
 
 ## Select findings
 
-A manual request is authorised against the pipeline's project and verifies that
+A manual request is made by a platform administrator from the administrative
+pipeline page. It is authorised against the pipeline's project and verifies that
 each selected finding belongs to that project. Automatic triage selects active
 findings after post-processing, applies the saved filter for the execution
 backend, and excludes findings that already have an analyzer-produced AI

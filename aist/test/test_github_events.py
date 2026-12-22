@@ -132,3 +132,29 @@ class GithubEventsTests(TestCase):
         async_to_sync(on_pr_event)(event, gh=None)
 
         mock_enqueue.assert_not_called()
+
+    def test_pull_request_from_a_fork_launches_nothing(self):
+        # Someone outside the organization opens a pull request from their fork of a linked repository.
+        event = SimpleNamespace(
+            event="pull_request",
+            data={
+                "action": "opened",
+                "repository": {"full_name": "owner/repo"},
+                "pull_request": {
+                    "number": 7,
+                    "head": {
+                        "sha": "fedcba9876543210",
+                        "ref": "patch-1",
+                        "repo": {"full_name": "outsider/repo"},
+                    },
+                    "base": {"ref": "main"},
+                },
+            },
+        )
+
+        with patch("aist.github_events.has_unfinished_pipeline", return_value=False):
+            async_to_sync(on_pr_event)(event, gh=None)
+
+        self.assertFalse(PipelineLaunchRequest.objects.exists())
+        self.assertFalse(AISTProjectVersion.objects.filter(project=self.project, version="fedcba9876543210").exists())
+        self.assertFalse(PullRequest.objects.filter(repository=self.repo, pr_number=7).exists())

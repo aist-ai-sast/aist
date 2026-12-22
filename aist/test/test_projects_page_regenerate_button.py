@@ -46,7 +46,7 @@ class ProjectsPageRegenerateButtonTests(TestCase):
         content = response.content.decode()
         self.assertIn('id="aist-project-regenerate-btn"', content)
 
-        expected_url = reverse("aist_api:project_regenerate_analysis", kwargs={"project_id": self.project.id})
+        expected_url = reverse("aist_admin_api:project_regenerate_analysis", kwargs={"project_id": self.project.id})
         self.assertIn(f'data-regenerate-url="{expected_url}"', content)
 
     def _row_attr(self, content: str, name: str) -> str:
