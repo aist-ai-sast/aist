@@ -100,7 +100,7 @@ test("administrator manages roles and projects on the existing user edit form", 
     headers: { "X-CSRFToken": csrf }, data: { email, role_id: 2 },
   });
   expect(response.status(), await response.text()).toBe(201);
-  expect(await response.json()).toHaveProperty("outcome", "invited");
+  expect(await response.json()).toEqual({ email, invitation_id: expect.any(Number) });
   await page.goto("/aist-admin/user/invitations/");
   const table = page.locator(".aist-invitations");
   await expect(table.getByText(email)).toBeVisible();
@@ -110,30 +110,32 @@ test("administrator manages roles and projects on the existing user edit form", 
   await table.getByRole("columnheader", { name: "Email" }).click();
   await expect(table.getByRole("columnheader", { name: "Email" })).toHaveAttribute("aria-sort", "ascending");
   const mailhog = process.env.PLAYWRIGHT_MAILHOG_URL ?? "http://mailhog:8025";
-  const inbox = await page.request.get(`${mailhog}/api/v2/search`, { params: { kind: "to", query: email } });
-  expect(inbox.ok()).toBe(true);
-  const message = (await inbox.json()).items[0];
-  expect(message).toBeDefined();
-  const html = await page.request.get(`${mailhog}/api/v1/messages/${message.ID}/mime/part/1/download`);
-  expect(html.ok()).toBe(true);
-  const path = await page.evaluate((body) => {
-    const document = new DOMParser().parseFromString(body, "text/html");
-    const link = Array.from(document.links).find((element) => element.textContent?.trim() === "Accept invitation");
-    const url = new URL(link!.href);
-    return url.pathname + url.search + url.hash;
-  }, await html.text());
+  async function latestInvitationPath() {
+    const inbox = await page.request.get(`${mailhog}/api/v2/search`, { params: { kind: "to", query: email } });
+    expect(inbox.ok()).toBe(true);
+    const message = (await inbox.json()).items[0];
+    expect(message).toBeDefined();
+    const html = await page.request.get(`${mailhog}/api/v1/messages/${message.ID}/mime/part/1/download`);
+    expect(html.ok()).toBe(true);
+    return page.evaluate((body) => {
+      const document = new DOMParser().parseFromString(body, "text/html");
+      const link = Array.from(document.links).find((element) => element.textContent?.trim() === "Accept invitation");
+      const url = new URL(link!.href);
+      return url.pathname + url.search + url.hash;
+    }, await html.text());
+  }
+  const path = await latestInvitationPath();
   const owner = await browser.newPage({ baseURL });
   await loginByApi(owner, credentialsFor("org_owner"));
   await owner.goto("/users");
   const add = owner.getByRole("dialog");
-  async function addByEmail() {
-    await owner.getByRole("button", { name: "Add user" }).click();
-    await expect(add.getByText("Account type")).toHaveCount(0);
-    await add.getByPlaceholder("name@company.com").fill(email);
-    await add.getByRole("button", { name: "Add user" }).click();
-  }
-  await addByEmail();
+  await owner.getByRole("button", { name: "Add user" }).click();
+  await expect(add.getByText("Account type")).toHaveCount(0);
+  await add.getByPlaceholder("name@company.com").fill(email);
+  await add.getByRole("button", { name: "Add user" }).click();
   await expect(owner.getByText(/Invitation created for/)).toBeVisible();
+  const secondPath = await latestInvitationPath();
+  expect(secondPath).not.toBe(path);
   await page.goto("/users");
   await page.getByRole("button", { name: "Organization", exact: true }).click();
   await page.getByRole("option", { name: "Acme Platform", exact: true }).click();
@@ -157,16 +159,22 @@ test("administrator manages roles and projects on the existing user edit form", 
   await expect(guest.getByRole("heading", { name: "Security Dashboard" })).toBeVisible();
   await page.getByRole("tab", { name: "Members" }).click();
   await expect(page.getByRole("row").filter({ hasText: email })).toContainText("Writer");
+  // Accepting one organization's invitation grants nothing in another: that one waits for its own answer.
+  await owner.reload();
+  await expect(owner.getByRole("row").filter({ hasText: "org_owner@example.local" })).toBeVisible();
+  await expect(owner.getByRole("row").filter({ hasText: email })).toHaveCount(0);
+  await owner.getByRole("tab", { name: "Invitations" }).click();
+  await expect(owner.getByRole("row").filter({ hasText: email })).toContainText("Pending");
+  await guest.goto(secondPath);
+  await guest.getByRole("button", { name: "Join", exact: true }).click();
+  await expect(guest.getByRole("heading", { name: "You joined Nova Payments" })).toBeVisible();
+  await owner.reload();
+  await owner.getByRole("tab", { name: "Members" }).click();
+  await expect(owner.getByRole("row").filter({ hasText: email })).toContainText("Reader");
   await owner.getByRole("tab", { name: "Invitations" }).click();
   await owner.getByRole("button", { name: "Details for " + email }).click();
   const details = owner.getByRole("dialog");
-  await expect(details.getByText("Revoked", { exact: true }).first()).toBeVisible();
-  await expect(details.locator(".ant-descriptions-item").filter({ hasText: "Revoked" }).last()).not.toContainText("·");
-  await details.getByRole("button", { name: "Close" }).click();
-  await owner.getByRole("tab", { name: "Members" }).click();
-  await addByEmail();
-  await expect(owner.getByText(/Access granted immediately. No email was sent/)).toBeVisible();
-  await expect(owner.getByRole("row").filter({ hasText: email })).toContainText("Reader");
+  await expect(details.getByText("Accepted", { exact: true }).first()).toBeVisible();
   await owner.close();
   const members = await (await page.request.get(membersUrl)).json();
   const userId = members.find((item: { email: string }) => item.email === email).user_id;
