@@ -114,6 +114,17 @@ describe("inferMarkdownStructure", () => {
     expect(result).toContain("- See nxvms.com/api for the affected route.");
   });
 
+  it.each([
+    ["code", "if err != nil {\n    return err\n}\nuse(x)"],
+    ["a table", "| a | b |\n|---|---|\n| 1 | 2 |"],
+    ["a numbered list", "1) First. Second. Third.\n2) Next."],
+    ["a nested list", "- A\n  - B"],
+    ["separate paragraphs", "One. Two. Three.\n\nFour."],
+    ["a one-line heading", "# One. Two. Three. Four."],
+  ])("returns %s as authored", (_name, text) => {
+    expect(inferMarkdownStructure(text)).toBe(text);
+  });
+
   it("returns an empty string for empty input", () => {
     expect(inferMarkdownStructure(undefined)).toBe("");
     expect(inferMarkdownStructure("")).toBe("");

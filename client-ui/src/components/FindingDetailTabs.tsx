@@ -3,21 +3,20 @@ import { useState } from "react";
 
 import type { AIResponse, Finding, FindingTimelineEvent } from "../types";
 import CodeSnippet from "./CodeSnippet";
-import CweTooltip from "./CweTooltip";
 import DescriptionBlock from "./DescriptionBlock";
 import StepsToReproduce from "./StepsToReproduce";
-import { inferMarkdownStructure } from "../lib/dastNarrative";
 import { isDastFinding } from "../lib/findingStatus";
-import { useAddFindingNote, useUpdateFindingTags } from "../lib/mutations";
-import { useFinding, useFindingNotes, useFindingTagsByProject, useFindingTimeline } from "../lib/queries";
+import { useAddFindingNote } from "../lib/mutations";
+import { useFindingNotes, useFindingTimeline } from "../lib/queries";
 import ExternalReference from "./ExternalReference";
 import PermissionGate from "./PermissionGate";
 import { useToast } from "./ToastProvider";
 import { ACCENT_SELECTED_CLASS } from "../lib/uiClasses";
-import { EMPTY_TAG_FILTER, onlyTag, tagFilterState, toggleTagState, type TagFilterValue } from "../lib/tagFilter";
-import FindingTagChip from "./FindingTagChip";
-import EditableTagRow from "./EditableTagRow";
-import { toUserMessage } from "../lib/api";
+import { EMPTY_TAG_FILTER, type TagFilterValue } from "../lib/tagFilter";
+import FindingOverview from "./FindingOverview";
+import {
+  AiIcon, CodeEvidenceIcon, HistoryIcon, NotesIcon, OverviewIcon, WorkItemsIcon, type FindingIcon,
+} from "./findingIcons";
 import WorkItemsPanel from "./WorkItemsPanel";
 import AiFixPanel from "./AiFixPanel";
 
@@ -34,59 +33,7 @@ type FindingDetailTabsProps = {
 
 type TabId = "overview" | "ai" | "code" | "notes" | "history" | "work_items";
 
-function OverviewIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3.5" y="3.5" width="17" height="17" rx="2.5" />
-      <line x1="7" y1="8.5" x2="17" y2="8.5" />
-      <line x1="7" y1="12" x2="17" y2="12" />
-      <line x1="7" y1="15.5" x2="13" y2="15.5" />
-    </svg>
-  );
-}
-function AiIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-function CodeEvidenceIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polyline points="8 6 3 12 8 18" />
-      <polyline points="16 6 21 12 16 18" />
-    </svg>
-  );
-}
-function NotesIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M20 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z" />
-    </svg>
-  );
-}
-function HistoryIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <polyline points="12 7 12 12 15.5 14" />
-    </svg>
-  );
-}
-function WorkItemsIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3.5" y="5.5" width="17" height="15" rx="2" />
-      <line x1="3.5" y1="10" x2="20.5" y2="10" />
-      <line x1="8" y1="3" x2="8" y2="7" />
-      <line x1="16" y1="3" x2="16" y2="7" />
-    </svg>
-  );
-}
-
-const tabs: Array<{ id: TabId; label: string; Icon: () => JSX.Element }> = [
+const tabs: Array<{ id: TabId; label: string; Icon: FindingIcon }> = [
   { id: "overview", label: "Overview", Icon: OverviewIcon },
   { id: "ai", label: "AI Assessment", Icon: AiIcon },
   { id: "code", label: "Code", Icon: CodeEvidenceIcon },
@@ -145,22 +92,6 @@ function confidenceMeta(uncertaintyLevel?: number): { text: string; className: s
   return           { text: `${pct}% confidence`, className: "border-amber-400/40 bg-amber-400/10 text-amber-200" };
 }
 
-function FindingReferences({ value }: { value: string }) {
-  const references = value
-    .split("\n")
-    .map((reference) => reference.trim())
-    .filter(Boolean);
-  return (
-    <ul className="space-y-1">
-      {references.map((reference, index) => (
-        <li key={`${index}-${reference}`}>
-          <ExternalReference value={reference} className="break-all text-brand-200 hover:text-brand-100" />
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 export default function FindingDetailTabs({
   finding,
   projectActions,
@@ -179,23 +110,7 @@ export default function FindingDetailTabs({
   const noteReady = !addNote.isPending && note.trim().length > 0;
   const noteItems = notesQuery.data ?? [];
   const displayNotes = embedded ? noteItems.slice(0, 5) : noteItems;
-  const detailQuery = useFinding(finding.id);
   const timelineQuery = useFindingTimeline(finding.id);
-  // Both lists must come from one payload, or a chip locks on stale information.
-  const tagSource = finding.tags && finding.tags.length > 0 ? finding : detailQuery.data;
-  const resolvedTags = tagSource?.tags ?? [];
-  const resolvedProjectTags = tagSource?.projectTags ?? [];
-  const tagsLoading = !finding.tags?.length && detailQuery.isLoading;
-  const availableTagsQuery = useFindingTagsByProject();
-  const updateFindingTags = useUpdateFindingTags();
-
-  const saveTags = (tags: string[]) => {
-    updateFindingTags.mutate(
-      { id: finding.id, tags },
-      { onError: (error) => toast.push(toUserMessage(error), "error") },
-    );
-  };
-
   const isDast = isDastFinding(finding);
 
   return (
@@ -214,157 +129,21 @@ export default function FindingDetailTabs({
             onClick={() => setTab(item.id)}
           >
             <item.Icon />
-            {item.id === "code" && isDast ? "Evidence" : item.label}
+            {item.id === "code" && isDast ? "Steps to reproduce" : item.label}
           </button>
         ))}
       </div>
 
       {tab === "overview" ? (
-        <div className="mt-4 space-y-4">
-          {resolvedTags.length || projectActions !== undefined ? (
-            <div>
-              <div className="text-xs uppercase tracking-[0.2em] text-slate-400">Tags</div>
-              <div className="mt-2">
-                <EditableTagRow
-                  tags={resolvedTags}
-                  inheritedTags={resolvedProjectTags}
-                  suggestions={availableTagsQuery.data?.names ?? []}
-                  action="finding_edit"
-                  projectActions={projectActions}
-                  pending={updateFindingTags.isPending}
-                  size="md"
-                  ownerLabel={`finding ${finding.id}`}
-                  onChange={saveTags}
-                  renderTag={
-                    onTagFilterChange
-                      ? (tag, controls) => (
-                          <FindingTagChip
-                            tag={tag}
-                            state={tagFilterState(tagFilter, tag)}
-                            onInclude={() => onTagFilterChange(toggleTagState(tagFilter, tag, "include"))}
-                            onExclude={() => onTagFilterChange(toggleTagState(tagFilter, tag, "exclude"))}
-                            onOnly={() => onTagFilterChange(onlyTag(tagFilter, tag))}
-                            onRemove={controls.onRemove}
-                            locked={controls.locked}
-                            lockedReason={controls.lockedReason}
-                          />
-                        )
-                      : undefined
-                  }
-                />
-              </div>
-            </div>
-          ) : tagsLoading ? (
-            <div className="text-xs text-slate-500">Loading tags...</div>
-          ) : (
-            <div className="text-xs text-slate-500">No tags available.</div>
-          )}
-
-          <div>
-            <div className="text-xs uppercase tracking-[0.2em] text-slate-400">Description</div>
-            <div className="mt-2 rounded-xl border border-night-500 bg-night-900 px-4 py-3">
-              <DescriptionBlock value={finding.description} />
-            </div>
-          </div>
-
-          {isDastFinding(finding) ? (
-            <>
-              {finding.impact ? (
-                <div>
-                  <div className="text-xs uppercase tracking-[0.2em] text-slate-400">Impact</div>
-                  <div className="mt-2 rounded-xl border border-night-500 bg-night-900 px-4 py-3">
-                    <DescriptionBlock value={inferMarkdownStructure(finding.impact)} />
-                  </div>
-                </div>
-              ) : null}
-
-              {finding.mitigation ? (
-                <div>
-                  <div className="text-xs uppercase tracking-[0.2em] text-slate-400">Mitigation</div>
-                  <div className="mt-2 rounded-xl border border-night-500 bg-night-900 px-4 py-3">
-                    <DescriptionBlock value={inferMarkdownStructure(finding.mitigation)} />
-                  </div>
-                </div>
-              ) : null}
-
-              <div>
-                <div className="text-xs uppercase tracking-[0.2em] text-slate-400">Affected Endpoints</div>
-                <div className="mt-2 rounded-xl border border-night-500 bg-night-900 px-4 py-3 text-sm text-slate-200">
-                  {finding.affectedEndpoints?.length ? (
-                    <ul className="space-y-1">
-                      {finding.affectedEndpoints.map((endpoint) => (
-                        <li key={endpoint} className="break-all font-mono text-xs">
-                          {endpoint}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <span className="text-slate-500">No endpoints reported.</span>
-                  )}
-                </div>
-              </div>
-
-              {finding.param || finding.payload || finding.cvssv3 ? (
-                <div>
-                  <div className="text-xs uppercase tracking-[0.2em] text-slate-400">Attack Vector</div>
-                  <div className="mt-2 space-y-2 rounded-xl border border-night-500 bg-night-900 px-4 py-3 text-sm text-slate-200">
-                    {finding.param ? (
-                      <div>
-                        <span className="text-xs text-slate-400">Param: </span>
-                        <span className="font-mono text-xs">{finding.param}</span>
-                      </div>
-                    ) : null}
-                    {finding.payload ? (
-                      <div>
-                        <span className="text-xs text-slate-400">Payload: </span>
-                        <span className="break-all font-mono text-xs">{finding.payload}</span>
-                      </div>
-                    ) : null}
-                    {finding.cvssv3 ? (
-                      <div>
-                        <span className="text-xs text-slate-400">CVSS: </span>
-                        <span className="font-mono text-xs">
-                          {finding.cvssv3}
-                          {typeof finding.cvssv3Score === "number" ? ` (${finding.cvssv3Score})` : ""}
-                        </span>
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
-
-              {finding.references ? (
-                <div>
-                  <div className="text-xs uppercase tracking-[0.2em] text-slate-400">References</div>
-                  <div className="mt-2 rounded-xl border border-night-500 bg-night-900 px-4 py-3 text-sm text-slate-200">
-                    <FindingReferences value={finding.references} />
-                  </div>
-                </div>
-              ) : null}
-
-            </>
-          ) : null}
-
-          {finding.cwe && embedded ? (
-            <div>
-              <div className="text-xs uppercase tracking-[0.2em] text-slate-400">CWE</div>
-              <div className="mt-2">
-                <button
-                  type="button"
-                  className={[
-                    "rounded-full border px-3 py-1 text-xs transition",
-                    selectedCwe === String(finding.cwe)
-                      ? ACCENT_SELECTED_CLASS
-                      : "border-night-500 bg-night-900 text-slate-200 hover:border-brand-600/40",
-                  ].join(" ")}
-                  onClick={() => onToggleCwe?.(String(finding.cwe))}
-                >
-                  <CweTooltip cwe={finding.cwe} />
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </div>
+        <FindingOverview
+          finding={finding}
+          projectActions={projectActions}
+          embedded={embedded}
+          tagFilter={tagFilter}
+          onTagFilterChange={onTagFilterChange}
+          selectedCwe={selectedCwe}
+          onToggleCwe={onToggleCwe}
+        />
       ) : null}
 
       {tab === "ai" ? (

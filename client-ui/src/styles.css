@@ -34,30 +34,32 @@
 }
 
 .aist-markdown {
-  line-height: 1.6;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
 }
-
-.aist-markdown p {
-  margin: 0.4rem 0;
-}
-
+.aist-markdown > :first-child { margin-top: 0; }
+.aist-markdown > :last-child { margin-bottom: 0; }
+.aist-markdown p,
 .aist-markdown ul,
-.aist-markdown ol {
-  margin: 0.4rem 0 0.4rem 1.25rem;
-}
-
-.aist-markdown a {
-  color: #4dd4ff;
-  text-decoration: underline;
-}
-
-.aist-markdown code {
-  background: rgba(34, 48, 85, 0.6);
-  padding: 0.1rem 0.3rem;
-  border-radius: 0.35rem;
-  font-size: 0.85em;
-}
-
+.aist-markdown ol,
+.aist-markdown pre { margin: 0.75rem 0; }
+.aist-markdown p,
+.aist-markdown li { max-width: 100ch; }
+.aist-markdown h1,
+.aist-markdown h2,
+.aist-markdown h3,
+.aist-markdown h4,
+.aist-markdown h5,
+.aist-markdown h6 { margin: 1.5rem 0 0.5rem; color: #fff; font-weight: 600; font-size: 1.05em; }
+.aist-markdown strong { color: #fff; font-weight: 600; }
+.aist-markdown ul,
+.aist-markdown ol { padding-left: 1.25rem; }
+.aist-markdown ul { list-style: disc; }
+.aist-markdown ol { list-style: decimal; }
+.aist-markdown li + li { margin-top: 0.6rem; }
+.aist-markdown li::marker { color: #94a3b8; }
+.aist-markdown a { color: #4dd4ff; text-decoration: underline; }
+.aist-markdown code { color: #a5e4f7; font-size: 0.88em; }
 .aist-markdown pre {
   background: rgba(13, 19, 33, 0.8);
   border: 1px solid rgba(34, 48, 85, 0.8);
@@ -65,6 +67,8 @@
   border-radius: 0.75rem;
   overflow-x: auto;
 }
+
+.aist-markdown pre code { color: #e2e8f0; }
 
 .snippet-preview-container {
   max-height: 4.5rem;

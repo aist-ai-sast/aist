@@ -54,7 +54,8 @@ describe("FindingCard — DAST treatment", () => {
     expect(screen.getByText("DAST")).toBeInTheDocument();
     expect(screen.getByText("https://api.example.com/v1/subscriptions/123")).toBeInTheDocument();
     expect(screen.getByText("https://api.example.com/v1/orders/9")).toBeInTheDocument();
-    expect(screen.getByText("2 endpoints · 2 steps")).toBeInTheDocument();
+    expect(screen.getByText("2 endpoints")).toBeInTheDocument();
+    expect(screen.getByText("2 steps")).toBeInTheDocument();
     expect(screen.queryByText(/^File:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Line/)).not.toBeInTheDocument();
   });
@@ -73,7 +74,8 @@ describe("FindingCard — DAST treatment", () => {
 
     render(<FindingCard finding={finding} onSelect={vi.fn()} />);
 
-    expect(screen.getByText("1 endpoint · 3 steps")).toBeInTheDocument();
+    expect(screen.getByText("1 endpoint")).toBeInTheDocument();
+    expect(screen.getByText("3 steps")).toBeInTheDocument();
   });
 
   it("shows a placeholder when a dynamic finding has no endpoints", () => {
@@ -82,7 +84,8 @@ describe("FindingCard — DAST treatment", () => {
     render(<FindingCard finding={finding} onSelect={vi.fn()} />);
 
     expect(screen.getByText("No endpoints reported.")).toBeInTheDocument();
-    expect(screen.getByText("0 endpoints · 0 steps")).toBeInTheDocument();
+    expect(screen.getByText("0 endpoints")).toBeInTheDocument();
+    expect(screen.getByText("0 steps")).toBeInTheDocument();
   });
 
   it("is unchanged for a normal SAST finding", () => {

@@ -18,6 +18,7 @@ vi.mock("../lib/mutations", () => ({
 }));
 
 vi.mock("../lib/queries", () => ({
+  useCweMeta: () => ({ data: undefined }),
   useFinding: () => ({ data: null, isLoading: false }),
   useFindingNotes: () => ({ data: [], isLoading: false }),
   useFindingTimeline: () => ({ data: [], isLoading: false }),
@@ -121,6 +122,61 @@ describe("FindingDetailTabs", () => {
     expect(screen.getByRole("button", { name: /show fix/i })).toBeInTheDocument();
   });
 
+  it("shows impact, mitigation, location and references for a SAST finding", () => {
+    render(
+      <FindingDetailTabs
+        finding={buildFinding({
+          impact: "Files can be overwritten.",
+          mitigation: "Validate the name:\n\n```go\nfilepath.Rel(a, b)\n```",
+          references: "['https://owasp.org/a', 'https://go.dev/b']",
+        })}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Impact" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Mitigation" })).toBeInTheDocument();
+    expect(screen.getByText("filepath.Rel(a, b)").closest("pre")).not.toBeNull();
+    expect(screen.getByText("src/app.py:15")).toBeInTheDocument();
+    expect(screen.getAllByRole("link")).toHaveLength(2);
+  });
+
+  it("shows impact once when the description already contains it", () => {
+    render(
+      <FindingDetailTabs
+        finding={buildFinding({ description: "## Impact\n\nFiles can be overwritten.", impact: "Files can be overwritten." })}
+      />,
+    );
+
+    expect(screen.getAllByText("Files can be overwritten.")).toHaveLength(1);
+  });
+
+  it("keeps a short impact whose word also occurs inside the description", () => {
+    render(<FindingDetailTabs finding={buildFinding({ description: "Highly privileged code runs it.", impact: "High" })} />);
+
+    expect(screen.getByRole("heading", { name: "Impact" })).toBeInTheDocument();
+    expect(screen.getByText("High")).toBeInTheDocument();
+  });
+
+  it("puts a heading written in the description below the section heading", () => {
+    render(<FindingDetailTabs finding={buildFinding({ description: "## Root cause\n\nNo check." })} />);
+
+    expect(screen.getByRole("heading", { level: 2, name: "Description" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 4, name: "Root cause" })).toBeInTheDocument();
+  });
+
+  it("filters the list by CWE from the expanded preview, and only names it on the full page", () => {
+    const onToggleCwe = vi.fn();
+    const finding = buildFinding({ cwe: 639 });
+    const view = render(<FindingDetailTabs finding={finding} embedded onToggleCwe={onToggleCwe} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "CWE-639" }));
+    expect(onToggleCwe).toHaveBeenCalledWith("639");
+
+    view.rerender(<FindingDetailTabs finding={finding} />);
+    expect(screen.getByText("CWE-639")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "CWE-639" })).not.toBeInTheDocument();
+  });
+
   it("does not show fix panel when fix is absent", () => {
     const aiResponse: AIResponse = {
       verdict: "uncertain",
@@ -151,13 +207,13 @@ describe("FindingDetailTabs — DAST finding view", () => {
     });
   }
 
-  it("shows Affected Endpoints and Attack Vector blocks in Overview for a DAST finding", () => {
+  it("shows the endpoint, parameter, payload, CVSS and references in Technical details", () => {
     render(<FindingDetailTabs finding={buildDastFinding()} />);
 
     expect(screen.getByText("Affected Endpoints")).toBeInTheDocument();
     expect(screen.getByText("https://api.example.com/v1/subscriptions/123")).toBeInTheDocument();
 
-    expect(screen.getByText("Attack Vector")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Technical details" })).toBeInTheDocument();
     expect(screen.getByText("subscription_id")).toBeInTheDocument();
     expect(screen.getByText("' OR 1=1--")).toBeInTheDocument();
     expect(screen.getByText(/CVSS:3\.1/)).toBeInTheDocument();
@@ -168,11 +224,18 @@ describe("FindingDetailTabs — DAST finding view", () => {
     );
   });
 
+  it("says so when a DAST finding reports no endpoints", () => {
+    render(<FindingDetailTabs finding={buildDastFinding({ affectedEndpoints: [] })} />);
+
+    expect(screen.getByText("No endpoints reported.")).toBeInTheDocument();
+  });
+
   it("does not show DAST blocks for a normal SAST finding", () => {
     render(<FindingDetailTabs finding={buildFinding()} />);
 
     expect(screen.queryByText("Affected Endpoints")).not.toBeInTheDocument();
-    expect(screen.queryByText("Attack Vector")).not.toBeInTheDocument();
+    expect(screen.queryByText("Parameter")).not.toBeInTheDocument();
+    expect(screen.queryByText("Payload")).not.toBeInTheDocument();
   });
 
   it("renders a reference with another scheme as plain text", () => {
@@ -182,7 +245,7 @@ describe("FindingDetailTabs — DAST finding view", () => {
     expect(screen.queryByRole("link", { name: "javascript:alert(1)" })).not.toBeInTheDocument();
   });
 
-  it("relabels the Code tab to Evidence and shows structured steps to reproduce for a DAST finding", () => {
+  it("relabels the Code tab to Steps to reproduce and shows structured steps to reproduce for a DAST finding", () => {
     const finding = buildDastFinding({
       stepsToReproduce:
         "1. Authenticate as tenant A\n   Request: `curl -sk https://api.example.com/v1/login`\n   Expected: HTTP 200 with a session token\n2. Request tenant B's resource\n   Request: `curl -sk https://api.example.com/v1/subscriptions/456`\n   Expected: HTTP 200 with tenant B's private data",
@@ -190,7 +253,7 @@ describe("FindingDetailTabs — DAST finding view", () => {
     render(<FindingDetailTabs finding={finding} />);
 
     expect(screen.queryByRole("button", { name: "Code" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Steps to reproduce" }));
 
     expect(screen.getByText("Authenticate as tenant A")).toBeInTheDocument();
     expect(screen.getByText("Request tenant B's resource")).toBeInTheDocument();
@@ -205,7 +268,7 @@ describe("FindingDetailTabs — DAST finding view", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Steps to reproduce" }));
 
     expect(screen.getByText(/Authenticate as tenant A/)).toBeInTheDocument();
   });
@@ -238,7 +301,7 @@ describe("FindingDetailTabs — DAST finding view", () => {
   it("keeps the Code tab and CodeSnippet for a normal SAST finding", () => {
     render(<FindingDetailTabs finding={buildFinding()} />);
 
-    expect(screen.queryByRole("button", { name: "Evidence" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Steps to reproduce" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Code" }));
   });
 });

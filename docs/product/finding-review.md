@@ -16,9 +16,9 @@ out of scope, or duplicate.
 
 A DAST finding (dynamic, or imported from a DAST report — see
 [DAST integration](../integrations/dast.md)) uses dynamic evidence. The detail
-view shows affected endpoints and an attack vector (parameter, payload, CVSS),
-and its evidence tab shows numbered steps-to-reproduce. References appear in
-the overview, including the deep link to the full report. It is still an
+view shows affected endpoints, the parameter, payload and CVSS under Technical
+details, and its Steps to reproduce tab shows the numbered steps. References
+appear under Technical details. It is still an
 ordinary finding record: notes, history, work-item
 links, severity changes, and every closing/risk-acceptance action below work
 identically to any other finding.

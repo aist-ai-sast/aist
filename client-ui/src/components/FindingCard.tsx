@@ -6,6 +6,7 @@ import { findingStatusBadgeClass, severityBadgeClass } from "../lib/badgeStyles"
 import { getFindingStatusBadges, isDastFinding } from "../lib/findingStatus";
 import { PROVIDER_ICON_PATHS } from "../lib/providerIcons";
 import AiVerdictBadge from "./AiVerdictBadge";
+import { CodeEvidenceIcon, GlobeIcon, LineIcon } from "./findingIcons";
 import FindingSnippetPreview from "./FindingSnippetPreview";
 
 function EndpointsPreview({ endpoints }: { endpoints: string[] }) {
@@ -55,6 +56,8 @@ export default function FindingCard({
 }: FindingCardProps) {
   const createdLabel = formatDateForUI(finding.createdAt) ?? formatDateForUI(finding.date);
   const isDast = isDastFinding(finding);
+  const endpointCount = finding.affectedEndpoints?.length ?? 0;
+  const stepCount = isDast ? countReproductionSteps(finding.stepsToReproduce) : 0;
   return (
     <article
       className={[
@@ -157,12 +160,16 @@ export default function FindingCard({
       </div>
       <div className="mt-2 flex flex-wrap gap-3 text-xs text-slate-400">
         {isDast ? (
-          <span className="inline-flex items-center gap-1">
-            {finding.affectedEndpoints?.length ?? 0} endpoint
-            {(finding.affectedEndpoints?.length ?? 0) === 1 ? "" : "s"} ·{" "}
-            {countReproductionSteps(finding.stepsToReproduce)} step
-            {countReproductionSteps(finding.stepsToReproduce) === 1 ? "" : "s"}
-          </span>
+          <>
+            <span className="inline-flex items-center gap-1">
+              <GlobeIcon />
+              {`${endpointCount} endpoint${endpointCount === 1 ? "" : "s"}`}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <CodeEvidenceIcon />
+              {`${stepCount} step${stepCount === 1 ? "" : "s"}`}
+            </span>
+          </>
         ) : (
           <>
             <button
@@ -182,7 +189,12 @@ export default function FindingCard({
               </svg>
               <span className="truncate">File: {finding.filePath}</span>
             </button>
-            {finding.line && finding.line > 0 ? <span>Line {finding.line}</span> : null}
+            {finding.line && finding.line > 0 ? (
+              <span className="inline-flex items-center gap-1">
+                <LineIcon />
+                {`Line ${finding.line}`}
+              </span>
+            ) : null}
           </>
         )}
         {finding.projectVersion ? (
