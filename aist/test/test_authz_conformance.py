@@ -36,6 +36,7 @@ _DAST_TENANT_ROUTE_NAMES = frozenset({
     "pipeline_dast_coverage",
     "pipeline_dast_run",
     "pipeline_dast_queue",
+    "pipeline_dast_queue_refresh",
     "pipeline_dast_queue_command",
     "pipeline_dast_queue_command_outcome",
     "project_dast_target_onboarding",

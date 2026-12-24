@@ -1,4 +1,3 @@
-import { formatDistanceToNowStrict } from "date-fns";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
@@ -14,6 +13,7 @@ import PermissionGate from "../components/PermissionGate";
 import ImportPipelineDialog, { ImportUploadIcon } from "../components/ImportPipelineDialog";
 import { pipelineStatusBadgeClass, pipelineStatusLabel, pipelineStatusShortLabel } from "../lib/badgeStyles";
 import { dastOutcomeNarrative } from "../lib/dastNarrative";
+import { formatAge } from "../lib/dateDisplay";
 import DastRunPanels, { DastRunChips } from "../components/DastRunPanels";
 import {
   describePipelinesFilters,
@@ -40,14 +40,6 @@ function formatDate(value?: string | null) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
   return date.toLocaleString();
-}
-
-/** "3 days ago" for the phone row, where a full timestamp costs a line and says less. */
-function formatAge(value?: string | null) {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return formatDistanceToNowStrict(date, { addSuffix: true });
 }
 
 /**

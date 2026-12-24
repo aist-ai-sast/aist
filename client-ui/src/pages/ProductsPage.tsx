@@ -17,6 +17,7 @@ import { toUserMessage } from "../lib/api";
 import PaginationBar from "../components/PaginationBar";
 import PageErrorState from "../components/PageErrorState";
 import { SEVERITY_ORDER, severityBarClass } from "../lib/badgeStyles";
+import { formatAge, formatDateForUI } from "../lib/dateDisplay";
 
 const RISK_SCORE_META: Record<NonNullable<RiskScore["label"]>, { className: string }> = {
   critical: { className: "border-danger-500/40 bg-danger-500/10 text-danger-200" },
@@ -46,21 +47,6 @@ const statusOptions = [
   { value: "active",   label: "Active" },
   { value: "inactive", label: "Inactive" },
 ];
-
-function formatRelativeTime(value?: string | null): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  const diff = Date.now() - date.getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1)  return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  return date.toLocaleDateString();
-}
 
 function sortSummaries(items: ProductSummary[], sort: string): ProductSummary[] {
   return [...items].sort((a, b) => {
@@ -238,7 +224,7 @@ export default function ProductsPage() {
       .map((v) => new Date(v as string).getTime())
       .filter((v) => !Number.isNaN(v));
     if (!times.length) return null;
-    return formatRelativeTime(new Date(Math.max(...times)).toISOString());
+    return formatAge(new Date(Math.max(...times)).toISOString());
   }, [summaries]);
 
   if (summariesQuery.isError) {
@@ -322,7 +308,7 @@ export default function ProductsPage() {
                     className: "border-night-500 bg-night-800 text-slate-400",
                   })
                 : null;
-              const relativeTime = formatRelativeTime(summary.lastPipeline?.updated);
+              const relativeTime = formatAge(summary.lastPipeline?.updated);
               return (
                 <article
                   key={summary.productId}
@@ -390,7 +376,9 @@ export default function ProductsPage() {
                       <span className="text-xs text-slate-500">No pipeline</span>
                     )}
                     {relativeTime ? (
-                      <span className="text-xs text-slate-500">{relativeTime}</span>
+                      <span className="text-xs text-slate-500" title={formatDateForUI(summary.lastPipeline?.updated) ?? undefined}>
+                        {relativeTime}
+                      </span>
                     ) : null}
                   </div>
 

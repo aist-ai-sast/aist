@@ -2,10 +2,10 @@
 Tenant-scoped proxy over one DAST run's work queue.
 
 The page this serves holds no DAST vocabulary of its own: the gateway's descriptor carries the
-wording, the icons and the form fields, and each row carries what may be done to it. These two
-endpoints pass that through under AIST's own authorization, and the command endpoint re-resolves
-every action against the gateway before sending it, so a browser can neither choose an address nor
-reach an action it was not offered.
+wording, the icons and the form fields, and each row carries what may be done to it. The endpoints
+pass that through under AIST's own authorization, and a worker re-resolves every command against the
+gateway before sending it, so a browser can neither choose an address nor reach an action it was not
+offered.
 """
 
 from __future__ import annotations
@@ -23,12 +23,18 @@ from aist.authz import Action, AISTAPIView, Audience, ResourcePolicy
 from aist.models import AISTPipeline
 from aist.services.dast_queue import (
     QUEUE_ORDERING_CHOICES,
-    DastQueueError,
     QueueView,
-    command_outcome,
     enqueue_command,
     presented_page,
     read_queue,
+    request_refresh,
+)
+from aist.services.dast_queue_state import (
+    CommandState,
+    DastQueueError,
+    QueueCommand,
+    QueueErrorCode,
+    command_outcome,
 )
 
 logger = logging.getLogger(__name__)
@@ -62,11 +68,9 @@ class DastQueueReadRequestSerializer(serializers.Serializer):
 
     One snapshot holds the whole queue, and the page selects the gateway's declared memberships
     from what it already has. ``ordering`` asks for the rows in one column's order, which this
-    endpoint applies rather than the page. ``force`` is the operator's own Refresh, which asks a
-    worker for a fresh read instead of waiting for the gateway's own cadence to come round.
+    endpoint applies rather than the page.
     """
 
-    force = serializers.BooleanField(required=False, default=False)
     ordering = serializers.ChoiceField(choices=QUEUE_ORDERING_CHOICES, required=False, allow_blank=True, default="")
 
 
@@ -124,18 +128,27 @@ class DastQueueReadResponseSerializer(serializers.Serializer):
 
     They are passed through as data rather than re-declared field by field: their vocabulary is the
     gateway's to extend, and a schema here would have to be edited every time it did. ``reading``
-    says a worker has been asked and nothing has been stored yet; ``stale`` says what is shown is
-    older than the cadence and a fresh read is already on its way.
+    says nothing has been stored yet and a first read is asked for; ``stale`` says a newer snapshot
+    is due and asked for; ``overdue`` says the read asked for has not come, so nothing is reading the
+    gateway. ``fetched_at`` is when the read that brought the snapshot began.
     """
 
     available = serializers.BooleanField()
-    reading = serializers.BooleanField(required=False)
-    stale = serializers.BooleanField(required=False)
+    reading = serializers.BooleanField()
+    stale = serializers.BooleanField()
+    overdue = serializers.BooleanField()
+    refresh_seconds = serializers.IntegerField()
     run_id = serializers.CharField(allow_blank=True)
-    fetched_at = serializers.CharField(allow_blank=True, required=False)
+    fetched_at = serializers.DateTimeField(allow_null=True)
     descriptor = serializers.JSONField(required=False)
     page = serializers.JSONField(required=False)
     unavailable = DastQueueUnavailableSerializer(required=False)
+
+
+class DastQueueRefreshSerializer(serializers.Serializer):
+    #: When the read was asked for; the snapshot it brings has a later ``fetched_at``. Null when
+    #: there is nothing to read: the pipeline names no run, or its run has finished.
+    requested_at = serializers.DateTimeField(allow_null=True)
 
 
 class DastQueueCommandAcceptedSerializer(serializers.Serializer):
@@ -146,42 +159,41 @@ class DastQueueCommandAcceptedSerializer(serializers.Serializer):
 class DastQueueCommandOutcomeSerializer(serializers.Serializer):
     #: ``queued`` while the worker still has it, ``done`` once it answered, and ``unknown`` for a
     #: request id this operator never sent or whose answer has expired.
-    state = serializers.ChoiceField(choices=["queued", "done", "unknown"])
+    state = serializers.ChoiceField(choices=[state.value for state in CommandState])
+    done = serializers.BooleanField()
+    #: When the answer was stored; a queue with a later ``fetched_at`` shows what the command did.
+    answered_at = serializers.DateTimeField(allow_null=True)
     accepted = serializers.BooleanField()
     receipt = serializers.JSONField(required=False)
     refusal = serializers.JSONField(required=False)
 
 
 def _view_payload(view: QueueView, ordering: str) -> dict[str, object]:
-    if view.unavailable is not None:
-        return {
-            "available": False,
-            "reading": False,
-            "run_id": view.run_id,
-            "unavailable": {"code": view.unavailable.code, "detail": view.unavailable.detail},
-        }
-    if not view.available:
-        return {"available": False, "reading": view.reading, "run_id": view.run_id}
-    return {
-        "available": True,
-        "reading": False,
+    payload = {
+        "available": view.available,
+        "reading": view.reading,
         "stale": view.stale,
+        "overdue": view.overdue,
+        "refresh_seconds": view.refresh_seconds,
         "run_id": view.run_id,
         "fetched_at": view.fetched_at,
-        "descriptor": view.descriptor,
-        "page": presented_page(view.page, view.descriptor, ordering),
     }
+    if view.unavailable is not None:
+        payload["unavailable"] = {"code": view.unavailable.code, "detail": view.unavailable.detail}
+    if view.available:
+        payload["descriptor"] = view.descriptor
+        payload["page"] = presented_page(view.page, view.descriptor, ordering)
+    return payload
 
 
 class PipelineDastQueueAPI(AISTAPIView):
 
-    """Read one page of a DAST run's queue, with the descriptor it is rendered from."""
+    """
+    Read a DAST run's stored queue, with the descriptor it is rendered from.
 
-    # Reading is cached under the gateway's own cadence, but `force` bypasses that cache, so the
-    # endpoint is still a way to reach a tenant-supplied host on demand; it shares the queue
-    # surface's bound with the command endpoint.
-    throttle_scope = "aist_dast_queue"
-    throttle_classes = [SharedScopedRateThrottle]
+    Not rate limited: it serves what a worker stored, and however many pages are open they ask for a
+    newer snapshot at most once per debounce window.
+    """
 
     authz = _PLATFORM_DAST_QUEUE_POLICY
 
@@ -192,7 +204,6 @@ class PipelineDastQueueAPI(AISTAPIView):
             400: OpenApiResponse(description="Unreadable query parameter"),
             403: OpenApiResponse(description="The caller may not read this pipeline"),
             404: OpenApiResponse(description="Not found"),
-            429: OpenApiResponse(description="Reading this queue is rate limited"),
         },
         tags=[AISTApiTag.PIPELINES.value],
         summary="Read the DAST run queue",
@@ -207,8 +218,38 @@ class PipelineDastQueueAPI(AISTAPIView):
         pipeline = self.resolve(id=pipeline_id)
         query = DastQueueReadRequestSerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        view = read_queue(pipeline, force=query.validated_data["force"])
+        view = read_queue(pipeline)
         return Response(_view_payload(view, query.validated_data["ordering"]), status=status.HTTP_200_OK)
+
+
+class PipelineDastQueueRefreshAPI(AISTAPIView):
+
+    """Ask for a DAST run's queue to be read from the gateway now."""
+
+    # Reaches a tenant-supplied host on demand, so it shares the command endpoint's bound.
+    throttle_scope = "aist_dast_queue"
+    throttle_classes = [SharedScopedRateThrottle]
+
+    authz = _PLATFORM_DAST_QUEUE_POLICY
+
+    @extend_schema(
+        request=None,
+        responses={
+            202: DastQueueRefreshSerializer,
+            403: OpenApiResponse(description="The caller may not operate this pipeline"),
+            404: OpenApiResponse(description="Not found"),
+            429: OpenApiResponse(description="Refreshing this queue is rate limited"),
+        },
+        tags=[AISTApiTag.PIPELINES.value],
+        summary="Refresh the DAST run queue",
+        description=(
+            "Hands the gateway read to a worker instead of waiting for the queue's own interval. "
+            "The newer queue arrives through the read endpoint once the worker has stored it."
+        ),
+    )
+    def post(self, request, pipeline_id: str, *args, **kwargs) -> Response:
+        pipeline = self.resolve(id=pipeline_id)
+        return Response({"requested_at": request_refresh(pipeline)}, status=status.HTTP_202_ACCEPTED)
 
 
 class PipelineDastQueueCommandAPI(AISTAPIView):
@@ -250,44 +291,34 @@ class PipelineDastQueueCommandAPI(AISTAPIView):
         body.is_valid(raise_exception=True)
         payload = body.validated_data
         try:
-            enqueue_command(
-                pipeline,
-                action=payload["action"],
-                item_id=payload["item_id"],
-                values=payload["values"],
-                request_id=payload["request_id"],
-                expected_revision=payload["expected_revision"],
-                actor=request.user.get_username(),
-            )
+            enqueue_command(pipeline, QueueCommand(**payload, actor=request.user.get_username()))
         except DastQueueError as exc:
             # The only commands AIST itself turns down are those with no run to address.
             # Everything the gateway refuses is heard by the worker and collected from the outcome
             # endpoint, never from here.
             logger.warning("DAST queue command not accepted on pipeline %s: %s %r",
                            pipeline.id, exc.code, exc.detail)
-            if exc.code == "RUN_NOT_REPORTED":
+            if exc.code == QueueErrorCode.RUN_NOT_REPORTED:
                 raise QueueNotAddressableYet from exc
-            if exc.code != "NO_RUN":
+            if exc.code != QueueErrorCode.NO_RUN:
                 # A refusal this endpoint has no answer for is a fault to be seen and given its own
                 # answer, not a 404 telling the caller the pipeline is gone.
                 raise
             msg = "This pipeline has no DAST run to command."
             raise NotFound(msg) from exc
         return Response(
-            {"request_id": payload["request_id"], "state": "queued"},
+            {"request_id": payload["request_id"], "state": CommandState.QUEUED},
             status=status.HTTP_202_ACCEPTED,
         )
 
 
 class PipelineDastQueueCommandOutcomeAPI(AISTAPIView):
 
-    """Collect what became of one command this page sent."""
+    """
+    Collect what became of one command this page sent.
 
-    # Its own budget: this reads the cache the worker wrote and reaches no gateway, while a page
-    # collects one answer about twenty times. Sharing the gateway's bound would let an operator's
-    # own polling spend what their next command needs.
-    throttle_scope = "aist_dast_queue_poll"
-    throttle_classes = [SharedScopedRateThrottle]
+    Not rate limited: it reads the cache the worker wrote, and the commands it is polled for are.
+    """
 
     authz = _PLATFORM_DAST_QUEUE_POLICY
 
@@ -296,7 +327,6 @@ class PipelineDastQueueCommandOutcomeAPI(AISTAPIView):
             200: DastQueueCommandOutcomeSerializer,
             403: OpenApiResponse(description="The caller may not read this pipeline"),
             404: OpenApiResponse(description="Not found"),
-            429: OpenApiResponse(description="Collecting outcomes is rate limited"),
         },
         tags=[AISTApiTag.PIPELINES.value],
         summary="Read a DAST queue command outcome",
@@ -314,6 +344,8 @@ class PipelineDastQueueCommandOutcomeAPI(AISTAPIView):
         return Response(
             {
                 "state": outcome.state,
+                "done": outcome.done,
+                "answered_at": outcome.answered_at,
                 "accepted": outcome.accepted,
                 "receipt": outcome.receipt,
                 "refusal": outcome.refusal,

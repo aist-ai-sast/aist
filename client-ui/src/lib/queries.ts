@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import type {
   AIResponse,
@@ -25,6 +25,7 @@ import { type FindingsFilterUrlState, toFindingsApiFilters } from "./findingsFil
 import { getRoute } from "./routes";
 import type { OrganizationAction } from "./auth";
 import type { IntegrationType } from "./integrationTypes";
+import type { TaskStatus } from "./useTaskStatus";
 import { normalizeDastRunSummary, type DastRunSummaryApi } from "./dastRun";
 
 type WorkItemLinkApi = {
@@ -1266,12 +1267,6 @@ export function useProjectDastBindings(projectId?: number) {
   });
 }
 
-/** A dispatched task's status as a status endpoint reports it; ``done`` once its outcome is final. */
-export type TaskStatus = {
-  state: string;
-  done: boolean;
-};
-
 export type ValidationTaskStatus = TaskStatus & {
   valid: boolean | null;
   detail: string;
@@ -1284,36 +1279,6 @@ export type TicketOptionsTaskStatus = TaskStatus & {
   priority_settable: boolean;
   detail: string;
 };
-
-const TASK_POLL_INTERVAL_MS = 2000;
-/** Polls of a task that never reports done before it is given up on: five minutes. */
-const TASK_POLL_LIMIT = 150;
-
-/** How many times a status query has been answered, with a status or with an error. */
-function pollCount(state: { dataUpdateCount: number; errorUpdateCount: number }) {
-  return state.dataUpdateCount + state.errorUpdateCount;
-}
-
-/**
- * Polls a dispatched task's status URL until the backend reports it done, at most ``TASK_POLL_LIMIT`` times
- * whether a poll is answered or fails; ``timedOut`` once the limit passed without it.
- */
-export function useTaskStatus<T extends TaskStatus>(statusUrl: string | null): { data?: T; timedOut: boolean } {
-  const queryKey = ["task-status", statusUrl];
-  const query = useQuery({
-    queryKey,
-    queryFn: () => fetchJson<T>(statusUrl!),
-    enabled: Boolean(statusUrl),
-    retry: false,
-    // Every answer re-renders, an unchanged pending status included.
-    notifyOnChangeProps: ["data", "dataUpdatedAt", "errorUpdatedAt"],
-    refetchInterval: (current) =>
-      current.state.data?.done || pollCount(current.state) >= TASK_POLL_LIMIT ? false : TASK_POLL_INTERVAL_MS,
-  });
-  const state = useQueryClient().getQueryState(queryKey);
-  const polls = state ? pollCount(state) : 0;
-  return { data: query.data, timedOut: Boolean(statusUrl) && !query.data?.done && polls >= TASK_POLL_LIMIT };
-}
 
 const PIPELINE_TERMINAL_STATUSES = new Set(["FINISHED", "FINISHED_WITH_WARNINGS"]);
 

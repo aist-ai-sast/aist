@@ -13,11 +13,12 @@ import logging
 from celery import shared_task
 
 from aist.models import AISTPipeline
-from aist.services.dast_queue import (
+from aist.services.dast_queue_gateway import apply_command, refresh_snapshot
+from aist.services.dast_queue_state import (
     CommandOutcome,
+    CommandState,
     DastQueueError,
-    apply_command,
-    refresh_snapshot,
+    QueueCommand,
     store_command_outcome,
 )
 
@@ -66,22 +67,22 @@ def apply_dast_queue_command(
     )
     if pipeline is None:
         return
+    command = QueueCommand(
+        action=action,
+        item_id=item_id,
+        values=values,
+        request_id=request_id,
+        expected_revision=expected_revision,
+        actor=actor,
+    )
     try:
-        outcome = apply_command(
-            pipeline,
-            action=action,
-            item_id=item_id,
-            values=values,
-            request_id=request_id,
-            expected_revision=expected_revision,
-            actor=actor,
-        )
+        outcome = apply_command(pipeline, command)
     except DastQueueError as exc:
         outcome = CommandOutcome(
-            state="done",
+            state=CommandState.DONE,
             accepted=False,
             refusal={"code": exc.code, "message": "", "field": "", "allowed": []},
         )
-    store_command_outcome(pipeline_id, actor, request_id, outcome)
+    store_command_outcome(pipeline_id, command, outcome)
     # What the command did is only visible in the queue it changed, so read it again straight away.
     refresh_dast_queue.delay(pipeline_id)

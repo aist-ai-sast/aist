@@ -2,10 +2,11 @@ import React, { createContext, useContext } from "react";
 import PermissionGate from "../../components/PermissionGate";
 import { Button, Tooltip } from "antd";
 import { EyeOutlined } from "@ant-design/icons";
+import { Icon } from "./terms.jsx";
 
 export const QueuePermission = createContext(false);
 
-export function QueueAction({ run, action, onClick, Icon, iconOnly = false }) {
+export function QueueAction({ run, action, onClick, iconOnly = false }) {
   const meta = run.descriptor.action_catalog[action.name] || {};
   const title = meta.title || meta.verb || action.name;
   const allowed = useContext(QueuePermission);
@@ -30,7 +31,7 @@ export function QueueAction({ run, action, onClick, Icon, iconOnly = false }) {
   );
 }
 
-export function QueueItemActions({ run, row, onOpen, onCommand, Icon }) {
+export function QueueItemActions({ run, row, onOpen, onCommand }) {
   return (
     <div className="wb-item-actions">
       <Tooltip title="Full details">
@@ -49,7 +50,6 @@ export function QueueItemActions({ run, row, onOpen, onCommand, Icon }) {
           run={run}
           action={action}
           onClick={(action) => onCommand(action, row.item_id)}
-          Icon={Icon}
           iconOnly
         />
       ))}

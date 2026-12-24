@@ -346,7 +346,7 @@ request and admission checks.
 
 While a DAST run exists, the work it still owes can be read — and, with the
 right gateway permission, steered — from the administrative AIST pipeline page
-(superusers only). Queue reads, commands and command outcomes also live under
+(superusers only). Queue reads, refreshes, commands and command outcomes also live under
 `/aist-admin/api/v2/aist/`; scoped personal access tokens cannot access them.
 It lists the job currently holding a claim, the jobs waiting
 behind it, the results the run has yet to record, any operator hold, and the
@@ -473,16 +473,19 @@ queue may still be changed.
 A finished run is read once and never polled again; its queue is a record of
 what the run did, not something that will move. Whether such a page still offers
 any control is the gateway's answer, and in practice the one it keeps offering
-is releasing an operator hold.
+is releasing an operator hold. A command on a finished run is the exception: its
+queue is read again until a read that began after the command's answer is stored.
 
 ### Cadence, freshness, and cost
 
 How often to ask is the gateway's decision. The descriptor carries the interval
-— one minute today — and the block re-reads on it. When the stored queue is
-older than that interval, a worker is asked for a fresh one and the block says a
-read is on its way while it keeps showing what it already has. **Refresh** asks
-for that read at once instead of waiting for the interval; it is still a worker
-that goes to the gateway.
+— one minute today. While its tab is visible, the block re-reads the stored
+queue every few seconds, which reaches no gateway. When that queue is older than
+the interval, a worker is asked for a fresh one and the block says a read is on
+its way while it keeps showing what it already has; when the read does not come,
+it says the gateway has not been re-read. **Refresh** asks for that read at once
+instead of waiting for the interval; it is still a worker that goes to the
+gateway.
 
 Upstream this costs one read per interval however many pipeline pages are open,
 because they all render the same stored queue and a stale one asks for at most
@@ -492,15 +495,13 @@ in place with its own age on it rather than emptying the block over one bad
 call. A command is followed by a fresh read, so what the operator sees next
 reports what the command actually did.
 
-Reading the queue and sending commands share one rate limit per user. A sort is
-a read too: each column-header click re-reads the stored queue in the new order.
-When the limit is reached, the block keeps the queue it shows and says the reads
-were too frequent, and a command sent meanwhile is reported as not sent.
+**Refresh** and commands share one rate limit per user, because each reaches the
+gateway on demand. When it is reached, the block says why the Refresh was not
+accepted and keeps updating by itself, and a command sent meanwhile is reported
+as not sent. Reading the stored queue, a sort included, is not rate limited.
 
-Collecting a command's answer reads what the worker left behind, and a page asks
-for one answer many times while it waits. It is therefore bounded separately
-from reads and commands, so a page waiting on one answer cannot spend the budget
-the next command needs.
+Collecting a command's answer is not rate limited either: it reads what the
+worker left behind, and the commands it is collected for are themselves bounded.
 
 ### What an operator may send
 
@@ -523,8 +524,8 @@ is sent: AIST confirms it holds the decision, and the gateway's answer arrives
 afterwards under that same identifier, left where the process serving the page
 can collect it — see
 [runtime deployment](../architecture/runtime-deployment.md#state-and-queued-work).
-The command receipt remains visible across automatic refreshes until another
-command replaces it. A refusal is shown as the gateway wrote it, including which field was at fault
+Each command sent keeps its own labelled answer on the page, across automatic
+refreshes, until the operator dismisses it or leaves the page. A refusal is shown as the gateway wrote it, including which field was at fault
 and what that field allows. An answer is collectable only by the operator who
 sent it, and only for a while — and not at all while that shared store is
 unreachable, although the command itself was still sent. After that the queue
@@ -532,8 +533,8 @@ itself is the record.
 
 The endpoints behind the block are platform-administrator API, like stopping a
 pipeline: they admit only platform administrators, then resolve the run with
-project read access to read a queue and project-operate permission to command
-one. See
+project read access to read a queue and project-operate permission to refresh or
+command one. See
 [access control and roles](../security/access-control-and-roles.md).
 
 ### When part of a payload cannot be read

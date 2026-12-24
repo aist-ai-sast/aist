@@ -243,14 +243,10 @@ AIST_PIPELINE_IMPORT_THROTTLE_RATE = env("DD_AIST_PIPELINE_IMPORT_THROTTLE_RATE"
 # (toggling is_active is enough) and turn this installation into a traffic source aimed at that
 # host. Scheduling already debounces bursts; this bounds the sustained rate.
 AIST_DAST_GATEWAY_PROBE_THROTTLE_RATE = env("DD_AIST_DAST_GATEWAY_PROBE_THROTTLE_RATE", default="60/hour")  # noqa: F405
-# Reading a run's queue is served from a short-lived cache, but an operator's Refresh bypasses it and
-# every command reaches the gateway, so the queue surface carries its own bound. Sized for a page
-# that re-reads itself once a minute per open pipeline, with room for several operators at once.
+# An operator's Refresh and every command reach the gateway, so together they carry one bound per
+# user. A page keeping itself current or collecting a command's answer reads what a worker stored,
+# reaches no gateway and does not count against it.
 AIST_DAST_QUEUE_THROTTLE_RATE = env("DD_AIST_DAST_QUEUE_THROTTLE_RATE", default="240/hour")  # noqa: F405
-# Collecting a command's answer reaches no gateway at all -- it reads the cache the worker wrote --
-# and a page collects one answer about twenty times while the worker is out. Sharing the bound above
-# would let an operator's own polling spend the budget their next command needs.
-AIST_DAST_QUEUE_POLL_THROTTLE_RATE = env("DD_AIST_DAST_QUEUE_POLL_THROTTLE_RATE", default="1200/hour")  # noqa: F405
 # A project tag write copies the tags onto every engagement, test and finding of that product, one
 # save each, so the bound is sized against the work it starts rather than the request. A Maintainer
 # editing a handful of cards stays far below it.
@@ -276,7 +272,6 @@ REST_FRAMEWORK.setdefault("DEFAULT_THROTTLE_RATES", {}).update({  # noqa: F405
     "aist_tracker_probe": AIST_TRACKER_PROBE_THROTTLE_RATE,
     "aist_dast_onboarding_write": AIST_DAST_ONBOARDING_WRITE_THROTTLE_RATE,
     "aist_dast_queue": AIST_DAST_QUEUE_THROTTLE_RATE,
-    "aist_dast_queue_poll": AIST_DAST_QUEUE_POLL_THROTTLE_RATE,
     "aist_auth_login": AIST_AUTH_LOGIN_THROTTLE_RATE,
     "aist_auth_set_password": AIST_AUTH_SET_PASSWORD_THROTTLE_RATE,
     "aist_invite_email": AIST_INVITE_EMAIL_THROTTLE_RATE,

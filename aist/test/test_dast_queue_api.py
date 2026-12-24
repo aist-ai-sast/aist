@@ -11,6 +11,7 @@ id appears here.
 
 from __future__ import annotations
 
+import time
 from contextlib import contextmanager
 from datetime import timedelta
 from html.parser import HTMLParser
@@ -18,12 +19,13 @@ from unittest.mock import MagicMock, patch
 
 from django.conf import settings
 from django.core.cache import cache, caches
-from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from dojo.authorization.roles_permissions import Roles
 from dojo.models import Product_Type_Member, Role
 
+from aist.api.throttling import SharedScopedRateThrottle
 from aist.integrations.dast_config import DastTargetSnapshot
 from aist.integrations.dast_gateway_client import (
     DastGatewayClientError,
@@ -43,12 +45,9 @@ from aist.models import (
     OrgIntegrationType,
     PipelineExecutionType,
 )
-from aist.services.dast_queue import (
-    DastQueueError,
-    apply_command,
-    queue_is_addressable,
-    refresh_snapshot,
-)
+from aist.services.dast_queue import queue_is_addressable
+from aist.services.dast_queue_gateway import apply_command, refresh_snapshot
+from aist.services.dast_queue_state import DastQueueError, QueueCommand
 from aist.services.dast_targets import refresh_dast_targets
 from aist.tasks.dast_queue import apply_dast_queue_command, refresh_dast_queue
 from aist.test.dast_fixtures import perimeter_target_wire
@@ -226,13 +225,14 @@ class DastQueueAPITests(AISTApiBase):
         )
         DastExecutionState.objects.create(pipeline=self.pipeline, run_id=RUN)
         self.read_url = reverse("aist_admin_api:pipeline_dast_queue", args=[self.pipeline.id])
+        self.refresh_url = reverse("aist_admin_api:pipeline_dast_queue_refresh", args=[self.pipeline.id])
         self.command_url = reverse("aist_admin_api:pipeline_dast_queue_command", args=[self.pipeline.id])
 
     def _patch(self, fake):
         def scoped(*_args, **_kwargs):
             return _as_gateway(fake)
 
-        return patch("aist.services.dast_queue.scoped_dast_gateway_client", scoped)
+        return patch("aist.services.dast_queue_gateway.scoped_dast_gateway_client", scoped)
 
     def _snapshot(self, **overrides):
         defaults = {
@@ -250,7 +250,7 @@ class DastQueueAPITests(AISTApiBase):
         # The route to a gateway needs the worker's Docker socket and VPN sidecar. A request path
         # that tried would fail in production, so this asserts it never tries.
         self._snapshot()
-        with patch("aist.services.dast_queue.scoped_dast_gateway_client", side_effect=AssertionError):
+        with patch("aist.services.dast_queue_gateway.scoped_dast_gateway_client", side_effect=AssertionError):
             response = self.client.get(self.read_url)
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -287,18 +287,118 @@ class DastQueueAPITests(AISTApiBase):
         self._snapshot(page=frozen, fetched_at=timezone.now() - timedelta(days=2))
         with patch("aist.tasks.dast_queue.refresh_dast_queue.delay") as asked:
             body = self.client.get(self.read_url).json()
+            refresh = self.client.post(self.refresh_url)
         self.assertTrue(body["available"])
         self.assertTrue(body["page"]["mutations_frozen"])
+        self.assertEqual(refresh.json(), {"requested_at": None})
         asked.assert_not_called()
+
+    def test_a_queue_nobody_reads_is_told_from_one_nobody_has_looked_at(self):
+        # A page opened on an old queue has only just asked for a newer one. It is a fault only when
+        # that read does not come.
+        opened = timezone.now()
+        self._snapshot(fetched_at=opened - timedelta(minutes=30))
+
+        def overdue(at):
+            with (
+                patch("aist.services.dast_queue.timezone.now", return_value=at),
+                patch("aist.tasks.dast_queue.refresh_dast_queue.delay"),
+            ):
+                return self.client.get(self.read_url).json()["overdue"]
+
+        self.assertFalse(overdue(opened))
+        self.assertTrue(overdue(opened + timedelta(minutes=2)))
+
+        with self._patch(FakeGateway()):
+            refresh_dast_queue(str(self.pipeline.id))
+        self.assertFalse(overdue(opened + timedelta(hours=1)))
+
+    def test_a_queue_never_read_says_so_once_its_first_read_does_not_come(self):
+        opened = timezone.now()
+        with patch("aist.tasks.dast_queue.refresh_dast_queue.delay"):
+            first = self.client.get(self.read_url).json()
+            with patch("aist.services.dast_queue.timezone.now", return_value=opened + timedelta(minutes=2)):
+                later = self.client.get(self.read_url).json()
+        self.assertEqual((first["reading"], first["overdue"]), (True, False))
+        self.assertEqual((later["reading"], later["overdue"]), (True, True))
+
+    def test_a_page_opened_long_after_a_failed_read_starts_waiting_anew(self):
+        opened = timezone.now()
+        self._snapshot(fetched_at=opened - timedelta(hours=1))
+        with (
+            patch("aist.tasks.dast_queue.refresh_dast_queue.delay"),
+            patch("aist.services.dast_queue.REFRESH_WAIT_MEMORY_SECONDS", 1),
+        ):
+            self.client.get(self.read_url)
+            time.sleep(1.1)
+            with patch("aist.services.dast_queue.timezone.now", return_value=opened + timedelta(hours=5)):
+                body = self.client.get(self.read_url).json()
+        self.assertTrue(body["stale"])
+        self.assertFalse(body["overdue"])
+
+    def test_a_finished_run_is_read_until_what_a_command_did_is_shown(self):
+        # The read that follows a command may fail. Nothing else re-reads a finished run, so its
+        # queue stays due until a read that began after the command's answer is stored.
+        finished = _page(mutations_frozen=True, run_state="succeeded", state="paused")
+        self._snapshot(page=finished)
+        with patch("aist.tasks.dast_queue.refresh_dast_queue.delay") as asked:
+            self.assertFalse(self.client.get(self.read_url).json()["stale"])
+            self._run_command(FakeGateway(page=finished))
+            asked.reset_mock()
+            self.assertTrue(self.client.get(self.read_url).json()["stale"])
+            asked.assert_called_once()
+            self.assertIsNotNone(self.client.post(self.refresh_url).json()["requested_at"])
+
+        with self._patch(FakeGateway(page={**finished, "revision": 8, "state": "active"})):
+            refresh_dast_queue(str(self.pipeline.id))
+        body = self.client.get(self.read_url).json()
+        self.assertEqual(body["page"]["revision"], 8)
+        self.assertFalse(body["stale"])
+        self.assertIsNone(self.client.post(self.refresh_url).json()["requested_at"])
+
+    def test_the_queue_a_command_changed_is_dated_after_its_answer(self):
+        # A page tells the queue its command changed from one read before it by these two times.
+        before = _page()
+        changed = _page(revision=8)
+        gateway = FakeGateway(page=before)
+
+        def read_while_the_command_is_applied(run_id, **kwargs):
+            with patch("aist.tasks.dast_queue.refresh_dast_queue.delay"):
+                self._run_command(FakeGateway())
+            return DastQueueDocument(payload=before, etag="7")
+
+        gateway.queue_page = read_while_the_command_is_applied
+        with self._patch(gateway):
+            refresh_dast_queue(str(self.pipeline.id))
+
+        def dates():
+            with patch("aist.tasks.dast_queue.refresh_dast_queue.delay"):
+                read = self.client.get(self.read_url).json()
+            outcome = self.client.get(self._outcome_url("aist-1")).json()
+            return parse_datetime(read["fetched_at"]), parse_datetime(outcome["answered_at"])
+
+        fetched_at, answered_at = dates()
+        self.assertLess(fetched_at, answered_at)
+        with self._patch(FakeGateway(page=changed)):
+            refresh_dast_queue(str(self.pipeline.id))
+        fetched_at, answered_at = dates()
+        self.assertGreater(fetched_at, answered_at)
+
+    def test_a_refresh_no_worker_can_take_is_a_failure(self):
+        self._snapshot()
+        with patch("aist.tasks.dast_queue.refresh_dast_queue.delay", side_effect=OSError("broker unreachable")):
+            self.assertEqual(self.client.post(self.refresh_url).status_code, 500)
 
     def test_a_run_the_gateway_no_longer_serves_degrades_quietly(self):
         # An old run whose target left the token's allowlist answers UNKNOWN_RUN. For a finished
         # pipeline that is expected, so the block says so rather than showing an error.
-        self._snapshot(page={}, descriptor={}, unavailable_code="UNKNOWN_RUN",
-                       unavailable_detail="This run's queue is no longer available to AIST.")
+        snapshot = self._snapshot(page={}, descriptor={}, unavailable_code="UNKNOWN_RUN",
+                                  unavailable_detail="This run's queue is no longer available to AIST.")
         body = self.client.get(self.read_url).json()
         self.assertFalse(body["available"])
         self.assertEqual(body["unavailable"]["code"], "UNKNOWN_RUN")
+        # Dated like any other answer, so a page can tell the one its Refresh brought.
+        self.assertEqual(parse_datetime(body["fetched_at"]), snapshot.fetched_at)
 
     def test_a_running_pipeline_whose_run_id_has_not_arrived_says_so(self):
         # AIST records the provider's run id when its connector reports it, which for a run still in
@@ -321,6 +421,9 @@ class DastQueueAPITests(AISTApiBase):
         self.user.save(update_fields=["is_superuser"])
         Product_Type_Member.objects.filter(product_type=self.prod_type, user=self.user).delete()
         self.assertEqual(self.client.get(self.read_url).status_code, 403)
+        with patch("aist.tasks.dast_queue.refresh_dast_queue.delay") as asked:
+            self.assertEqual(self.client.post(self.refresh_url).status_code, 403)
+        asked.assert_not_called()
 
     def test_the_worker_stores_what_the_gateway_answered(self):
         fake = FakeGateway()
@@ -479,6 +582,14 @@ class DastQueueAPITests(AISTApiBase):
         self.assertEqual(snapshot.page["revision"], 7)
         self.assertEqual(snapshot.unavailable_code, "")
 
+    def _outcome_url(self, request_id):
+        return reverse("aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, request_id])
+
+    def _run_command(self, fake):
+        """Let a worker send the logged-in operator's command and store its answer."""
+        with self._patch(fake):
+            apply_dast_queue_command(str(self.pipeline.id), **self._command(), actor=self.user.username)
+
     def _command(self, **overrides):
         body = {
             "action": "cancel", "item_id": "item-1", "request_id": "aist-1",
@@ -489,17 +600,8 @@ class DastQueueAPITests(AISTApiBase):
 
     def _apply(self, fake, **overrides):
         """Run one command the way the worker does, from the arguments the endpoint hands it."""
-        sent = self._command(**overrides)
         with self._patch(fake):
-            return apply_command(
-                self.pipeline,
-                action=sent["action"],
-                item_id=sent["item_id"],
-                values=sent["values"],
-                request_id=sent["request_id"],
-                expected_revision=sent["expected_revision"],
-                actor="aist:tester",
-            )
+            return apply_command(self.pipeline, QueueCommand(**self._command(**overrides), actor="aist:tester"))
 
     def test_a_command_is_accepted_and_handed_to_a_worker(self):
         with patch("aist.tasks.dast_queue.apply_dast_queue_command.delay") as sent:
@@ -519,7 +621,8 @@ class DastQueueAPITests(AISTApiBase):
             "aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
         )
         # Until the worker answers, the page is told to keep waiting rather than that it failed.
-        self.assertEqual(self.client.get(outcome_url).json()["state"], "queued")
+        waiting = self.client.get(outcome_url).json()
+        self.assertEqual((waiting["state"], waiting["done"]), ("queued", False))
 
         fake = FakeGateway()
         with self._patch(fake):
@@ -529,7 +632,7 @@ class DastQueueAPITests(AISTApiBase):
                 expected_revision=7, actor=self.user.username,
             )
         body = self.client.get(outcome_url).json()
-        self.assertEqual(body["state"], "done")
+        self.assertTrue(body["done"])
         self.assertTrue(body["accepted"])
         self.assertEqual(body["receipt"]["revision"], 8)
 
@@ -644,20 +747,37 @@ class DastQueueAPITests(AISTApiBase):
         sent.assert_not_called()
 
     def test_collecting_an_answer_does_not_spend_what_the_next_command_needs(self):
-        # A page collects one answer about twenty times. On a shared budget an operator's own
-        # polling would lock them out of the queue they are working.
+        # A page polls for one answer until it comes. On a shared budget an operator's own polling
+        # would lock them out of the queue they are working.
         outcome_url = reverse(
             "aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
         )
-        rates = dict(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"],
-                     aist_dast_queue="2/hour", aist_dast_queue_poll="100/hour")
-        with override_settings(REST_FRAMEWORK=dict(settings.REST_FRAMEWORK,
-                                                   DEFAULT_THROTTLE_RATES=rates)):
+        rates = dict(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"], aist_dast_queue="2/hour")
+        with patch.object(SharedScopedRateThrottle, "THROTTLE_RATES", rates):
             for _ in range(20):
                 self.assertEqual(self.client.get(outcome_url).status_code, 200)
             with patch("aist.tasks.dast_queue.apply_dast_queue_command.delay"):
                 accepted = self.client.post(self.command_url, self._command(), format="json")
         self.assertEqual(accepted.status_code, 202)
+
+    def test_open_pages_keep_reading_while_refreshes_and_commands_share_one_bound(self):
+        # Several pages left open re-read the queue all day. That must not cost the operator the
+        # Refresh or the command they send, and must not stop when those reach their bound.
+        self._snapshot()
+        rates = dict(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"], aist_dast_queue="2/hour")
+        with (
+            patch.object(SharedScopedRateThrottle, "THROTTLE_RATES", rates),
+            patch("aist.tasks.dast_queue.refresh_dast_queue.delay") as asked,
+            patch("aist.tasks.dast_queue.apply_dast_queue_command.delay"),
+        ):
+            for _ in range(20):
+                self.assertEqual(self.client.get(self.read_url).status_code, 200)
+            self.assertEqual(self.client.post(self.refresh_url).status_code, 202)
+            self.assertEqual(self.client.post(self.command_url, self._command(), format="json").status_code, 202)
+            self.assertEqual(self.client.post(self.refresh_url).status_code, 429)
+            self.assertEqual(self.client.post(self.command_url, self._command(), format="json").status_code, 429)
+            self.assertEqual(self.client.get(self.read_url).status_code, 200)
+        asked.assert_called_once_with(str(self.pipeline.id))
 
     def test_a_command_the_broker_never_took_leaves_no_one_waiting(self):
         # A publication failure must not leave the page polling for a receipt that cannot arrive.
@@ -715,17 +835,22 @@ class DastQueueAPITests(AISTApiBase):
         for operation in ("get", "set", "add"):
             getattr(unreachable, operation).side_effect = OSError("valkey is down")
         with (
-            patch("aist.services.dast_queue.caches", {QUEUE_CACHE_ALIAS: unreachable}),
+            patch("aist.services.dast_queue_state.caches", {QUEUE_CACHE_ALIAS: unreachable}),
             patch("aist.tasks.dast_queue.refresh_dast_queue.delay") as asked,
             patch("aist.tasks.dast_queue.apply_dast_queue_command.delay") as sent,
         ):
             read = self.client.get(self.read_url)
+            asked.assert_not_called()
+            refresh = self.client.post(self.refresh_url)
             command = self.client.post(self.command_url, self._command(), format="json")
             outcome = self.client.get(reverse(
                 "aist_admin_api:pipeline_dast_queue_command_outcome", args=[self.pipeline.id, "aist-1"],
             ))
         self.assertEqual(read.status_code, 200)
         self.assertTrue(read.json()["available"])
+        # With no store to bound them, pages stop asking on their own and say so; Refresh still asks.
+        self.assertTrue(read.json()["overdue"])
+        self.assertIsNotNone(refresh.json()["requested_at"])
         asked.assert_called_once_with(str(self.pipeline.id))
         self.assertEqual(command.status_code, 202)
         sent.assert_called_once()
@@ -811,7 +936,7 @@ class DastQueueAPITests(AISTApiBase):
                 self.client.get(self.read_url)
             self.assertEqual(asked.call_count, 1)
             # The operator's own Refresh is not debounced: they asked for it.
-            self.client.get(self.read_url, {"force": "true"})
+            self.client.post(self.refresh_url)
         self.assertEqual(asked.call_count, 2)
 
     def _ordered_snapshot(self):

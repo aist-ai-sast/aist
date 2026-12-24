@@ -25,6 +25,7 @@ from aist.ai_filter import (
     select_by_ai_filter,
     validate_and_normalize_filter,
 )
+from aist.authz import Action, queryset_for_action
 from aist.execution.enqueue import LaunchEnqueueError, LaunchPrincipal, enqueue_pipeline_launch
 from aist.forms import AISTPipelineRunForm, DastPipelineRunForm, PipelineActionRunForm
 from aist.launch_data import PipelineLaunchData
@@ -473,6 +474,9 @@ def pipeline_detail(request, pipeline_id: str):
             # Whether this pipeline names a DAST run at all. What the queue then shows -- including
             # whether the run is over and may no longer be commanded -- is the gateway's answer.
             "dast_queue_addressable": queue_is_addressable(pipeline),
+            "can_operate_dast_queue": queryset_for_action(
+                resource=AISTPipeline, action=Action.PROJECT_OPERATE, user=request.user,
+            ).filter(pk=pipeline.pk).exists(),
             "dast_run": dast_run_detail(pipeline),
             "ordering_param": ORDERING_PARAM,
         },

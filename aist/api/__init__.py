@@ -21,6 +21,7 @@ from aist.api.dast_queue import (
     PipelineDastQueueAPI,
     PipelineDastQueueCommandAPI,
     PipelineDastQueueCommandOutcomeAPI,
+    PipelineDastQueueRefreshAPI,
 )
 from aist.api.dast_targets import (
     DastIntegrationCapabilitySyncAPI,
@@ -219,6 +220,7 @@ __all__ = [
     "PipelineDastQueueAPI",
     "PipelineDastQueueCommandAPI",
     "PipelineDastQueueCommandOutcomeAPI",
+    "PipelineDastQueueRefreshAPI",
     "PipelineDastRunAPI",
     "PipelineLaunchRequestCancelAPI",
     "PipelineLaunchRequestClearDispatchedAPI",

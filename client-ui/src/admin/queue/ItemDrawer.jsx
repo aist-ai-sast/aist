@@ -9,63 +9,21 @@ import {
   Space,
   Tabs,
   Tag,
-  Tooltip,
   Typography,
 } from "antd";
 import {
   ApartmentOutlined,
-  BulbOutlined,
-  CheckCircleOutlined,
-  ClockCircleOutlined,
-  CloseCircleOutlined,
   DatabaseOutlined,
-  EditOutlined,
   EyeOutlined,
-  FileTextOutlined,
   FolderOpenOutlined,
-  ForwardOutlined,
   HistoryOutlined,
-  InfoCircleOutlined,
   LockOutlined,
-  PauseCircleOutlined,
-  PlayCircleOutlined,
-  StopOutlined,
-  UploadOutlined,
 } from "@ant-design/icons";
 import { QueueAction } from "./QueueActions.jsx";
+import { Icon, Status, Term, term, title } from "./terms.jsx";
 import { TokenBars, TokenFigures } from "./TokenBars.jsx";
 
 const { Text, Paragraph } = Typography;
-const iconMap = {
-  play: PlayCircleOutlined,
-  clock: ClockCircleOutlined,
-  pause: PauseCircleOutlined,
-  bulb: BulbOutlined,
-  hourglass: ClockCircleOutlined,
-  upload: UploadOutlined,
-  alert: InfoCircleOutlined,
-  ban: StopOutlined,
-  forward: ForwardOutlined,
-  check: CheckCircleOutlined,
-  x: CloseCircleOutlined,
-  pencil: EditOutlined,
-  note: FileTextOutlined,
-};
-export const Icon = ({ name, ...props }) =>
-  React.createElement(iconMap[name] || InfoCircleOutlined, {
-    "aria-hidden": true,
-    ...props,
-  });
-export const term = (run, kind, id) =>
-  run.descriptor.vocabulary[kind]?.find((t) => t.id === id) || {
-    id,
-    label: id,
-    icon: "",
-    severity: "",
-  };
-export const shade = (t) =>
-  `var(--color-${{ bad: "panel-red", attention: "panel-yellow", good: "panel-green", info: "dd-interactive-700" }[t.severity] || "text-faint"})`;
-export const title = (row) => row.title || row.item_id;
 const present = (v) =>
   v !== null &&
   v !== undefined &&
@@ -73,30 +31,6 @@ const present = (v) =>
   (!Array.isArray(v) || v.length > 0);
 const label = (k) =>
   k.replaceAll("_", " ").replace(/^./, (s) => s.toUpperCase());
-/** A worded term — label, help, icon, severity — as a tinted tag; `attributes` go on the tag. */
-export function TermTag({ term: t, ...attributes }) {
-  return (
-    <Tooltip title={t.help}>
-      <Tag
-        bordered={false}
-        icon={<Icon name={t.icon} />}
-        style={{
-          color: shade(t),
-          background: `color-mix(in srgb, ${shade(t)} 7%, transparent)`,
-        }}
-        {...attributes}
-      >
-        {t.label}
-      </Tag>
-    </Tooltip>
-  );
-}
-
-/** One id from the run's vocabulary — a status, an attempt outcome — as the descriptor words and marks it. */
-export const Term = ({ run, kind, id }) => <TermTag term={term(run, kind, id)} />;
-export const Status = ({ run, row }) => (
-  <Term run={run} kind="status" id={row.status} />
-);
 function Fields({ value }) {
   return (
     <Descriptions
@@ -117,9 +51,6 @@ function Fields({ value }) {
         }))}
     />
   );
-}
-function ActionButton(props) {
-  return <QueueAction {...props} Icon={Icon} />;
 }
 
 /** One attempt's usage laid out as its phase's token metrics, so every token chart on the page reads alike. */
@@ -220,7 +151,7 @@ export function ItemDrawer({
         <div className="drawer-footer">
           <Space wrap>
             {(row.actions || []).map((action) => (
-              <ActionButton
+              <QueueAction
                 key={action.name}
                 run={run}
                 action={action}

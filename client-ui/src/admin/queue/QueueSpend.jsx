@@ -1,6 +1,6 @@
 import React from "react";
 import { Button, Tooltip } from "antd";
-import { Icon, shade } from "./ItemDrawer.jsx";
+import { Icon, shade } from "./terms.jsx";
 import { TokenFigures } from "./TokenBars.jsx";
 import { formatCompactTokens, formatCount } from "../../lib/dastRun";
 

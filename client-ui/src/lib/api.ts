@@ -6,6 +6,9 @@ import { getRoute } from "./routes";
 
 export const AUTH_EXPIRED_EVENT = "aist:auth-expired";
 
+/** How long a request sent with this bound may stay unanswered before it is aborted. */
+export const REQUEST_TIMEOUT_MS = 15_000;
+
 type ApiErrorCode = "auth_expired" | "forbidden" | "http_error";
 
 export class ApiError extends Error {
@@ -171,6 +174,7 @@ async function request<T = unknown>(
     method,
     headers,
     responseType,
+    signal: init?.signal ?? undefined,
   };
   if (init?.body !== undefined) {
     config.data = init.body;

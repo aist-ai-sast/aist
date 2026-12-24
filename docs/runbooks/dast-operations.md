@@ -214,42 +214,47 @@ it, any operator hold, and the leads the run declined; filter by status or
 phase, search, sort by a column, and open a row for its full detail. The block is present for a
 DAST run from the start; the queue becomes addressable once the provider accepts
 the run, so a scan can be watched while it is still going. A finished run is
-read once and not polled again, so its block is a record of what the run did.
+read once and not polled again, so its block is a record of what the run did,
+unless an operator commands it: its queue is then read until the change shows.
 
-Nothing in the web process reaches the gateway: a background worker reads the
-queue and sends every command. The block re-reads on the interval the gateway
-asks for and **Refresh** asks for a read at once, but either way it keeps
-showing the queue it has until a worker stores a newer one, and a command's
-receipt arrives shortly after the click rather than with it.
+Nothing in the web process reaches the gateway: a background worker sends every
+command and, while a page is open, reads the queue on the interval the gateway
+asks for. With no page open nothing reads it, so an old queue on first opening
+is not a fault. The block
+re-reads what that worker stored every few seconds, and **Refresh** asks for a
+gateway read at once, but either way it keeps showing the queue it has until a
+worker stores a newer one, and a command's receipt arrives shortly after the
+click rather than with it.
 
 Everything the block offers comes from the gateway, so check the DAST side
 first when a control is missing:
 
 | What you see | What to check |
 |---|---|
-| "This run's queue is not available" | Whether this integrator still holds `queue:read` for this run on the gateway, and whether the run still exists there. An old run whose target left the token's allowlist answers this way and is not an AIST fault |
+| "This run's queue is not available" | Whether this integrator still holds `queue:read` for this run on the gateway, and whether the run still exists there. An old run whose target left the token's allowlist answers this way and is not an AIST fault. When the reason shown is that the gateway sent a queue this build will not render, see [Promote a provider contract change](#promote-a-provider-contract-change) |
 | Read-only, with the capabilities it holds named | Whether `queue:control` (and `run:annotate` for notes) is granted to this integrator on the DAST side. These are granted per integrator and none is granted by default |
 | A warning that rows could not be read, naming them | Whether the DAST side now publishes a queue shape this AIST version predates. Take the named rows to the DAST side: the worker log records the same identity with the reason that row was unreadable, and a row whose own identity could not be read is counted but cannot be named. The totals stay correct, and the rows return once a build that knows the new shape is deployed; see [Promote a provider contract change](#promote-a-provider-contract-change) |
 | A refused command naming a field and its allowed values | The gateway's own refusal. Correct the field and send it again. A refusal on the queue revision means the run moved on — re-read and decide against the current queue |
 | A command that cannot be sent at all | Whether the row still advertises that action. An action the gateway no longer offers, or never granted, has no address and is not sent |
 | The block says the provider has not reported a run yet | Nothing yet. A queue is addressed by the provider's run identity, which reaches AIST once the provider accepts the run |
-| The block says it is reading the queue and never shows one | Whether a background worker is running and consuming tasks. With no worker nothing reads the gateway, and the block waits indefinitely |
+| The block says the gateway has not been read yet, and shows no queue | Whether a background worker is running and consuming tasks, and whether Valkey is reachable. Without either nothing reads the gateway. With a healthy worker, its log says why each read failed ("DAST queue snapshot not refreshed"); check the route to the gateway |
 | A command is accepted but no receipt appears | Worker health first, then Valkey, then the gateway. A command is sent by a worker, so a receipt that never arrives is a delivery problem rather than a rejected command. A worker that answered but could not leave the answer where the page collects it logs the receipt or refusal at error level, and the queue itself shows what was applied |
-| A notice that there were too many queue reads in a short time, with the queue left as it was | The per-user queue rate limit described below. Repeated **Refresh** clicks or column sorts reach it. Nothing is wrong with the run or the integration: the block keeps the queue it shows and reads again at its next interval once the limit allows. A command sent while the limit holds is reported as not sent |
-| **Refresh** leaves the queue's age unchanged | Whether Valkey is reachable. The stored queue lives in the database and keeps rendering, but the read a refresh asks for travels through the broker, so freshness stops while Valkey is down and resumes with it |
+| "Refresh was not accepted", with a server error | Whether the Celery broker is reachable from the web service: no worker could be asked for the read |
+| "Refresh was not accepted", naming when it is available again | The per-user rate limit described below, reached by repeated **Refresh** clicks and commands. Nothing is wrong with the run or the integration, and the queue keeps updating by itself. A command sent while the limit holds is reported as not sent |
+| "AIST could not read the queue" | Whether the web service is reachable from the browser and the session is still signed in. The block keeps the queue it shows and tries again by itself |
+| The block says the gateway has not been re-read, or **Refresh** leaves the queue's age unchanged | Worker health first, then Valkey, then the route to the gateway. The stored queue lives in the database and keeps rendering, but the read travels through the broker to a worker, so freshness stops while either is down and resumes with it |
+| "There is nothing newer to read for this run" | Nothing. The run has finished, or the provider has not reported it yet |
 
 Steering, like stopping, is a platform-administrator operation. Do not treat the block as a
 substitute for **Stop**: cancelling the pipeline is still the AIST-side action
 that records cancellation intent and drives recovery.
 
-How often each user may read or command DAST run queues is bounded by
+An open pipeline page keeps its queue current by itself while its tab is
+visible, and that reading is not rate limited. What reaches the gateway on
+demand — **Refresh** and commands — is bounded per user by
 `DD_AIST_DAST_QUEUE_THROTTLE_RATE` (default `240/hour`), set on the Django
-service. Every read counts against it, including the re-read each column sort
-asks for, so refreshing in a loop or sorting repeatedly exhausts it; wait for
-the gateway's own cadence instead. Collecting a command's answer has its own bound,
-`DD_AIST_DAST_QUEUE_POLL_THROTTLE_RATE` (default `1200/hour`), because a page
-asks for one answer many times while the worker is out and must not spend what
-the next command needs.
+service. Collecting a command's answer reads what the worker stored and is not
+rate limited.
 
 ## Import an external result
 

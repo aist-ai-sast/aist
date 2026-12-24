@@ -44,6 +44,7 @@ describe("useTaskOutcome", () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -67,6 +68,27 @@ describe("useTaskOutcome", () => {
     expect(onTimeout).toHaveBeenCalledTimes(1);
     expect(onDone).not.toHaveBeenCalled();
     expect(fetchJson).toHaveBeenCalledTimes(150);
+  });
+
+  it("reports a task's result after a poll that never answered", async () => {
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    const done = { state: "SUCCESS", done: true, valid: true, detail: "" };
+    vi.mocked(fetchJson)
+      .mockImplementationOnce(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          }),
+      )
+      .mockResolvedValue(done);
+
+    const { onDone } = await follow(30);
+
+    expect(onDone).toHaveBeenCalledWith(done);
   });
 
   it("gives up when the status endpoint keeps failing", async () => {

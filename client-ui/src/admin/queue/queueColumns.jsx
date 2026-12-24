@@ -1,7 +1,7 @@
 import React from "react";
 import { Button, Tooltip } from "antd";
 import { QueueItemActions } from "./QueueActions.jsx";
-import { Icon, Status, TermTag, term, title } from "./ItemDrawer.jsx";
+import { Status, TermTag, term, title } from "./terms.jsx";
 import { TokenSplitCell } from "./QueueSpend.jsx";
 import { value } from "./QueuePanels.jsx";
 
@@ -92,7 +92,6 @@ export function queueColumns({ run, allPhases, onOpen, onCommand }) {
           row={row}
           onOpen={onOpen}
           onCommand={onCommand}
-          Icon={Icon}
         />
       ),
     },

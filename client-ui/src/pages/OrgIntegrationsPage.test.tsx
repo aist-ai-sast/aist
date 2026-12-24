@@ -93,6 +93,9 @@ vi.mock("../lib/queries", async () => ({
   useProjectDastBindings: () => ({ data: mockDastBindings, isLoading: false }),
   useDastOnboardingTasks: () => ({ data: [] }),
   useDastOnboardingReceipt: () => ({ data: undefined }),
+}));
+
+vi.mock("../lib/useTaskStatus", () => ({
   useTaskStatus: (statusUrl: string | null) => ({
     data: statusUrl?.includes("/ticket-options/")
       ? mockTicketOptionsStatus

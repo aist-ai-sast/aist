@@ -14,7 +14,12 @@ from aist.api.dast_integrations import (
     DastIntegrationOnboardingDetailAPI,
     OrganizationDastIntegrationImportAPI,
 )
-from aist.api.dast_queue import PipelineDastQueueAPI, PipelineDastQueueCommandAPI, PipelineDastQueueCommandOutcomeAPI
+from aist.api.dast_queue import (
+    PipelineDastQueueAPI,
+    PipelineDastQueueCommandAPI,
+    PipelineDastQueueCommandOutcomeAPI,
+    PipelineDastQueueRefreshAPI,
+)
 from aist.api.dast_target_onboarding import DastOnboardingCommandAPI, DastOnboardingTaskAPI, ProjectDastOnboardingAPI
 from aist.api.dast_targets import (
     DastIntegrationCapabilitySyncAPI,
@@ -170,6 +175,8 @@ urlpatterns = [
     ),
     path("pipelines/<str:pipeline_id>/dast-run/", PipelineDastRunAPI.as_view(), name="pipeline_dast_run"),
     path("pipelines/<str:pipeline_id>/dast-queue/", PipelineDastQueueAPI.as_view(), name="pipeline_dast_queue"),
+    path("pipelines/<str:pipeline_id>/dast-queue/refresh/", PipelineDastQueueRefreshAPI.as_view(),
+         name="pipeline_dast_queue_refresh"),
     path("pipelines/<str:pipeline_id>/dast-queue/command/", PipelineDastQueueCommandAPI.as_view(),
          name="pipeline_dast_queue_command"),
     path("pipelines/<str:pipeline_id>/dast-queue/command/<str:request_id>/", PipelineDastQueueCommandOutcomeAPI.as_view(),

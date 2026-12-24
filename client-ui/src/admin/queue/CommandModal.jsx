@@ -10,7 +10,7 @@ import {
   Space,
   Switch,
 } from "antd";
-import { Icon } from "./ItemDrawer.jsx";
+import { Icon } from "./terms.jsx";
 
 export function CommandModal({ run, command, onClose, onSubmit }) {
   const [form] = Form.useForm(),

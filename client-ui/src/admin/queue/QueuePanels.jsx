@@ -6,7 +6,7 @@ import {
   ThunderboltOutlined,
 } from "@ant-design/icons";
 import { QueueItemActions } from "./QueueActions.jsx";
-import { Icon, Status, shade, term, title } from "./ItemDrawer.jsx";
+import { Icon, Status, shade, term, title } from "./terms.jsx";
 import { TokenBars } from "./TokenBars.jsx";
 import { MeasureButton, SpendMeasures } from "./QueueSpend.jsx";
 
@@ -143,7 +143,6 @@ export function RunningJobs({ run, rows, onOpen, onCommand }) {
               row={row}
               onOpen={onOpen}
               onCommand={onCommand}
-              Icon={Icon}
             />
           </div>
         ))}

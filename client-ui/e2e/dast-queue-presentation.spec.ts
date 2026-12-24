@@ -60,7 +60,7 @@ test("live attempts and phase tokens update without losing selection", async ({
   await expect(page.locator(".wb-token-chart").first()).toHaveAttribute(
     "aria-label",
     /9.876/,
-    { timeout: 10_000 },
+    { timeout: 15_000 },
   );
   await expect(page.locator("#dq-revision")).toHaveText("revision 7");
   await expect(attempt).toHaveText("3");
@@ -102,6 +102,8 @@ test("an offered control submits its required field, item identity and captured 
       await route.fulfill({
         json: {
           state: "done",
+          done: true,
+          answered_at: new Date().toISOString(),
           accepted: true,
           receipt: { status: "applied", before_revision: 7, revision: 8 },
         },
@@ -275,6 +277,8 @@ test("a delivery error retains input and retries the same operator decision", as
       await route.fulfill({
         json: {
           state: "done",
+          done: true,
+          answered_at: new Date().toISOString(),
           accepted: false,
           refusal: {
             code: "PROVIDER_REASON",
@@ -295,7 +299,7 @@ test("a delivery error retains input and retries the same operator decision", as
     .getByRole("button", { name: "Apply provider command", exact: true })
     .click();
   await expect(dialog.getByRole("alert").last()).toContainText(
-    "Failed to fetch",
+    "Delivery is unconfirmed",
   );
   await expect(dialog.getByLabel("Reason", { exact: true })).toHaveValue(
     "Keep my reason",

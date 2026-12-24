@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { Alert, Button, Empty, Space } from "antd";
 import { QueueAction } from "./QueueActions.jsx";
-import { Icon, ItemDrawer, Status } from "./ItemDrawer.jsx";
+import { ItemDrawer } from "./ItemDrawer.jsx";
+import { Status } from "./terms.jsx";
 import {
   PhaseProgress,
   PhaseSequence,
@@ -17,12 +18,14 @@ import "./workbench.css";
 /**
  * A DAST run's work queue: its phases, the jobs running now, and the table of its rows in the
  * order the server returns, narrowed by the chosen filters, with one row's details open.
+ * `ordering` names the order the rows are in; `reordering` says another one is on its way.
  */
 export default function QueueWorkbench({
   run,
   onCommand,
   header,
   ordering,
+  reordering = false,
   onOrderingChange,
 }) {
   const presentation = run.page.presentation;
@@ -91,7 +94,6 @@ export default function QueueWorkbench({
           <Space wrap>
             {(run.descriptor.run_actions || []).map((action) => (
               <QueueAction
-                Icon={Icon}
                 key={action.name}
                 run={run}
                 action={action}
@@ -105,7 +107,6 @@ export default function QueueWorkbench({
                 </Button>
                 {row.actions.map((action) => (
                   <QueueAction
-                    Icon={Icon}
                     key={row.item_id + action.name}
                     run={run}
                     action={action}
@@ -125,6 +126,7 @@ export default function QueueWorkbench({
           dataSource={rows}
           columns={columns}
           ordering={ordering}
+          loading={{ spinning: reordering, delay: 300 }}
           onOrderingChange={(next) => {
             setPage(1);
             onOrderingChange?.(next);

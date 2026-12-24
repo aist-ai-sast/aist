@@ -131,73 +131,39 @@ test("the status panel refreshes automatically when the event stream is unavaila
   await expect(page.locator("#logbox")).toHaveCount(1);
 });
 
-test("a queue still being fetched is read again without reloading the pipeline page", async ({ page }) => {
-  let reads = 0;
-  let releaseFirst!: () => void;
-  const firstResponse = new Promise<void>((resolve) => { releaseFirst = resolve; });
-  await page.route(`**/api/v2/aist/pipelines/${DAST_PIPELINE}/dast-queue/**`, async (route) => {
-    reads += 1;
-    if (reads === 1) {
-      await firstResponse;
-      await route.fulfill({
-        status: 200,
-        json: { available: false, reading: true, stale: true },
-      });
-    } else {
-      await route.continue();
-    }
-  });
-
-  await page.goto(`${LIST_PATH}${DAST_PIPELINE}/`);
-  await expect.poll(() => reads).toBe(1);
-  await page.locator("#dq-refresh").click();
-  await page.waitForTimeout(2_100);
-  expect(reads).toBe(1);
-  releaseFirst();
-  await expect(page.locator("#dq-fresh")).toContainText("reading the queue");
-  await expect(page.locator("#dq-fresh")).not.toContainText("finished, not re-read");
-  await expect.poll(() => reads, { timeout: 12_000 }).toBeGreaterThan(1);
-  await expect(page.locator("#dq-revision")).not.toBeEmpty();
-  await expect(page.locator("#dq-fresh")).not.toContainText("reading the queue");
-});
-
-test("an active queue updates automatically and stops polling after completion", async ({ page }) => {
+test("the queue follows the run by itself and stops reading once it finishes", async ({ page }) => {
+  await page.clock.install();
   let reads = 0;
   await page.route(`**/api/v2/aist/pipelines/${DAST_PIPELINE}/dast-queue/**`, async (route) => {
     const response = await route.fetch();
     const payload = await response.json();
     reads += 1;
-    payload.reading = false;
-    payload.stale = false;
-    payload.descriptor.client_hints.poll_interval_seconds = 1;
     payload.page.revision = reads;
-    payload.page.mutations_frozen = reads >= 2;
-    payload.page.run_state = reads >= 2 ? "finished" : "running";
+    payload.page.mutations_frozen = reads >= 3;
     await route.fulfill({ response, json: payload });
   });
 
   await page.goto(`${LIST_PATH}${DAST_PIPELINE}/`);
-  const documentRoot = await page.locator("html").elementHandle();
+  await expect(page.locator("#dq-revision")).toHaveText("revision 1");
+  await page.clock.runFor(11_000);
   await expect(page.locator("#dq-revision")).toHaveText("revision 2");
+  await page.clock.runFor(11_000);
+  await expect(page.locator("#dq-revision")).toHaveText("revision 3");
   await expect(page.locator("#dq-fresh")).toContainText("finished, not re-read");
-  await page.waitForTimeout(3_000);
-  expect(reads).toBe(2);
-  expect(await documentRoot!.evaluate((element) => element.isConnected)).toBe(true);
+  await page.clock.runFor(60_000);
+  expect(reads).toBe(3);
 });
 
-test("a failed first queue read does not retry every second and can be refreshed", async ({ page }) => {
+test("a queue read that never answers does not leave the page dead", async ({ page }) => {
   let reads = 0;
   await page.route(`**/api/v2/aist/pipelines/${DAST_PIPELINE}/dast-queue/**`, async (route) => {
     reads += 1;
-    if (reads === 1) await route.abort();
-    else await route.continue();
+    if (reads > 1) await route.continue();
   });
 
   await page.goto(`${LIST_PATH}${DAST_PIPELINE}/`);
-  await expect(page.locator("#dq-state")).toHaveText("unavailable");
-  await page.waitForTimeout(2_100);
-  expect(reads).toBe(1);
+  await expect.poll(() => reads).toBe(1);
+  await expect(page.locator("#dq-state")).toHaveText("loading…");
   await page.locator("#dq-refresh").click();
   await expect(page.locator("#dq-revision")).not.toBeEmpty();
-  await expect(page.locator("#dq-state")).not.toHaveText("unavailable");
 });
