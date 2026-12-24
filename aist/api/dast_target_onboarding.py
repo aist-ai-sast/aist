@@ -1,6 +1,10 @@
 """Project-scoped conversation API; all provider traffic runs in Celery workers."""
 
 from django.db import IntegrityError, transaction
+from django.db.models import TextField, Value
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import MD5, Cast, Concat
+from django.utils.crypto import salted_hmac
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from drf_spectacular.utils import extend_schema
@@ -49,6 +53,19 @@ class OnboardingSerializer(serializers.ModelSerializer):
         model = DastTargetOnboarding
         fields = ["id", "project", "integration", "provider_task_id", "provider_revision", "provider_state",
                   "document", "binding_results", "error_code", "fetched_at", "created", "updated", "deleting"]
+        read_only_fields = fields
+
+
+class OnboardingSummarySerializer(OnboardingSerializer):
+
+    """A task in the list; `document_version` changes with its document, which is read from the task itself."""
+
+    title = serializers.CharField(read_only=True, allow_null=True)
+    status = serializers.CharField(read_only=True, allow_null=True)
+    document_version = serializers.CharField(read_only=True)
+
+    class Meta(OnboardingSerializer.Meta):
+        fields = ["title", "status", "document_version", *(name for name in OnboardingSerializer.Meta.fields if name != "document")]
         read_only_fields = fields
 
 
@@ -109,11 +126,18 @@ class ProjectDastOnboardingAPI(OnboardingWriteThrottleMixin, AISTAPIView):
         audience=Audience.PLATFORM_ADMIN,
     )
 
-    @extend_schema(tags=[AISTApiTag.INTEGRATIONS], responses={200: OnboardingSerializer(many=True)})
+    @extend_schema(tags=[AISTApiTag.INTEGRATIONS], responses={200: OnboardingSummarySerializer(many=True)})
     def get(self, request, project_id):
         project = self.resolve(pk=project_id)
-        tasks = self.authorized_queryset(resource=DastTargetOnboarding).filter(project=project)
-        return Response(OnboardingSerializer(tasks, many=True).data)
+        tasks = self.authorized_queryset(resource=DastTargetOnboarding).filter(project=project).annotate(
+            title=KeyTextTransform("title", "document"),
+            status=KeyTextTransform("status", "document"),
+            # Salted, so the version cannot confirm a guess about a value the document itself masks.
+            document_version=MD5(Concat(
+                Value(salted_hmac("aist.dast-onboarding", str(project.pk)).hexdigest()),
+                Cast("document", TextField()), output_field=TextField())),
+        ).defer("document")
+        return Response(OnboardingSummarySerializer(tasks, many=True).data)
 
     @extend_schema(tags=[AISTApiTag.INTEGRATIONS], request=CreateTaskSerializer,
                    responses={202: OnboardingSerializer})

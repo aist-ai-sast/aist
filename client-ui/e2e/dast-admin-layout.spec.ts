@@ -1,12 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { loginByApi } from "./support";
-import type { Task } from "../src/admin/dast/session";
+import type { OnboardingTask } from "../src/lib/dastOnboarding";
 
-const task: Task = {
+const task: OnboardingTask = {
   id: "10000000-0000-4000-8000-000000000001",
   integration: 1,
   provider_state: "Waiting for input",
-  provider_revision: 1,
+  provider_task_id: "remote",
+  deleting: false,
   error_code: "",
   created: "2026-01-01T00:00:00Z",
   fetched_at: "2026-01-01T00:01:00Z",
@@ -105,7 +106,11 @@ for (const width of [1440, 390]) {
     );
     await page.route(
       "**/aist-admin/api/v2/aist/projects/*/dast-onboarding/",
-      (route) => route.fulfill({ json: [task] }),
+      (route) => route.fulfill({ json: [{ ...task, title: task.document.title, status: null, document_version: "layout" }] }),
+    );
+    await page.route(
+      `**/aist-admin/api/v2/aist/dast-onboarding/${task.id}/`,
+      (route) => route.fulfill({ json: task }),
     );
     await page.route(
       "**/aist-admin/api/v2/aist/projects/*/dast-bindings/",

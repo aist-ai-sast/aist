@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load aist_extras navigation_tags static %}
+{% load aist_extras display_tags navigation_tags static %}
 
 {% block breadcrumbs %}
     <li class="active" aria-current="page">
@@ -445,8 +445,8 @@
 
                 </div>
     </dialog>
-<link rel="stylesheet" href="{% static 'aist/js/dast-admin.css' %}">
-<script src="{% static 'aist/js/dast-admin.js' %}" defer></script>
+<link rel="stylesheet" href="{% static 'aist/js/dast-admin.css' %}?v={% static_v 'aist/js/dast-admin.css' %}">
+<script src="{% static 'aist/js/dast-admin.js' %}?v={% static_v 'aist/js/dast-admin.js' %}" defer></script>
 {# Keep shared dialogs outside the project editor. #}
 {% include "aist/_pipeline_run_modals.html" %}
     <script>

@@ -185,7 +185,7 @@ TLS verification, endpoint policy and VPN routing.
 | Local project-to-provider conversation link and last validated display document | `DastTargetOnboarding` |
 | An operator's delivery intent, exact request and delivery receipt | `DastTargetOnboardingCommand` |
 | Broker delivery and recovery wakeups | Existing Celery workers and Beat |
-| HTTP forms and presentation | Admin templates, Deep Chat, the shared RJSF schema form with Ant Design controls, and the existing htmx polling runtime |
+| HTTP forms and presentation | Admin templates, Deep Chat, the shared RJSF schema form with Ant Design controls, and TanStack Query for polling |
 | Target catalog and project bindings | Existing capability synchronization and `dast_targets` validation/save service |
 
 The browser renders provider fields and actions and sends operator input only to
@@ -197,8 +197,8 @@ this flow.
 
 The admin asset is built by the existing `client-ui` Vite pipeline in `admin-dast`
 mode and loaded only on the project administration page. It does not mount the
-React client portal. htmx refreshes conversations and delivery receipts while the
-editor is visible. Draft fields and chat input survive refreshes, and a changed
+React client portal. TanStack Query refreshes conversations and delivery receipts while
+the editor is visible. Draft fields and chat input survive refreshes, and a changed
 proposal clears its confirmation. A lost submission response retains the same
 request identity for retry; the server outbox owns delivery and recovery.
 
@@ -208,10 +208,23 @@ after completion it becomes **Research progress** above the final answer. Existi
 messages update in place, preserving reading position, expansion and unsent input.
 The provider supplies redacted progress through the existing conversation document.
 
+Release AIST before DAST: AIST reads documents from both DAST versions, an earlier AIST
+refuses the newer ones. A page that was open during the release needs a reload. AIST keeps
+the last document of a settled task and does not read it again, so after the DAST release
+ask for the current ones once from `manage.py shell`:
+
+```python
+from django.utils import timezone
+from aist.models import DastTargetOnboarding
+DastTargetOnboarding.objects.exclude(provider_task_id="").update(next_refresh_at=timezone.now())
+```
+
+Run the same after returning AIST to its previous version, once DAST is on the previous
+version too.
+
 Each task card has a delete control beside its status. The confirmation explains
 that conversation history and attached inputs will be removed, while published
-targets and project bindings remain. **Stop and delete** requests termination for
-active tasks. The card remains **Deleting…** until DAST confirms deletion.
+targets and project bindings remain. Confirming requests termination for active tasks. The card remains **Deleting…** until DAST confirms deletion.
 `DELETE` on the existing admin task endpoint uses the same scoped command outbox,
 authority checks and retry identity as other commands. A pending creation is
 delivered first so its remote task can be stopped and deleted. An unsent local form

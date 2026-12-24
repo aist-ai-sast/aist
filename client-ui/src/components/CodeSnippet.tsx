@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import type { editor as MonacoEditorApi } from "monaco-editor";
 
 import { useFileSnippet } from "../lib/snippetCache";
+import { languageForFile } from "../lib/monacoLanguage";
 
 const MonacoEditor = lazy(() => import("@monaco-editor/react"));
 
@@ -210,18 +211,9 @@ export default function CodeSnippet({
             monacoRef.current = monaco;
             setEditorReady(true);
             if (filePath) {
-              const lower = filePath.toLowerCase();
-              const baseName = lower.split("/").pop() ?? lower;
-              const ext = baseName.includes(".") ? `.${baseName.split(".").pop()}` : "";
-              const match = monaco.languages
-                .getLanguages()
-                .find(
-                  (lang) =>
-                    (ext && lang.extensions?.includes(ext)) ||
-                    (lang.filenames && lang.filenames.includes(baseName)),
-                );
-              if (match?.id && editor.getModel()) {
-                monaco.editor.setModelLanguage(editor.getModel()!, match.id);
+              const language = languageForFile(monaco.languages.getLanguages(), filePath);
+              if (language && editor.getModel()) {
+                monaco.editor.setModelLanguage(editor.getModel()!, language);
               }
             }
             applyHighlight();

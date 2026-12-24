@@ -30,6 +30,37 @@ class TargetOnboardingContractTests(SimpleTestCase):
         self.assertEqual(normalized["blocks"][0]["kind"], "future-renderer")
         self.assertEqual(normalized["data"], payload["data"])
 
+    def test_where_dast_places_blocks_and_actions_survives(self):
+        payload = document()
+        payload["blocks"] = [{"id": "facts", "kind": "facts", "title": "", "data_key": "facts", "tab": "Overview",
+                              "count": 3}]
+        payload["actions"][0]["prominent"] = True
+        normalized = normalise_document(payload)
+        self.assertEqual((normalized.blocks[0].tab, normalized.blocks[0].count), ("Overview", 3))
+        self.assertTrue(normalized.actions[0].prominent)
+        # Documents stored before these fields existed still open.
+        older = normalise_document(document())
+        self.assertFalse(older.actions[0].prominent)
+
+    def test_columns_keep_the_order_dast_sent_them_in(self):
+        payload = document()
+        payload["blocks"] = [{"id": "checks", "kind": "checks", "title": "", "data_key": "checks",
+                              "columns": [{"key": "purpose", "label": "What is checked and why"},
+                                          {"key": "id", "label": "Check"}]}]
+        stored = asdict(normalise_document(payload))
+        self.assertEqual([column["key"] for column in stored["blocks"][0]["columns"]], ["purpose", "id"])
+        # An earlier DAST names them in an object.
+        payload["blocks"][0]["columns"] = {"purpose": "What is checked and why", "id": "Check"}
+        self.assertEqual(asdict(normalise_document(payload)), stored)
+
+    def test_a_required_block_without_its_data_is_refused(self):
+        payload = document()
+        payload["blocks"] = [{"id": "limitations", "kind": "points", "title": "", "data_key": "limitations", "required": True}]
+        with self.assertRaises(TargetOnboardingContractError):
+            normalise_document(payload)
+        payload["data"] = {"limitations": []}
+        self.assertEqual(normalise_document(payload).blocks[0].id, "limitations")
+
     def test_actions_cannot_escape_the_current_task_or_gateway(self):
         invalid = (
             "https://elsewhere.test", "/onboarding/tasks/a", "onboarding/tasks/b/messages",

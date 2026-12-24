@@ -48,7 +48,7 @@ class GooglePermissionTests(OrgMembersApiBase):
         self.assertContains(page, 'name="email"')
         self.assertContains(page, '"org_member_project_grants_url"')
         self.assertContains(page, f'"organizationId": {self.org_a.pk}')
-        self.assertContains(page, "aist/js/user-access.js")
+        self.assertContains(page, "aist/js/user-access.js?v=")
         decision = self.client.get(reverse("google_access_review", args=[self.application.pk]))
         self.assertContains(decision, f"{edit_url}#aist-user-access-root")
         api = self._client(self.superuser)

@@ -47,7 +47,7 @@ export default defineConfig(({ mode }) => {
       build: {
         outDir: "../aist/static/aist/js",
         emptyOutDir: false,
-        lib: { entry: "src/admin/dast/index.ts", formats: ["iife"], name: "AistDast", fileName: () => "dast-admin.js" },
+        lib: { entry: "src/admin/dast/index.tsx", formats: ["iife"], name: "AistDast", fileName: () => "dast-admin.js" },
         rollupOptions: { output: {
           assetFileNames: "dast-admin.[ext]",
           banner: "/*! Generated from client-ui/src/admin/dast by npm run build; do not edit.\n" +

@@ -7,7 +7,7 @@ export function adminColor(name: string): string {
     .trim();
 }
 
-/** The accepted mockup's theme, resolved from the host admin's brand tokens. */
+/** Ant Design theme built from the host admin's brand tokens. */
 export function AdminTheme({
   children,
   container,
@@ -36,7 +36,7 @@ export function AdminTheme({
         colorErrorBg: adminColor("severity-critical-bg") || undefined,
         colorError: adminColor("panel-red") || undefined,
         borderRadius: 8,
-        fontFamily: "Inter, sans-serif",
+        fontFamily: "var(--font-sans, sans-serif)",
         fontSize: 14,
         controlHeight: 36,
       },
@@ -47,6 +47,8 @@ export function AdminTheme({
           colorPrimaryHover: adminColor("dd-primary-800") || undefined,
           colorPrimaryActive: adminColor("dd-primary-900") || undefined,
         },
+        Menu: { itemSelectedBg: adminColor("dd-interactive-50") || undefined },
+        Steps: { controlItemBgActive: adminColor("dd-interactive-50") || undefined },
         Table: { headerBg: adminColor("ground") || undefined },
         Tabs: { horizontalMargin: "0 0 14px 0" },
       },

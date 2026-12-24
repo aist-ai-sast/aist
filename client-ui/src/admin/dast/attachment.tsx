@@ -10,23 +10,18 @@ import { InboxOutlined, UploadOutlined } from "@ant-design/icons";
 import {
   Alert,
   Button,
-  Checkbox,
   Collapse,
-  Modal,
   Radio,
   Space,
   Upload,
   type UploadFile,
 } from "antd";
 import { useEffect, useRef, useState } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import SchemaForm, {
-  schemaFormDefaults,
-  schemaFormErrors,
-} from "../../components/SchemaForm";
+import SchemaForm, { schemaFormDefaults } from "../../components/SchemaForm";
 import type { OnboardingAction } from "../../lib/dastOnboarding";
-import { AdminTheme } from "../shared/AdminTheme";
-import type { SendAction } from "./document";
+import type { SendAction } from "./delivery";
+import { InnerModal } from "./InnerModal";
+import { useSubmission } from "./submission";
 
 function AttachmentChoice(props: WidgetProps) {
   const options = props.options.enumOptions ?? [];
@@ -98,32 +93,28 @@ function AttachmentFields(props: ObjectFieldTemplateProps) {
 
 const attachmentWidgets = { SelectWidget: AttachmentChoice };
 
-function Attachment({
+export function Attachment({
   action,
   digest,
   disabled,
   send,
-  requestOpen,
+  open,
+  onOpenChange,
   hint = "The file is sent only when you confirm.",
 }: {
   action: OnboardingAction;
   digest: string;
   disabled: boolean;
   send: SendAction;
-  requestOpen: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   hint?: string;
 }) {
-  const host = useRef<HTMLDivElement>(null);
-  const [opened, setOpened] = useState(0);
-  const [closed, setClosed] = useState(0);
   const [files, setFiles] = useState<UploadFile[]>([]);
   const [values, setValues] = useState(() =>
     schemaFormDefaults(action.form_schema),
   );
-  const [confirmed, setConfirmed] = useState(false);
-  const [showErrors, setShowErrors] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const { ready, pending, showErrors, error, review, submit, confirmation } = useSubmission(action, digest, disabled, send);
   const schemaKey = JSON.stringify([
     action.form_schema,
     action.ui_schema,
@@ -133,78 +124,32 @@ function Attachment({
   useEffect(() => {
     if (previousSchema.current === schemaKey) return;
     previousSchema.current = schemaKey;
-    setConfirmed(false);
-    setShowErrors(true);
-    setError(
+    review(
       "DAST updated this form. Your file and input are retained; check the fields before sending.",
     );
   }, [schemaKey]);
-  useEffect(() => {
-    setConfirmed(false);
-  }, [digest]);
-  const open = opened > closed || requestOpen > closed;
-  const close = () => {
-    if (!pending) setClosed(Math.max(opened, requestOpen));
-  };
-  useEffect(() => {
-    if (!open) return;
-    const dialog = host.current?.closest("dialog");
-    const dismissInner = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!pending) setClosed(Math.max(opened, requestOpen));
-    };
-    dialog?.addEventListener("keydown", dismissInner, true);
-    return () => dialog?.removeEventListener("keydown", dismissInner, true);
-  }, [open, pending, opened, requestOpen]);
-  const submit = async () => {
-    if (disabled || pending || (action.confirmation && !confirmed)) return;
+  const close = () => onOpenChange(false);
+  const attach = async () => {
     const file = files[0]?.originFileObj;
-    if (!file) return;
-    setShowErrors(true);
-    const errors = schemaFormErrors(
-      action.form_schema,
-      values,
-      action.ui_schema,
-    );
-    if (errors.length) {
-      setError(errors.map((item) => item.stack).join(" "));
-      return;
-    }
-    setPending(true);
-    setError("");
-    try {
-      await send(action, values, file);
-      setClosed(Math.max(opened, requestOpen));
-      setFiles([]);
-      setConfirmed(false);
-      setShowErrors(false);
-      setValues(schemaFormDefaults(action.form_schema));
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not confirm delivery. Your file is retained.",
-      );
-    } finally {
-      setPending(false);
-    }
+    if (!file || !await submit(values, file)) return;
+    close();
+    setFiles([]);
+    setValues(schemaFormDefaults(action.form_schema));
   };
   return (
-    <AdminTheme>
-      <div ref={host}>
+      <div className="dast-attachment">
         <Button
           aria-label={action.label}
           icon={<UploadOutlined aria-hidden="true" />}
           disabled={disabled || pending}
-          onClick={() => setOpened(Math.max(opened, closed, requestOpen) + 1)}
+          onClick={() => onOpenChange(true)}
         >
           {action.label}
         </Button>
-        <Modal
+        <InnerModal
           open={open}
-          getContainer={false}
+          dismissable={!pending}
+          onDismiss={close}
           title={
             <Space>
               <UploadOutlined />
@@ -212,10 +157,6 @@ function Attachment({
             </Space>
           }
           width={620}
-          onCancel={close}
-          closable={!pending}
-          maskClosable={!pending}
-          keyboard={!pending}
           footer={
             <Space wrap>
               <Button onClick={close} disabled={pending}>
@@ -226,12 +167,8 @@ function Attachment({
                 type="primary"
                 icon={<UploadOutlined aria-hidden="true" />}
                 loading={pending}
-                disabled={
-                  disabled ||
-                  !files.length ||
-                  Boolean(action.confirmation && !confirmed)
-                }
-                onClick={() => void submit()}
+                disabled={!ready || !files.length}
+                onClick={() => void attach()}
               >
                 {action.label}
               </Button>
@@ -291,18 +228,9 @@ function Attachment({
             disabled={pending || disabled}
             liveValidate={showErrors}
           />
-          {action.confirmation && (
-            <Checkbox
-              checked={confirmed}
-              disabled={pending || disabled}
-              onChange={(event) => setConfirmed(event.target.checked)}
-            >
-              {action.confirmation}
-            </Checkbox>
-          )}
-        </Modal>
+          {confirmation}
+        </InnerModal>
       </div>
-    </AdminTheme>
   );
 }
 
@@ -321,14 +249,15 @@ export function DraftAttachments({
   items: DraftAttachment[];
   onChange: (items: DraftAttachment[]) => void;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <AdminTheme>
-      <div className="dast-attachment">
+      <div>
         <Attachment
           action={action}
           digest={digest}
           disabled={disabled}
-          requestOpen={0}
+          open={open}
+          onOpenChange={setOpen}
           hint="Files stay in this form until you submit it."
           send={async (_action, values, file) => {
             if (file instanceof File) onChange([...items, { values, file }]);
@@ -350,54 +279,5 @@ export function DraftAttachments({
           }}
         />
       </div>
-    </AdminTheme>
   );
-}
-
-export class AttachmentForm {
-  readonly root = document.createElement("section");
-  readonly schemaKey: string;
-  private react: Root;
-  private disabled = false;
-  private digest = "";
-  private requestOpen = 0;
-  constructor(
-    public action: OnboardingAction,
-    private send: SendAction,
-    signature: string,
-  ) {
-    this.schemaKey = signature;
-    this.root.className = "dast-action dast-attachment";
-    this.root.dataset.action = action.id;
-    this.react = createRoot(this.root);
-    this.render();
-  }
-  private render() {
-    this.react.render(
-      <Attachment
-        action={this.action}
-        digest={this.digest}
-        disabled={this.disabled}
-        send={this.send}
-        requestOpen={this.requestOpen}
-      />,
-    );
-  }
-  update(action: OnboardingAction, digest: string, disabled: boolean) {
-    this.action = action;
-    this.digest = digest;
-    this.disabled = disabled;
-    this.render();
-  }
-  open() {
-    this.requestOpen = Date.now();
-    this.render();
-  }
-  draft() {
-    return undefined;
-  }
-  destroy() {
-    this.react.unmount();
-    this.root.remove();
-  }
 }

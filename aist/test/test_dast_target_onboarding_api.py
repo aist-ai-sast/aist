@@ -98,6 +98,33 @@ class TargetOnboardingAPITests(AISTApiBase):
         self.assertEqual(DastTargetOnboarding.objects.filter(pk=identity).count(), 1)
         self.assertFalse(self.remote.mock_calls)
 
+    def test_the_list_names_each_document_and_its_version_changes_only_with_the_document(self):
+        def listed():
+            response = self.client.get(self.list_url)
+            self.assertEqual(response.status_code, 200, response.data)
+            return response.data[0]
+
+        self.task.document["status"] = "Your decision is needed"
+        self.task.save()
+        first = listed()
+        self.assertEqual((first["title"], first["status"]), (self.task.document["title"], "Your decision is needed"))
+        self.assertNotIn("document", first)
+        self.task.fetched_at = timezone.now()
+        self.task.save()
+        self.assertEqual(listed()["document_version"], first["document_version"])
+        self.task.document["data"]["messages"] = [{"id": "new"}]
+        self.task.save()
+        self.assertNotEqual(listed()["document_version"], first["document_version"])
+        self.assertEqual(self.client.get(self.task_url).data["document"], self.task.document)
+
+    def test_the_list_names_a_task_whose_document_does_not_say_its_title_or_status(self):
+        self.task.document = {}
+        self.task.save()
+        listed = self.client.get(self.list_url).data[0]
+        self.assertIsNone(listed["title"])
+        self.assertIsNone(listed["status"])
+        self.assertTrue(listed["document_version"])
+
     def deletion_view(self, *, state="researching", revision=2):
         view = self.remote_view(revision=revision)
         view["state"] = state

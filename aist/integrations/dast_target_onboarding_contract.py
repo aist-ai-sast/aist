@@ -77,13 +77,29 @@ def _local_schema(value):
 
 
 @dataclass(frozen=True, kw_only=True)
+class OnboardingColumn:
+    key: NonEmptyText
+    label: NonEmptyText
+
+
+@dataclass(frozen=True, kw_only=True)
 class OnboardingBlock:
     id: NonEmptyText
     kind: NonEmptyText
     title: str
     data_key: NonEmptyText
     required: bool = False
-    columns: dict[str, NonEmptyText] = field(default_factory=dict)
+    columns: list[OnboardingColumn] = field(default_factory=list)
+    # The tab this block belongs to; empty keeps it in view on every tab.
+    tab: str = ""
+    # How many entries the block holds, for its tab's heading.
+    count: int | None = None
+
+    @field_validator("columns", mode="before")
+    @classmethod
+    def keep_column_order(cls, value):
+        """An earlier DAST sends an object, whose keys carry no reading order."""
+        return [{"key": key, "label": label} for key, label in value.items()] if isinstance(value, Mapping) else value
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -107,6 +123,8 @@ class OnboardingAction:
     context: dict[str, Any] = field(default_factory=dict)
     after_block: str = ""
     collapsed: bool = False
+    # Keeps the action in view beside every tab.
+    prominent: bool = False
     file_name_field: str = ""
     file_input: OnboardingFileInput | None = None
 
@@ -145,6 +163,8 @@ class OnboardingDocument:
     contract_version: Annotated[int, Field(ge=1)]
     descriptor_digest: NonEmptyText
     title: NonEmptyText
+    # The task's state in words; an earlier DAST sends none.
+    status: str = ""
     description: str = ""
     poll_after_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = 10
     required_renderers: list[NonEmptyText] = field(default_factory=list)
@@ -158,6 +178,10 @@ class OnboardingDocument:
             if len(identities) != len(set(identities)):
                 msg = "Duplicate presentation identities."
                 raise ValueError(msg)
+        absent = [block.id for block in self.blocks if block.required and block.data_key not in self.data]
+        if absent:
+            msg = f"Required blocks have no data: {', '.join(absent)}."
+            raise ValueError(msg)
         required = set(self.required_renderers)
         for action in self.actions:
             required.update(_ui_requirements(action.ui_schema))

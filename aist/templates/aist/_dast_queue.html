@@ -1,6 +1,6 @@
-{% load static authorization_tags %}
-<link rel="stylesheet" href="{% static 'aist/js/dast-queue.css' %}">
-<script src="{% static 'aist/js/dast-queue.js' %}"></script>
+{% load static authorization_tags display_tags %}
+<link rel="stylesheet" href="{% static 'aist/js/dast-queue.css' %}?v={% static_v 'aist/js/dast-queue.css' %}">
+<script src="{% static 'aist/js/dast-queue.js' %}?v={% static_v 'aist/js/dast-queue.js' %}"></script>
 <div id="dast-queue"
      data-can-operate="{% if pipeline.project.product|has_object_permission:'Product_Edit' %}true{% else %}false{% endif %}"
      data-queue-url="{% url 'aist_admin_api:pipeline_dast_queue' pipeline.id %}"

@@ -1,50 +1,54 @@
 import { DeepChat } from "deep-chat";
 import type { MessageContent } from "deep-chat/dist/types/messages";
-import type {
-  OnboardingAction,
-  OnboardingDocument,
-  OnboardingTask,
-} from "../../lib/dastOnboarding";
-import { chatAction, DocumentView, type SendAction } from "./document";
+import { ONBOARDING_KIND, type OnboardingAction, type OnboardingDocument } from "../../lib/dastOnboarding";
 
-export type Task = OnboardingTask & {
-  fetched_at: string | null;
-  provider_revision: number | null;
-  provider_task_id?: string;
-  integration: number;
-  deleting?: boolean;
-};
-type Message = {
-  id: string; author: string; body: string; created_at: string;
-  progress?: { text: string; completed_at: number | null };
-};
+type Step = { at: number; text: string; actions: number; latest_action: string };
+type Progress = { text: string; steps?: Step[]; completed_at: number | null };
+type Message = { id: string; author: string; body: string; created_at: string; progress?: Progress };
 const FOLLOW_SCROLL_TOLERANCE_PX = 40;
 
+/** The one plain text field a document offers after its conversation. */
+export function chatAction(document: OnboardingDocument): { action: OnboardingAction; field: string } | undefined {
+  const conversations = document.blocks.filter((block) => block.kind === ONBOARDING_KIND.CONVERSATION).map((block) => block.id);
+  for (const action of document.actions) {
+    if (!conversations.includes(action.after_block ?? "") || action.collapsed || action.confirmation
+      || action.transport === "file") continue;
+    const fields = Object.entries(action.form_schema.properties ?? {}).filter(([key, schema]) =>
+      schema !== null && typeof schema === "object" && "type" in schema && schema.type === "string" && action.ui_schema[key]?.["ui:widget"] === "textarea");
+    if (fields.length === 1 && (action.form_schema.required ?? []).every((key: string) => key === fields[0][0]))
+      return { action, field: fields[0][0] };
+  }
+  return undefined;
+}
+
+function clock(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const minutes = Math.floor(seconds / 60);
+  if (minutes >= 60) return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function element(tag: string, className: string, text = ""): HTMLElement {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+/** The task's messages in deep-chat, and the reply field DAST offers for them. */
 export class Conversation {
   readonly chat = new DeepChat();
-  readonly documentRoot = document.createElement("div");
-  private view: DocumentView;
   private rendered = new Map<string, { index: number; fingerprint: string }>();
   private ready = false;
-  private supported = false;
-  private online = false;
-  private pending = false;
-  task: Task;
+  private sending = false;
 
   constructor(
-    task: Task,
-    private send: (
-      session: Conversation,
-      action: OnboardingAction,
-      values: Record<string, unknown>,
-      file?: File | File[],
-    ) => Promise<void>,
+    private document: OnboardingDocument,
+    private enabled: boolean,
+    private send: (action: OnboardingAction, values: Record<string, unknown>) => Promise<void>,
+    attach: () => void,
   ) {
-    this.task = task;
     this.chat.history = this.messageHistory();
-    const act: SendAction = (action, values, file) =>
-      this.dispatch(action, values, file);
-    this.view = new DocumentView(this.documentRoot, act);
     this.chat.chatStyle = {
       width: "100%",
       height: "100%",
@@ -54,16 +58,17 @@ export class Conversation {
       fontFamily: "inherit",
     };
     this.chat.names = {
-      ai: { text: "DAST Agent" }, user: { text: "You" }, research: { style: { display: "none" } },
+      ai: { style: { display: "none" } }, user: { style: { display: "none" } }, research: { style: { display: "none" } },
     };
     this.chat.auxiliaryStyle = `
       .dast-research { border-left: 2px solid var(--color-border-strong); padding: 4px 12px;
-        color: var(--color-text-muted); font-size: 12px; line-height: 1.6; }
-      .dast-research summary { cursor: pointer; font-weight: 600; }
+        color: var(--color-text-muted); font-size: 13px; line-height: 1.6; }
+      .dast-research summary { cursor: pointer; font-weight: 600; user-select: none; }
       .dast-research .preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
         overflow: hidden; margin-top: 6px; font-weight: 400; }
       .dast-research[open] .preview { display: none; }
-      .dast-research pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 8px 0; }
+      .dast-research .step { margin: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-text); }
+      .dast-research .actions { color: var(--color-text-muted); font-size: 12px; }
       .dast-research .spinner { display: inline-block; width: 10px; height: 10px; margin-right: 6px;
         border: 2px solid var(--color-border); border-top-color: var(--color-dd-interactive-700);
         border-radius: 50%; animation: research-spin 1s linear infinite; }
@@ -81,7 +86,7 @@ export class Conversation {
             borderRadius: "10px 3px 10px 10px",
           },
         },
-        ai: { bubble: { backgroundColor: "transparent", color: "var(--color-text)" } },
+        ai: { bubble: { backgroundColor: "transparent", color: "var(--color-text)", maxWidth: "100%" } },
         research: { bubble: { backgroundColor: "transparent", padding: "0", width: "100%" } },
       },
     };
@@ -89,6 +94,7 @@ export class Conversation {
       placeholder: { text: "Reply or add instructions…" },
       styles: {
         container: {
+          width: "94%",
           border: "1px solid var(--color-border-strong)",
           borderRadius: "8px",
           minHeight: "76px",
@@ -121,7 +127,7 @@ export class Conversation {
         },
         tooltip: { text: "Attach a resource" },
         onClick: () => {
-          this.view.openAttachment();
+          attach();
           return "default";
         },
       },
@@ -132,56 +138,38 @@ export class Conversation {
         body: { messages?: Array<{ text?: string }> },
         signals,
       ) => {
-        const descriptor = this.document;
-        const command = descriptor && chatAction(descriptor);
+        const command = chatAction(this.document);
         if (!command || !this.canSend()) {
-          await signals.onResponse({
-            error: "Refresh this conversation before sending.",
-          });
+          await signals.onResponse({ error: "Refresh this conversation before sending." });
           return;
         }
+        this.sending = true;
         try {
-          const messages = body.messages ?? [];
-          await this.dispatch(command.action, {
-            [command.field]: messages[messages.length - 1]?.text ?? "",
-          });
+          await this.send(command.action, { [command.field]: body.messages?.slice(-1)[0]?.text ?? "" });
           await signals.onResponse([]);
         } catch {
           await signals.onResponse({
-            error:
-              "Delivery was not confirmed. Check the conversation status before retrying.",
+            error: "Delivery was not confirmed. Check the conversation status before retrying.",
           });
+        } finally {
+          this.sending = false;
+          this.render();
         }
       },
     };
     this.chat.onComponentRender = () => {
       this.ready = true;
-      this.update(this.task, this.online);
+      this.render();
     };
   }
 
-  get document(): OnboardingDocument | undefined {
-    return "descriptor_digest" in this.task.document
-      ? (this.task.document as OnboardingDocument)
-      : undefined;
-  }
-
   private canSend(): boolean {
-    return (
-      this.online &&
-      this.supported &&
-      !this.pending &&
-      !this.task.deleting &&
-      Boolean(this.document && chatAction(this.document))
-    );
+    return this.enabled && !this.sending && Boolean(chatAction(this.document));
   }
 
   private messageHistory(): MessageContent[] {
-    const descriptor = this.document;
-    const block = descriptor?.blocks.find(
-      (item) => item.kind === "conversation",
-    );
-    const messages = block && descriptor ? descriptor.data[block.data_key] : [];
+    const block = this.document.blocks.find((item) => item.kind === ONBOARDING_KIND.CONVERSATION);
+    const messages = block ? this.document.data[block.data_key] : [];
     if (!Array.isArray(messages)) return [];
     return (messages as Message[])
       .filter((message) => message && typeof message.body === "string")
@@ -212,45 +200,39 @@ export class Conversation {
       spinner.setAttribute("aria-hidden", "true");
       summary.append(spinner);
     }
-    const elapsed = Math.max(0, Math.floor(((progress.completed_at ?? Date.now() / 1000) * 1000
-      - Date.parse(message.created_at)) / 1000));
-    summary.append(document.createTextNode(`${progress.completed_at === null ? "Researching" : "Research progress"} · ${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`));
-    const preview = document.createElement("span");
-    preview.className = "preview";
-    preview.textContent = progress.text.trim().split("\n").slice(-2).join("\n") || "Starting investigation…";
-    if (progress.completed_at === null) summary.append(preview);
-    const body = document.createElement("pre");
-    body.textContent = progress.text || "No intermediate output was recorded.";
-    details.append(summary, body);
+    const started = Date.parse(message.created_at);
+    const running = progress.completed_at === null;
+    const steps = progress.steps ?? [];
+    const last = steps[steps.length - 1];
+    summary.append(document.createTextNode(`${running ? "Researching" : "Research progress"} · ${
+      clock((running ? Date.now() : progress.completed_at! * 1000) - started)}`));
+    if (running) summary.append(element("span", "preview",
+      last?.latest_action || last?.text || progress.text.trim().split("\n").slice(-2).join("\n")
+      || "Starting investigation…"));
+    details.append(summary);
+    for (const step of steps) {
+      const node = element("div", "step", step.text);
+      node.append(element("div", "actions", [
+        clock(step.at * 1000 - started),
+        step.actions ? `${step.actions} ${step.actions === 1 ? "action" : "actions"}` : "",
+        step.latest_action,
+      ].filter(Boolean).join(" · ")));
+      details.append(node);
+    }
+    if (!steps.length) details.append(element("div", "step", progress.text || "No intermediate output was recorded."));
     return details.outerHTML;
   }
 
-  async dispatch(
-    action: OnboardingAction,
-    values: Record<string, unknown>,
-    file?: File | File[],
-  ): Promise<void> {
-    if (!this.online || this.pending || !this.supported)
-      throw new Error("Refresh the task before sending another command.");
-    this.pending = true;
-    this.update(this.task, this.online);
-    try {
-      await this.send(this, action, values, file);
-    } finally {
-      this.pending = false;
-      this.update(this.task, this.online);
-    }
+  update(document: OnboardingDocument, enabled: boolean): void {
+    this.document = document;
+    this.enabled = enabled;
+    this.render();
   }
 
-  update(task: Task, online: boolean): void {
-    this.task = task;
-    this.online = online;
-    const descriptor = this.document;
-    if (!descriptor) return;
-    this.supported = this.view.update(descriptor, !online || this.pending || Boolean(task.deleting));
+  private render(): void {
     if (!this.ready) return;
     this.chat.disableSubmitButton(!this.canSend());
-    if (this.pending) return;
+    if (this.sending) return;
     const scroll = this.chat.shadowRoot?.querySelector<HTMLElement>("#messages");
     const top = scroll?.scrollTop ?? 0;
     const atEnd = !scroll || scroll.scrollHeight - scroll.clientHeight - top < FOLLOW_SCROLL_TOLERANCE_PX;
@@ -286,8 +268,6 @@ export class Conversation {
   }
 
   destroy(): void {
-    this.view.destroy();
     this.chat.remove();
-    this.documentRoot.remove();
   }
 }
