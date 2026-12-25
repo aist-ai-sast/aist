@@ -61,7 +61,6 @@ class Command(BaseCommand):
                 defaults={
                     "first_name": "AIST",
                     "last_name": "Service",
-                    "email": "aist-service@internal.local",
                     "is_active": True,
                     "is_staff": True,
                     "is_superuser": True,
