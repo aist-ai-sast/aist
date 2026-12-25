@@ -75,7 +75,6 @@ function ActionForm({ action, digest, disabled, send }: ActionProps) {
           schema={action.form_schema}
           uiSchema={input ? { ...action.ui_schema, [input.field]: { "ui:widget": "hidden" } } : action.ui_schema}
           formData={draft.values}
-          presentation="admin"
           tagName="div"
           disabled={disabled || pending}
           liveValidate={showErrors}

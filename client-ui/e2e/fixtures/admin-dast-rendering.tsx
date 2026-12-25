@@ -11,7 +11,7 @@ export function showSchemaForm(container: HTMLElement, schema: RJSFSchema) {
   function Form() {
     const [values, setValues] = useState(entered);
     entered = values;
-    return <SchemaForm schema={schema} formData={values} presentation="admin" tagName="div"
+    return <SchemaForm schema={schema} formData={values} tagName="div"
       onChange={(event) => setValues(event.formData ?? {})} onSubmit={() => {}} />;
   }
   createRoot(container).render(<AdminTheme><Form /></AdminTheme>);

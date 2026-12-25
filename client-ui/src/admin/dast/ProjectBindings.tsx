@@ -76,7 +76,7 @@ function BindingForm({ editing: { targets, binding }, url, disabled, onSaving, o
       )}
       <Checkbox checked={enabled} disabled={locked} onChange={(event) => setEnabled(event.target.checked)}>Binding enabled</Checkbox>
       {target && (
-        <SchemaForm key={target.id} schema={target.parameter_schema} formData={values} presentation="admin" tagName="div"
+        <SchemaForm key={target.id} schema={target.parameter_schema} formData={values} tagName="div"
           disabled={locked} liveValidate={showErrors} onSubmit={() => {}}
           onChange={(event) => setDraft((current) => ({ ...current, values: event.formData ?? {} }))} />
       )}

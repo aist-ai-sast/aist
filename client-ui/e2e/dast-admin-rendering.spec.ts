@@ -581,6 +581,36 @@ test("an upload survives a provider form refresh and a refusal without retaining
   expect(server.sent[1].request_id).not.toBe(server.sent[0].request_id);
 });
 
+test("text typed and then cleared in an upload is sent as empty text", async ({ page }) => {
+  const document = descriptor({}, "upload-text", {
+    label: "Attach a resource", transport: "file", file_name_field: "name", after_block: "conversation",
+    form_schema: { type: "object", required: ["name", "message", "source", "build"], properties: {
+      name,
+      message: { type: "string", title: "Message", default: "" },
+      source: { type: "string", title: "Source", default: "" },
+      build: { type: "object", title: "Build", required: ["label"], properties: { label: { type: "string", title: "Label", default: "" } } },
+      path: { type: "string", title: "Path", pattern: "^/" },
+    } },
+    ui_schema: { message: { "ui:widget": "textarea" } },
+  });
+  document.blocks = [conversation];
+  document.data = { messages: [] };
+  const server = await openPanel(page, document);
+  await page.locator("deep-chat").getByRole("button", { name: "Attach a resource" }).click();
+  const dialog = page.locator(".ant-modal");
+  await dialog.locator('input[type="file"]').setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
+  await dialog.getByText("Additional options").click();
+  for (const label of ["Message", "Source", "Label", "Path"]) {
+    const field = dialog.getByLabel(label, { exact: true });
+    await field.fill("A thought");
+    await field.fill("");
+  }
+  await dialog.getByRole("button", { name: "Attach a resource", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(server.sent.map((sent) => sent.values)).toEqual([{ name: "notes.txt", message: "", source: "", build: { label: "" } }]);
+  expect(server.sent[0].files).toEqual(["notes.txt"]);
+});
+
 test("initial attachments preserve edited fields through refresh, removal and one submission", async ({ page }) => {
   const document = descriptor({}, "initial-one", {
     label: "Start investigation", transport: "multipart",

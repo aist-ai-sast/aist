@@ -224,7 +224,6 @@ export function Attachment({
             onChange={(event) => setValues(event.formData ?? {})}
             onSubmit={() => {}}
             tagName="div"
-            presentation="admin"
             disabled={pending || disabled}
             liveValidate={showErrors}
           />
