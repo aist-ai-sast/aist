@@ -22,7 +22,13 @@ from aist.models.organizations import GoogleLoginMode
 from aist.sso.decisions import GoogleAccessMode, GoogleApproval
 from aist.sso.identity import GoogleIdentity
 from aist.sso.notifications import notify_approval, notify_request
-from aist.sso.service import approve_request, prepare_account, reject_request, submit_request
+from aist.sso.service import (
+    approve_request,
+    prepare_account,
+    prepare_requested_superuser,
+    reject_request,
+    submit_request,
+)
 from aist.test.test_api import listed_in_order
 
 User = get_user_model()
@@ -173,6 +179,56 @@ class GoogleAccessTests(TestCase):
         self.assertEqual(response.status_code, 302)
         application.refresh_from_db()
         self.assertEqual(application.status, GoogleRequestStatus.APPROVED)
+
+    def test_superuser_request_is_accepted_without_an_organization(self):
+        existing = User.objects.create_superuser("existing-admin", self.identity.email, "pass")
+        application = submit_request(self.identity, self.org.pk)
+        url = reverse("google_access_review", args=[application.pk])
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.post(url, {"decision": "approve"}).status_code, 200)
+        self.assertFalse(GoogleAccountPolicy.objects.filter(user=existing).exists())
+
+        self.assertEqual(self.client.post(url, {"decision": "approve", "confirm": "on"}).status_code, 302)
+
+        policy = GoogleAccountPolicy.objects.get(user=existing)
+        self.assertEqual((policy.organization, policy.link_email, policy.prepared_by), (None, self.identity.email, self.admin))
+        self.assertGreater(policy.link_expires_at, timezone.now())
+        application.refresh_from_db()
+        existing.refresh_from_db()
+        self.assertEqual(application.status, GoogleRequestStatus.PENDING)
+        self.assertTrue(existing.check_password("pass"))
+        self.assertFalse(existing.socialaccount_set.exists())
+
+    def test_superuser_request_refusals(self):
+        existing = User.objects.create_superuser("existing-admin", self.identity.email, "pass")
+        application = submit_request(self.identity, self.org.pk)
+        accounts, requests = User.objects.filter(pk=existing.pk), GoogleAccessRequest.objects.filter(pk=application.pk)
+        with self.assertRaisesMessage(ValueError, "another administrator"):
+            prepare_requested_superuser(application.pk, actor=existing)
+        with self.assertRaisesMessage(ValueError, "is a superuser"):
+            approve_request(application.pk, actor=self.admin, approval=GoogleApproval(
+                organization=self.org, access=GoogleAccessMode.KEEP, link_existing=True))
+        accounts.update(is_superuser=False)
+        with self.assertRaisesMessage(ValueError, "Reload"):
+            prepare_requested_superuser(application.pk, actor=self.admin)
+        accounts.update(is_superuser=True)
+        requests.update(hosted_domain="")
+        with self.assertRaisesMessage(ValueError, "managed Google Workspace"):
+            prepare_requested_superuser(application.pk, actor=self.admin)
+        requests.update(hosted_domain=self.identity.hosted_domain)
+        linked = existing.socialaccount_set.create(provider="google", uid="another-subject")
+        with self.assertRaisesMessage(ValueError, "already has a Google identity"):
+            prepare_requested_superuser(application.pk, actor=self.admin)
+        linked.delete()
+        invited = add_user(actor=self.admin, organization=self.org, proposal=Invitation(
+            email=self.identity.email, role_id=Roles.Reader.value))
+        with self.assertRaisesMessage(ValueError, "invitation is pending"):
+            prepare_requested_superuser(application.pk, actor=self.admin)
+        Invitation.objects.filter(pk=invited.invitation_id).delete()
+        reject_request(application.pk, actor=self.admin)
+        with self.assertRaisesMessage(ValueError, "already decided"):
+            prepare_requested_superuser(application.pk, actor=self.admin)
+        self.assertFalse(GoogleAccountPolicy.objects.filter(user=existing).exists())
 
     def test_request_list_defaults_to_pending_and_filters_decision_history_by_email(self):
         pending = submit_request(self.identity, self.org.pk)

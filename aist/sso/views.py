@@ -43,7 +43,7 @@ from aist.sso.forms import (
     GoogleRequestFilterForm,
     GoogleStartForm,
 )
-from aist.sso.service import approve_request, prepare_account, reject_request
+from aist.sso.service import approve_request, prepare_account, prepare_requested_superuser, reject_request
 from aist.utils.ordering import ORDERING_PARAM, TableOrderingFilter, requested_ordering
 
 
@@ -136,12 +136,15 @@ def access_requests(request):
 
 @require_http_methods(["GET", "POST"])
 def review_request(request, pk):
-    # No separate mail throttle: only superusers can decide a saved, single-use
-    # request. Retries cannot send another approval or choose another recipient.
+    # No separate mail throttle: only superusers decide, and approval mail is sent once, when
+    # the request closes, to the account it names.
     require_administrator(request.user)
     application = get_object_or_404(GoogleAccessRequest, pk=pk)
-    form = GoogleApprovalForm(request.POST if request.method == "POST" else None, actor=request.user,
-                              initial={"organization": application.organization_id, "access": GoogleAccessMode.FULL})
+    existing = get_user_model().objects.filter(email__iexact=application.email).first()
+    superuser = existing is not None and existing.is_superuser
+    data = request.POST if request.method == "POST" else None
+    form = GooglePreparationForm(data, actor=request.user, platform=True) if superuser else GoogleApprovalForm(
+        data, actor=request.user, initial={"organization": application.organization_id, "access": GoogleAccessMode.FULL})
     if request.method == "POST":
         decision = GoogleDecisionForm(request.POST)
         if decision.is_valid():
@@ -149,20 +152,30 @@ def review_request(request, pk):
                 if decision.cleaned_data["decision"] == GoogleDecision.REJECT:
                     reject_request(pk, actor=request.user)
                     return redirect("google_access_requests")
+                if form.is_valid() and superuser:
+                    user = prepare_requested_superuser(pk, actor=request.user)
+                    messages.success(request, _PREPARED)
+                    return redirect("view_user", uid=user.pk)
                 if form.is_valid():
                     user = approve_request(pk, actor=request.user, approval=form.approval())
                     messages.success(request, "Access approved. The user can now sign in with Google.")
                     return redirect("view_user", uid=user.pk)
-            except (ValueError, ValidationError, PermissionDenied, APIException) as exc:
+            except APIException as exc:
+                form.add_error(None, _first_detail(exc.detail))
+            except ValidationError as exc:
+                form.add_error(None, exc.messages)
+            except (ValueError, PermissionDenied) as exc:
                 form.add_error(None, str(exc))
         else:
             form.add_error(None, "Choose approve or reject.")
-    existing = get_user_model().objects.filter(email__iexact=application.email).first()
     return render(request, "aist/sso/review.html", {
-        "application": application, "form": form, "existing": existing,
+        "application": application, "form": form, "existing": existing, "superuser": superuser,
         "pending": application.status == GoogleRequestStatus.PENDING,
         "decisions": GoogleDecision,
     })
+
+
+_PREPARED = "Google connection approved for this email for a limited time. Share the sign-in link with the user."
 
 
 @require_http_methods(["GET", "POST"])
@@ -176,7 +189,7 @@ def prepare_user(request, uid):
         except (ValueError, ValidationError) as exc:
             form.add_error(None, str(exc))
         else:
-            messages.success(request, "Google connection approved for this email for a limited time. Share the sign-in link with the user.")
+            messages.success(request, _PREPARED)
             return redirect("view_user", uid=user.pk)
     return render(request, "aist/sso/prepare.html", {"target_user": user, "form": form})
 

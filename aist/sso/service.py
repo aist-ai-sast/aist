@@ -95,6 +95,26 @@ def prepare_account(user, *, actor, organization):
     return policy
 
 
+@transaction.atomic
+def prepare_requested_superuser(request_id, *, actor):
+    """
+    Accept a superuser's request by preparing the account, which belongs to no organization.
+
+    Google confirms the address again at the next sign-in, and that sign-in approves the request.
+    """
+    require_administrator(actor)
+    application = _request_under_review(request_id)
+    user = account_for(application.email)
+    if user is None or not user.is_superuser:
+        msg = "This account is no longer a superuser. Reload the request."
+        raise ValueError(msg)
+    if not GoogleIdentity(application.uid, application.email, application.hosted_domain).authoritative_email:
+        msg = "A superuser signs in only with a Gmail or managed Google Workspace account."
+        raise ValueError(msg)
+    prepare_account(user, actor=actor, organization=None)
+    return user
+
+
 def _disable_password_sign_in(user):
     user.set_unusable_password()
     user.save(update_fields=["password"])
@@ -106,6 +126,15 @@ def _pending_request(request_id):
     application = GoogleAccessRequest.objects.select_for_update().get(pk=request_id)
     if application.status != GoogleRequestStatus.PENDING:
         msg = "This request is already decided."
+        raise ValueError(msg)
+    return application
+
+
+def _request_under_review(request_id):
+    email = lock_address(GoogleAccessRequest.objects.get(pk=request_id).email)
+    application = _pending_request(request_id)
+    if application.email.lower() != email or active_invitations(email).exists():
+        msg = "An invitation is pending or the request changed. Resolve the invitation before approval."
         raise ValueError(msg)
     return application
 
@@ -127,17 +156,13 @@ def _decide(application, actor, status):
 @transaction.atomic
 def approve_request(request_id, *, actor, approval: GoogleApproval):
     require_administrator(actor)
-    email = lock_address(GoogleAccessRequest.objects.get(pk=request_id).email)
-    application = _pending_request(request_id)
-    if application.email.lower() != email or active_invitations(email).exists():
-        msg = "An invitation is pending or the request changed. Resolve the invitation before approval."
-        raise ValueError(msg)
+    application = _request_under_review(request_id)
     organization = managed_organizations(actor).select_for_update(no_key=True).get(pk=approval.organization.pk)
     identity = GoogleIdentity(application.uid, application.email, application.hosted_domain)
     identity.require_allowed(organization)
     google_client_id(organization)
     service = OrganizationMembershipService(organization, actor)
-    user = _approval_account(application, email, approval)
+    user = _approval_account(application, application.email.lower(), approval)
     _assign_approved_access(service, user, approval)
     _disable_password_sign_in(user)
     SocialAccount.objects.create(user=user, provider="google", uid=application.uid)
@@ -162,7 +187,7 @@ def _approval_account(application, email, approval):
             raise ValueError(msg)
         return allocate_account(application)
     if user.is_superuser:
-        msg = "Manage superuser sign-in in the account profile."
+        msg = "This account is a superuser. Reload the request to accept it without an organization."
         raise ValueError(msg)
     if not approval.link_existing:
         msg = "Explicit approval to link the existing account is required."

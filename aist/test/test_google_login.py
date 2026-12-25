@@ -228,6 +228,24 @@ class GoogleLoginTests(TestCase):
         self.assertTrue(user.socialaccount_set.filter(uid=self.claims["sub"]).exists())
         self.assertEqual(GoogleAccessRequest.objects.get(uid=self.claims["sub"]).status, "approved")
 
+    def test_superuser_request_closes_at_the_sign_in_after_it_is_accepted(self):
+        self.claims["aud"] = "test-google-client"
+        user = User.objects.create_superuser("security", self.claims["email"], "old-password")
+        response, _ = self.callback(self.start())
+        self.assertRedirects(response, reverse("google_access_status"))
+        application = GoogleAccessRequest.objects.get(uid=self.claims["sub"])
+        reviewer = self.client_class()
+        reviewer.force_login(self.admin)
+        reviewer.post(reverse("google_access_review", args=[application.pk]), {"decision": "approve", "confirm": "on"})
+
+        response, _ = self.callback(self.start())
+
+        self.assertEqual(response.url, reverse("dashboard"))
+        self.assertEqual(int(self.client.session["_auth_user_id"]), user.pk)
+        application.refresh_from_db()
+        self.assertEqual((application.status, application.user, application.organization), ("approved", user, None))
+        self.assertEqual(user.socialaccount_set.get(provider="google").uid, self.claims["sub"])
+
     def test_personal_gmail_can_request_without_an_organization_then_admin_assigns_access(self):
         self.org.google_login_mode = GoogleLoginMode.DISABLED
         self.org.google_accept_requests = False

@@ -39,7 +39,7 @@ class GoogleOrganizationForm(forms.ModelForm):
 
 class GooglePreparationForm(forms.Form):
     organization = forms.ModelChoiceField(queryset=Organization.objects.none(), label="Sign-in policy organization")
-    confirm = forms.BooleanField(label="Disable password sign-in and end previous sessions after Google connects")
+    confirm = forms.BooleanField(label="Disable password sign-in, end previous sessions and revoke personal API tokens after Google connects")
 
     def __init__(self, *args, actor, platform=False, **kwargs):
         super().__init__(*args, **kwargs)

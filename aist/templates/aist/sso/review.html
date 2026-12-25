@@ -8,15 +8,22 @@
   <div><dt>Status</dt><dd>{% include "aist/sso/request_status.html" %}</dd></div>
 </dl>
 {% if existing %}<div class="alert alert-warning">Existing account: <a href="{% url 'view_user' existing.pk %}">{{ existing.username }}</a>.
-  {% if existing.is_superuser %}It already has full platform administrator access.{% endif %}
+  {% if superuser %}It already has full platform administrator access and belongs to no organization.{% endif %}
   {% if not existing.is_active %}This account is disabled.{% endif %}
-  Linking requires explicit confirmation below. Existing permissions are preserved unless additional access is selected.
-  {% if not application.hosted_domain %}Independently confirm that this Google identity belongs to the account owner before linking.{% endif %}
+  {% if pending and superuser %}Approval lets this Google account connect for a limited time. The request closes when its owner signs in with Google,
+  which must confirm the address through Gmail or a managed Workspace.
+  {% elif pending %}Linking requires explicit confirmation below. Existing permissions are preserved unless additional access is selected.{% endif %}
+  {% if pending and not superuser and not application.hosted_domain %}Independently confirm that this Google identity belongs to the account owner before linking.{% endif %}
 </div>{% endif %}
 {% if pending %}
 <form method="post" class="access-form">{% csrf_token %}
-  {% if form.errors %}<div class="alert alert-danger" role="alert">{{ form.errors }}</div>{% endif %}
-  {% aist_user_access_editor mode="review" %}
+  {% if superuser %}
+    {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+    {% for field in form %}{% include "aist/sso/field.html" %}{% endfor %}
+  {% else %}
+    {% if form.errors %}<div class="alert alert-danger" role="alert">{{ form.errors }}</div>{% endif %}
+    {% aist_user_access_editor mode="review" %}
+  {% endif %}
   <div class="access-actions">
     <button class="btn btn-primary" type="submit" name="decision" value="{{ decisions.APPROVE }}"><i class="fa-solid fa-check" aria-hidden="true"></i> Approve access</button>
     <a class="btn btn-default" href="{% url 'google_access_requests' %}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to requests</a>

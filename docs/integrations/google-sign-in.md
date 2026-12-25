@@ -117,7 +117,8 @@ before granting access. The email link selects the correct client immediately.
 A domain-routed login also requires the expected Google `hd` claim. Routing never
 creates a user, membership or permission. When AIST cannot identify an organization,
 an applicant using the instance client can submit an unassigned request. Approval
-still requires an eligible organization. After approval, the assigned
+still requires an eligible organization, except for a superuser, who belongs to
+none. After approval, the assigned
 organization's client is used when configured, so it must permit that person's
 Google account. AIST cannot bypass an Internal audience or Workspace app policy.
 
@@ -141,10 +142,12 @@ and [adapter hooks](https://docs.allauth.org/en/latest/socialaccount/adapter.htm
 4. An administrator selects an eligible organization and an organization
    role or separate roles for selected projects. Linking an existing account
    requires explicit confirmation and can preserve its current permissions.
-   Requests cannot grant platform administration.
-5. Approval binds the Google identity and assigns access atomically. The person
-   signs in again. Ordinary members enter the client portal; platform
-   administrators enter `/aist-admin/`.
+   Requests cannot grant platform administration. A request from an existing
+   superuser asks for no organization: approving it prepares the account as
+   described below and sends no email. Share the sign-in link; the request closes
+   when that person signs in with Google, which opens `/aist-admin/`.
+5. For everyone else, approval binds the Google identity and assigns access
+   atomically. The person signs in again and enters the client portal.
 
 Request and approval emails use the shared AIST email layout, with an action
 button and a plain-text alternative. Approval links open Google sign-in; they
@@ -199,8 +202,9 @@ Changing an account's email does not transfer its Google identity.
 Keep an individual local administrator account available for recovery. Preparing
 your own account is refused; a second administrator must perform the change.
 Google-managed accounts cannot use password sign-in or AIST password reset.
-Existing API tokens retain their existing scopes and lifecycle; switching the
-browser sign-in method does not revoke automation credentials.
+Connecting Google to an account revokes its personal API tokens; create new ones
+for automation that used them. A platform administrator's stock API token stays
+valid until it is reset separately.
 
 Disable the AIST user to withdraw their access. Membership and project changes
 continue to take effect through the existing RBAC rules. A Workspace suspension

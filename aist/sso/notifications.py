@@ -10,7 +10,7 @@ def notify_request(application):
     for email in recipients:
         send_action_email(
             email, "AIST access request", heading="New access request",
-            intro=f"{application.email} requested access to AIST. Review the request to assign an organization and permissions.",
+            intro=f"{application.email} requested access to AIST. Review the request to decide on access.",
             cta="Review access request", action_url=public_url(reverse("google_access_requests")),
         )
 
