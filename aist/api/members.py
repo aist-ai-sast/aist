@@ -255,7 +255,8 @@ class AISTOrgInvitationsAPI(_InvitationWriteAPI):
 
 class AISTOrgMemberDetailAPI(_OrgMembersBaseAPI):
 
-    @extend_schema(tags=[AISTApiTag.MEMBERS.value], request=MembershipAssignmentSerializer, responses={204: None})
+    @extend_schema(operation_id="aist_organizations_members_assign", tags=[AISTApiTag.MEMBERS.value],
+                   request=MembershipAssignmentSerializer, responses={204: None})
     def post(self, request, org_id: int, user_id: int):
         service = self._service(request, org_id)
         serializer = MembershipAssignmentSerializer(data=request.data)
