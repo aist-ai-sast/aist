@@ -4,21 +4,31 @@ import { ONBOARDING_KIND, type OnboardingAction, type OnboardingDocument } from 
 
 type Step = { at: number; text: string; actions: number; latest_action: string };
 type Progress = { text: string; steps?: Step[]; completed_at: number | null };
-type Message = { id: string; author: string; body: string; created_at: string; progress?: Progress };
+type Message = { id: string; author: string; body: string; created_at: string; progress?: Progress; stopped?: boolean };
 const FOLLOW_SCROLL_TOLERANCE_PX = 40;
+const PLACEHOLDER = "Reply or add instructions…";
+
+/** What a document offers inside its conversation, in its order. */
+function offeredInChat(document: OnboardingDocument): OnboardingAction[] {
+  const conversations = document.blocks.filter((block) => block.kind === ONBOARDING_KIND.CONVERSATION).map((block) => block.id);
+  return document.actions.filter((action) => conversations.includes(action.after_block ?? "") && !action.collapsed
+    && !action.confirmation && action.transport !== "file");
+}
 
 /** The one plain text field a document offers after its conversation. */
 export function chatAction(document: OnboardingDocument): { action: OnboardingAction; field: string } | undefined {
-  const conversations = document.blocks.filter((block) => block.kind === ONBOARDING_KIND.CONVERSATION).map((block) => block.id);
-  for (const action of document.actions) {
-    if (!conversations.includes(action.after_block ?? "") || action.collapsed || action.confirmation
-      || action.transport === "file") continue;
+  for (const action of offeredInChat(document)) {
     const fields = Object.entries(action.form_schema.properties ?? {}).filter(([key, schema]) =>
       schema !== null && typeof schema === "object" && "type" in schema && schema.type === "string" && action.ui_schema[key]?.["ui:widget"] === "textarea");
     if (fields.length === 1 && (action.form_schema.required ?? []).every((key: string) => key === fields[0][0]))
       return { action, field: fields[0][0] };
   }
   return undefined;
+}
+
+/** The action a document offers there that needs nothing typed or confirmed: a button beside the reply's own. */
+export function chatButton(document: OnboardingDocument): OnboardingAction | undefined {
+  return offeredInChat(document).find((action) => action.input_key === "" && !action.prominent);
 }
 
 function clock(milliseconds: number): string {
@@ -41,6 +51,7 @@ export class Conversation {
   private rendered = new Map<string, { index: number; fingerprint: string }>();
   private ready = false;
   private sending = false;
+  private readonly button = element("button", "dast-chat-button") as HTMLButtonElement;
 
   constructor(
     private document: OnboardingDocument,
@@ -58,7 +69,7 @@ export class Conversation {
       fontFamily: "inherit",
     };
     this.chat.names = {
-      ai: { style: { display: "none" } }, user: { style: { display: "none" } }, research: { style: { display: "none" } },
+      ai: { style: { display: "none" } }, stopped: { style: { display: "none" } }, user: { style: { display: "none" } }, research: { style: { display: "none" } },
     };
     this.chat.auxiliaryStyle = `
       .dast-research { border-left: 2px solid var(--color-border-strong); padding: 4px 12px;
@@ -72,6 +83,15 @@ export class Conversation {
       .dast-research .spinner { display: inline-block; width: 10px; height: 10px; margin-right: 6px;
         border: 2px solid var(--color-border); border-top-color: var(--color-dd-interactive-700);
         border-radius: 50%; animation: research-spin 1s linear infinite; }
+      .dast-research .square, .dast-chat-button::before { content: ""; display: inline-block; width: 10px; height: 10px;
+        border-radius: 2px; background: var(--color-dd-interactive-700); }
+      .dast-research .square { margin-right: 6px; }
+      .dast-chat-button { position: absolute; inset-inline-end: calc(3% + 48px); inset-block-end: 24px; z-index: 1;
+        display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; cursor: pointer;
+        border: 1px solid var(--color-border-strong); border-radius: 6px; background: var(--color-surface, #fff);
+        color: var(--color-text); font: inherit; font-size: 13px; font-weight: 600; }
+      .dast-chat-button:disabled { cursor: default; opacity: .55; }
+      .dast-chat-button[hidden] { display: none; }
       @keyframes research-spin { to { transform: rotate(360deg); } }
       @media (prefers-reduced-motion: reduce) { .dast-research .spinner { animation: none; } }
     `;
@@ -87,11 +107,14 @@ export class Conversation {
           },
         },
         ai: { bubble: { backgroundColor: "transparent", color: "var(--color-text)", maxWidth: "100%" } },
+        stopped: {
+          bubble: { backgroundColor: "var(--color-surface-3)", border: "1px solid var(--color-border-strong)", color: "var(--color-text)", maxWidth: "100%" },
+        },
         research: { bubble: { backgroundColor: "transparent", padding: "0", width: "100%" } },
       },
     };
     this.chat.textInput = {
-      placeholder: { text: "Reply or add instructions…" },
+      placeholder: { text: PLACEHOLDER },
       styles: {
         container: {
           width: "94%",
@@ -143,24 +166,53 @@ export class Conversation {
           await signals.onResponse({ error: "Refresh this conversation before sending." });
           return;
         }
-        this.sending = true;
-        try {
-          await this.send(command.action, { [command.field]: body.messages?.slice(-1)[0]?.text ?? "" });
-          await signals.onResponse([]);
-        } catch {
-          await signals.onResponse({
-            error: "Delivery was not confirmed. Check the conversation status before retrying.",
-          });
-        } finally {
-          this.sending = false;
-          this.render();
-        }
+        const delivered = await this.deliver(command.action, { [command.field]: body.messages?.slice(-1)[0]?.text ?? "" });
+        await signals.onResponse(delivered ? [] : {
+          error: "Delivery was not confirmed. Check the conversation status before retrying.",
+        });
+        this.render();
       },
     };
+    this.button.type = "button";
+    this.button.addEventListener("click", () => void this.press());
     this.chat.onComponentRender = () => {
       this.ready = true;
+      this.chat.shadowRoot?.querySelector("#input")?.append(this.button);
       this.render();
     };
+  }
+
+  private async deliver(action: OnboardingAction, values: Record<string, unknown>): Promise<boolean> {
+    this.sending = true;
+    try {
+      await this.send(action, values);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  private async press(): Promise<void> {
+    const action = chatButton(this.document);
+    if (!action || !this.enabled || this.sending) return;
+    const delivery = this.deliver(action, {});
+    this.renderControls();
+    // A refusal is told where every command's is, above the conversation.
+    if (await delivery) this.chat.focusInput();
+    this.render();
+  }
+
+  /** The reply field and its button, without the redraw that would drop what is typed there. */
+  private renderControls(): void {
+    this.chat.disableSubmitButton(!this.canSend());
+    const action = chatButton(this.document);
+    this.button.hidden = !action;
+    this.button.disabled = !this.enabled || this.sending;
+    if (action) this.button.textContent = action.label;
+    const reply = chatAction(this.document);
+    this.chat.setPlaceholderText(reply?.action.ui_schema[reply.field]["ui:placeholder"] ?? PLACEHOLDER);
   }
 
   private canSend(): boolean {
@@ -181,7 +233,7 @@ export class Conversation {
         if (message.body) entries.push({
           // Disable Markdown images without permitting provider HTML or passive external requests.
           text: message.body.replace(/\\/g, "\\\\").replace(/!/g, "\\!"),
-          role: ["operator", "user"].includes(message.author) ? "user" : "ai",
+          role: ["operator", "user"].includes(message.author) ? "user" : message.stopped ? "stopped" : "ai",
           custom: { id: message.id, sourceText: message.body },
         });
         return entries;
@@ -200,11 +252,12 @@ export class Conversation {
       spinner.setAttribute("aria-hidden", "true");
       summary.append(spinner);
     }
+    if (message.stopped) summary.append(element("span", "square"));
     const started = Date.parse(message.created_at);
     const running = progress.completed_at === null;
     const steps = progress.steps ?? [];
     const last = steps[steps.length - 1];
-    summary.append(document.createTextNode(`${running ? "Researching" : "Research progress"} · ${
+    summary.append(document.createTextNode(`${running ? "Researching" : message.stopped ? "Stopped" : "Research progress"} · ${
       clock((running ? Date.now() : progress.completed_at! * 1000) - started)}`));
     if (running) summary.append(element("span", "preview",
       last?.latest_action || last?.text || progress.text.trim().split("\n").slice(-2).join("\n")
@@ -231,7 +284,7 @@ export class Conversation {
 
   private render(): void {
     if (!this.ready) return;
-    this.chat.disableSubmitButton(!this.canSend());
+    this.renderControls();
     if (this.sending) return;
     const scroll = this.chat.shadowRoot?.querySelector<HTMLElement>("#messages");
     const top = scroll?.scrollTop ?? 0;

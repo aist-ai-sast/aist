@@ -275,7 +275,11 @@ does not override an existing scan's AWS access policy.
 The provider can return build/provisioning receipts and exact proposed floor/exploration
 rows as ordinary descriptor tables. Optional `after_block` and `collapsed` presentation
 fields place a continuation beside its conversation and fold less frequent resource
-forms. File actions can declare a form field that receives the selected file's name.
+forms. An action placed after the conversation that takes no input and asks for no
+confirmation is a button beside the reply's own, such as the one that stops the work
+under way; a message the provider marks `stopped` is shown as such, and the reply field
+takes its hint from `ui:placeholder`. File actions can declare a form field that
+receives the selected file's name.
 These remain generic presentation features; they do not encode DAST target policy.
 
 Attachments use the same scoped API and durable command outbox. Initial multipart

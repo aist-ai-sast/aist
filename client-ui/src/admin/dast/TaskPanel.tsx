@@ -10,7 +10,7 @@ import {
 import { Action } from "./ActionForm";
 import { Attachment } from "./attachment";
 import { Block, NoticeLine, TabLabel } from "./blocks";
-import { Conversation, chatAction } from "./chat";
+import { Conversation, chatAction, chatButton } from "./chat";
 import type { SendAction } from "./delivery";
 
 export const REFRESH_INTERVAL_MS = 3_000;
@@ -95,8 +95,8 @@ function status(online: boolean, task: OnboardingSummary): string {
 
 /** Where each action belongs: sent from the chat, uploaded beside it, always in view, or among the settings. */
 function placed(document: OnboardingDocument, unsupported: boolean) {
-  const chat = unsupported ? undefined : chatAction(document)?.action.id;
-  const offered = document.actions.filter((action) => action.id !== DELETE_ACTION && action.id !== chat);
+  const chat = unsupported ? [] : [chatAction(document)?.action.id, chatButton(document)?.id];
+  const offered = document.actions.filter((action) => action.id !== DELETE_ACTION && !chat.includes(action.id));
   const prominent = offered.filter((action) => action.prominent);
   const attachments = offered.filter((action) => action.transport === "file" && !action.prominent);
   return { offered, prominent, attachments, settings: offered.filter((action) => !prominent.includes(action) && !attachments.includes(action)) };

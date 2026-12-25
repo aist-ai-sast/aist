@@ -294,6 +294,53 @@ test("research progress updates in place, preserves reading position and keeps p
   await expect(page.locator("deep-chat .user-message-text")).toHaveCount(1);
 });
 
+test("work is stopped from the chat, and the correction is asked for and sent there", async ({ page }) => {
+  const stop: OnboardingAction = {
+    id: "halt", label: "Stop", method: "POST", href: "stop", after_block: "conversation", input_key: "", confirmation: "",
+    form_schema: { type: "object", additionalProperties: false }, ui_schema: {},
+  };
+  const turn = { id: "turn", author: "dast", body: "", created_at: "2026-01-01T00:00:00Z",
+    progress: { text: "Reading", steps: [], completed_at: null as number | null } };
+  const document: OnboardingDocument = {
+    contract_version: 1, descriptor_digest: "working", title: "Research", status: "DAST is working", description: "", required_renderers: [],
+    blocks: [conversation], actions: [reply, stop], data: { messages: [turn] },
+  };
+  const server = await openPanel(page, document);
+  const button = page.locator("deep-chat").getByRole("button", { name: "Stop", exact: true });
+  const input = page.locator('deep-chat [contenteditable="true"]');
+  await input.fill("Skip the admin console");
+  await expect(button).toBeVisible();
+  const [field, own, send] = await Promise.all([
+    page.locator("deep-chat #text-input-container").boundingBox(), button.boundingBox(),
+    page.locator("deep-chat .input-button-svg").last().boundingBox(),
+  ]);
+  expect(own!.x).toBeGreaterThan(field!.x);
+  expect(own!.x + own!.width).toBeLessThanOrEqual(send!.x);
+  expect(own!.y + own!.height).toBeLessThanOrEqual(field!.y + field!.height);
+  server.answer = () => "ACTION_UNAVAILABLE";
+  await button.click();
+  await expect(page.getByText("DAST no longer offers this action.").first()).toBeVisible();
+  await expect(button).toBeEnabled();
+  server.answer = () => "accepted";
+  await button.click();
+  await expect.poll(() => server.sent.map((sent) => [sent.action, sent.values])).toEqual([["halt", {}], ["halt", {}]]);
+
+  server.document = {
+    ...document, descriptor_digest: "stopped", status: "Waiting for you",
+    actions: [{ ...reply, ui_schema: { body: { "ui:widget": "textarea", "ui:placeholder": "What should DAST do instead?" } } }],
+    data: { messages: [{ ...turn, stopped: true, body: "**DAST is waiting for you.**", progress: { ...turn.progress, completed_at: 1767225852 } }] },
+  };
+  await expect(page.locator("deep-chat details.dast-research")).toContainText("Stopped · 4:12");
+  // The site's theme, which defines the colour, is not part of this page.
+  await page.addStyleTag({ content: ":root { --color-border-strong: rgb(1, 2, 3) }" });
+  await expect(page.locator("deep-chat .message-bubble", { hasText: "DAST is waiting for you." })).toHaveCSS("border-top-color", "rgb(1, 2, 3)");
+  await expect(button).toBeHidden();
+  await expect(input).toHaveText("Skip the admin console");
+  await expect(input).toHaveAccessibleName("What should DAST do instead?");
+  await input.press("Enter");
+  await expect.poll(() => server.sent[server.sent.length - 1].values).toEqual({ body: "Skip the admin console" });
+});
+
 test("a failed document read keeps what the operator typed and the file they chose", async ({ page }) => {
   const document = proposal();
   document.actions.push({
