@@ -237,6 +237,63 @@ class AdditiveChangeTests(SimpleTestCase):
         self.assertEqual(normalised["items"][0]["presentation"], page["items"][0]["presentation"])
         self.assertEqual(normalised["counts"]["coverage"], {"complete": False})
 
+    def test_card_sections_keep_what_reads_and_never_cost_the_row(self):
+        page = _page()
+        fact = {"label": "Reason", "text": "asked twice", "links": [{"item_id": "job-2", "label": "The other"}]}
+        entry = {"id": "q1", "title": "Is it throttled?", "facts": [fact]}
+        heading = {"id": "kept", "label": "Kept", "help": "", "icon": "check", "severity": "good", "group": ""}
+        section = {"title": "Outcome", "groups": [{"heading": heading, "total": 7, "entries": [entry], "note": "new"}]}
+        page["items"][0]["presentation"] = {"sections": [section, None, {"title": "Damaged", "groups": [
+            None, {"heading": "text", "entries": []}, {"heading": None, "entries": [None, {"id": "q2", "facts": [
+                {"label": "Unreadable", "text": {}}, {"label": "Kept", "links": [None, {"item_id": "", "label": "x"}]},
+            ]}]},
+        ]}]}
+        whole, damaged = normalise_page(page)["items"][0]["presentation"]["sections"]
+        self.assertEqual(whole, section)
+        (group,) = damaged["groups"]
+        self.assertIsNone(group["heading"])
+        self.assertEqual(group["entries"], [
+            {"id": "q2", "title": "", "facts": [{"label": "Kept", "text": "", "links": []}]},
+        ])
+        for unreadable in (None, "text", {"sections": "text"}, {"sections": None}):
+            page["items"][0]["presentation"] = unreadable
+            (item,) = [row for row in normalise_page(page)["items"] if row["item_id"] == page["items"][0]["item_id"]]
+            self.assertEqual(item["presentation"].get("sections", []), [])
+
+    def test_an_empty_label_or_an_unreadable_count_costs_only_itself(self):
+        page = _page()
+        link = {"item_id": "job-2", "label": ""}
+        page["items"][0]["presentation"] = {"sections": [{"title": "Outcome", "groups": [
+            {"heading": None, "total": "100+", "entries": [
+                {"id": "q1", "title": "", "facts": [{"label": "Related", "text": "", "links": [link]}]},
+            ]},
+        ]}]}
+        (group,) = normalise_page(page)["items"][0]["presentation"]["sections"][0]["groups"]
+        self.assertIsNone(group["total"])
+        self.assertEqual(group["entries"][0]["facts"][0]["links"], [link])
+
+    def test_a_page_of_oversized_cards_is_cut_and_logged_once_for_each_kind(self):
+        """The lists of a card nest, so a limit on each would still let one page hold a worker for half a minute."""
+        page = _page()
+        entries = [{"id": f"q{number}", "facts": [None] * 300} for number in range(300)]
+        page["items"][0]["presentation"] = {"sections": [{"title": "Outcome", "groups": [{"entries": entries}]}]}
+        with self.assertLogs("aist.integrations.dast_queue_contract", "WARNING") as logged:
+            normalised = normalise_page(page)
+        self.assertEqual(normalised["dropped_rows"], 0)
+        (group,) = normalised["items"][0]["presentation"]["sections"][0]["groups"]
+        self.assertEqual(len(group["entries"]), 300)
+        self.assertEqual(len(logged.output), 2)
+
+    def test_unreadable_results_or_actions_do_not_take_the_row_with_them(self):
+        subject = {"role": "outcome", "verdict_id": "v1"}
+        for actions, subjects, kept in ((None, "text", []), ("text", [None, subject], ["v1"])):
+            page = _page()
+            page["items"][0].update(actions=actions, work_subjects=subjects)
+            normalised = normalise_page(page)
+            self.assertEqual(normalised["dropped_rows"], 0)
+            self.assertEqual(normalised["items"][0]["actions"], [])
+            self.assertEqual([row["verdict_id"] for row in normalised["items"][0]["work_subjects"]], kept)
+
     def test_provider_descriptor_extensions_survive_at_nested_levels(self):
         descriptor = _descriptor()
         descriptor["presentation"] = {"version": "next"}

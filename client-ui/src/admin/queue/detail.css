@@ -78,6 +78,10 @@
 .aist-queue-overlay .result .ant-descriptions {
   margin-top: 16px;
 }
+.aist-queue-overlay .row-link.ant-btn {
+  padding: 0;
+  text-align: start;
+}
 .aist-queue-overlay .objective {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

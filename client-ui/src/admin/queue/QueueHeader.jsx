@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { formatAge } from "../../lib/dateDisplay";
-import { Icon, TermTag, term } from "./terms.jsx";
+import { Icon, KIND, TermTag, term } from "./terms.jsx";
 
 function freshness({ snapshot, finished, refreshing }, fetchedAt) {
   if (!snapshot) return "";
@@ -17,8 +17,8 @@ function freshness({ snapshot, finished, refreshing }, fetchedAt) {
 function RunState({ run, unavailable }) {
   if (unavailable) return <TermTag id="dq-state" term={{ label: "unavailable" }} />;
   if (!run) return <TermTag id="dq-state" term={{ label: "loading…", icon: "clock" }} />;
-  const state = term(run, "run_state", run.page.run_state);
-  const queue = term(run, "status", run.page.state);
+  const state = term(run, KIND.runState, run.page.run_state);
+  const queue = term(run, KIND.status, run.page.state);
   // The run's own lifecycle leads: a finished run with no pause still reports its queue as active.
   return (
     <TermTag

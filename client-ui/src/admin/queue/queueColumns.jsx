@@ -1,7 +1,7 @@
 import React from "react";
 import { Button, Tooltip } from "antd";
 import { QueueItemActions } from "./QueueActions.jsx";
-import { Status, TermTag, term, title } from "./terms.jsx";
+import { KIND, Status, TermTag, term, title } from "./terms.jsx";
 import { TokenSplitCell } from "./QueueSpend.jsx";
 import { value } from "./QueuePanels.jsx";
 
@@ -25,9 +25,9 @@ export function queueColumns({ run, allPhases, onOpen, onCommand }) {
           </Button>
           <div className="wb-job-meta">
             <span>
-              {term(run, "contract", row.agent_contract).label ||
+              {term(run, KIND.contract, row.agent_contract).label ||
                 row.executor ||
-                term(run, "kind", row.type).label}
+                term(run, KIND.kind, row.type).label}
             </span>
             {row.parent_job_id && (
               <Tooltip title={row.parent_job_id}>
@@ -58,7 +58,7 @@ export function queueColumns({ run, allPhases, onOpen, onCommand }) {
           <Status run={run} row={row} />
           {row.wait_reason && (
             <small className="wb-wait">
-              {term(run, "wait", row.wait_reason).label}
+              {term(run, KIND.wait, row.wait_reason).label}
             </small>
           )}
         </>

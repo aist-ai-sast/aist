@@ -35,7 +35,7 @@ test("the real admin preserves provider phase totals, active work, technical wor
     .click();
   await page.getByRole("button", { name: "parent", exact: true }).click();
   await expect(page.locator(".item-heading")).toHaveText("Job parent");
-  await page.getByRole("button", { name: "Back to child job" }).click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.locator(".item-heading")).toHaveText("Job first");
 });
 

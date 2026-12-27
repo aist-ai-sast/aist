@@ -387,6 +387,13 @@ it does not mount the client portal or create another queue API. Cards retain th
 row's fields, results, offered commands and any supplied history. A parent link
 opens the parent when it is present in the received snapshot.
 
+A row may carry `presentation.sections`: titled blocks of labelled facts, some under
+a heading, which the card shows in the order received. The provider words every title,
+heading and label, and the counts beside headings are its own; AIST does not know what
+a section is about. A fact may link to other rows, and a link to a row outside the
+received snapshot is shown as text. A record of a section that cannot be read is left out,
+and the worker log says how many of its kind were and why; the rest of the card stays.
+
 When the provider supplies a presentation document, it defines the ordered phase
 summaries, remaining work, current items, work collections, result badges and
 absolute metric series. Local filters select the provider's declared memberships;
@@ -404,7 +411,7 @@ Token figures come from the provider too; the view displays them without computi
 | A job row's tokens: its total and the parts taken by accepted, discarded, and still-running attempts | A token column with the total and the discarded part beside it, over a bar that splits that row's own total into its accepted, running, and discarded parts. Bars share no scale across rows, so bar length does not compare one job's spend with another's |
 | A phase's and the run's spend measures, as the provider labels them | Token figures are read-only. A measure that counts jobs, such as retried or unaccepted jobs, selects those rows through the provider's declared membership, like the phase's other counts |
 | A phase's measure of work the run ended without finishing | Shown beside remaining work and selects those rows the same way |
-| A job's sessions, each with its outcome | An attempts list in the job's detail, each attempt with its call count and its outcome worded from the provider's vocabulary. An attempt expands to that session's usage, laid out as the metric series the presentation document declares for the job's phase; when that phase is not among the presentation's phases or declares no metric series, the attempts are listed but cannot expand. Usage that no series of the phase names is not shown |
+| A job's sessions, each with its outcome | An attempts list in the job's detail, each attempt with its call count and its outcome worded from the provider's vocabulary. An attempt expands to that session's usage, laid out as the metric series the presentation document declares for the job's phase; when that phase is not among the presentation's phases or declares no metric series, the attempts are listed but cannot expand. Usage that no series of the phase names is not shown in the expanded attempt |
 
 DAST computes these summaries on each fresh read. Jobs and phases can change during
 execution: remaining work describes what is known now, and can increase when a job
@@ -556,7 +563,7 @@ to cost the smallest thing it can.
 | What arrives | What it costs |
 |---|---|
 | A value longer, or a list fuller, than the block shows | The excess only; the row is listed, cut to fit. A field the gateway has no value for reads as absent |
-| One result or one action on a row that this build cannot read, or an action it will not send | That record only; the row keeps its other results and controls |
+| One result, action or card-section record on a row that this build cannot read, or an action it will not send | That record only; the row keeps the others |
 | A row's `tokens` that is not an object giving every part (`total`, `accepted`, `discarded`, `running`) as a non-negative whole number | That figure only; the row is listed with no token figure, shown as "—" and ordered with the rows that have none |
 | A row this build cannot read | That row. It still counts in the run's totals, and the block names the rows it is not listing |
 | More rows than one page holds | The rows past the limit; the run's own total still reports everything it owes |

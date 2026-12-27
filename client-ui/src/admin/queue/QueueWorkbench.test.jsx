@@ -95,3 +95,108 @@ it("shows how each of a job's attempts ended in its details", () => {
   expect(within(second).getByText("Attempt 2")).toBeInTheDocument();
   expect(within(second).getByText("Accepted")).toBeInTheDocument();
 });
+
+const openJob = (id, name) =>
+  fireEvent.click(within(container.querySelector(`[data-job-id="${id}"]`)).getByText(name));
+
+const drawerSection = (name) => within(screen.getByRole("region", { name }));
+
+const showSections = (...sections) => {
+  const run = finishedRun();
+  run.page.items[1].presentation.sections = sections;
+  show("", run);
+  openJob("job-headers", "Check security headers");
+};
+
+const heading = (id, label) => ({ id, label, help: "", icon: "check", severity: "good" });
+
+it("lays out the card sections DAST describes and opens the rows they name", () => {
+  showSections({
+    title: "Outcome of the pass",
+    groups: [
+      {
+        heading: heading("kept", "Kept"),
+        total: 7,
+        entries: [
+          {
+            id: "q1",
+            title: "Is the login form throttled?",
+            facts: [
+              { label: "Reason", text: "Ten failures were accepted.", links: [] },
+              {
+                label: "Related",
+                text: "",
+                links: [
+                  { item_id: "job-login", label: "Execute plan row LOGIN" },
+                  { item_id: "job-gone", label: "A row outside this page" },
+                  { item_id: "job-upload", label: "" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  const section = drawerSection("Outcome of the pass");
+  expect(section.getByText("Kept")).toBeInTheDocument();
+  expect(section.getByText("7")).toBeInTheDocument();
+  expect(section.queryByText("Ten failures were accepted.")).not.toBeInTheDocument();
+  fireEvent.click(section.getByText("Is the login form throttled?"));
+  expect(section.getByText("Ten failures were accepted.")).toBeInTheDocument();
+  expect(section.getByText(/A row outside this page/)).toBeInTheDocument();
+  expect(section.queryByRole("button", { name: /A row outside this page/ })).not.toBeInTheDocument();
+  expect(section.getByRole("button", { name: "job-upload" })).toBeInTheDocument();
+
+  fireEvent.click(section.getByRole("button", { name: "Execute plan row LOGIN" }));
+  expect(screen.getByRole("heading", { name: "Probe the login form" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("heading", { name: "Check security headers" })).toBeInTheDocument();
+});
+
+it("keeps the groups in DAST's order and shows an untitled entry without a click", () => {
+  const entry = (id, text, title = "") => ({ id, title, facts: [{ label: "Reason", text, links: [] }] });
+  showSections({
+    title: "Why this check",
+    groups: [
+      { heading: heading("added", "Added"), entries: [entry("a", "first text", "First")] },
+      { heading: heading("waiting", "Waiting"), entries: [entry("b", "second text", "Second")] },
+      { heading: null, entries: [entry("c", "A closing note.")] },
+    ],
+  });
+
+  const section = drawerSection("Why this check");
+  expect(section.getByText("First")).toBeInTheDocument();
+  expect(section.queryByText("Second")).not.toBeInTheDocument();
+  const note = section.getByText("A closing note.");
+  expect(section.getByText("Waiting").compareDocumentPosition(note)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+it("does not open another entry when the one being read leaves the card", () => {
+  const entry = (id, title, text) => ({ id, title, facts: [{ label: "Reason", text, links: [] }] });
+  const [first, second] = [entry("a", "First", "first text"), entry("b", "Second", "second text")];
+  const cardOf = (...entries) => {
+    const run = finishedRun();
+    run.page.items[1].presentation.sections = [
+      { title: "Outcome", groups: [{ heading: null, total: entries.length, entries }] },
+    ];
+    return run;
+  };
+  show("", cardOf(first, second));
+  openJob("job-headers", "Check security headers");
+  fireEvent.click(drawerSection("Outcome").getByText("First"));
+  expect(drawerSection("Outcome").getByText("first text")).toBeInTheDocument();
+
+  show("", cardOf(second));
+  expect(drawerSection("Outcome").getByText("Second")).toBeInTheDocument();
+  expect(drawerSection("Outcome").queryByText("second text")).not.toBeInTheDocument();
+});
+
+it("counts the whole command history of a row whose oldest commands were cut", () => {
+  const run = finishedRun();
+  Object.assign(run.page.items[1], { history: [{ action: "edit" }], history_total: 40 });
+  show("", run);
+  openJob("job-headers", "Check security headers");
+  expect(screen.getByRole("tab", { name: /History · 40/ })).toBeInTheDocument();
+});

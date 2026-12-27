@@ -6,7 +6,7 @@ import {
   ThunderboltOutlined,
 } from "@ant-design/icons";
 import { QueueItemActions } from "./QueueActions.jsx";
-import { Icon, Status, shade, term, title } from "./terms.jsx";
+import { Icon, KIND, Status, shade, term, title } from "./terms.jsx";
 import { TokenBars } from "./TokenBars.jsx";
 import { MeasureButton, SpendMeasures } from "./QueueSpend.jsx";
 
@@ -132,9 +132,9 @@ export function RunningJobs({ run, rows, onOpen, onCommand }) {
                 {title(row)}
               </Button>
               <span className="wb-active-meta">
-                {term(run, "phase", row.phase).label}
+                {term(run, KIND.phase, row.phase).label}
                 {row.wait_reason &&
-                  " · " + term(run, "wait", row.wait_reason).label}
+                  " · " + term(run, KIND.wait, row.wait_reason).label}
               </span>
             </div>
             <Status run={run} row={row} />

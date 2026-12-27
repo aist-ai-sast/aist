@@ -49,10 +49,23 @@ const SEVERITY_COLORS = {
 };
 
 export const Icon = ({ name, ...props }) =>
-  React.createElement(ICONS[name] || InfoCircleOutlined, {
+  React.createElement((Object.hasOwn(ICONS, name) && ICONS[name]) || InfoCircleOutlined, {
     "aria-hidden": true,
     ...props,
   });
+
+/** The kinds of a DAST descriptor's vocabulary this page looks words up in. */
+export const KIND = {
+  attemptOutcome: "attempt_outcome",
+  contract: "contract",
+  kind: "kind",
+  phase: "phase",
+  runState: "run_state",
+  status: "status",
+  subjectRole: "subject_role",
+  verdictStatus: "verdict_status",
+  wait: "wait",
+};
 
 export const term = (run, kind, id) =>
   run.descriptor.vocabulary[kind]?.find((t) => t.id === id) || {
@@ -90,5 +103,5 @@ export function TermTag({ term: t, ...attributes }) {
 export const Term = ({ run, kind, id }) => <TermTag term={term(run, kind, id)} />;
 
 export const Status = ({ run, row }) => (
-  <Term run={run} kind="status" id={row.status} />
+  <Term run={run} kind={KIND.status} id={row.status} />
 );

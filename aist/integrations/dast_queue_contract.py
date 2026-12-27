@@ -11,15 +11,15 @@ The shapes are declared as serializers because that is how everything else in ``
 payload contract. What they are allowed to say about a value is deliberately narrow. AIST knows the
 envelope -- which fields a row has, and whether each one reads as text, a list, a count or a nested
 record -- because it lays the page out. It does not know the content, so it declares no format a
-value must match and no length it must respect: a bound here is a cut, applied so one value cannot
+value must match, and a bound on display text is a cut, applied so one value cannot
 crowd a row out of the page, never a claim about what the gateway may put there. The payload's real
 memory guard sits a layer out, where the gateway client refuses a response over 2 MiB before
 anything here parses a byte.
 
-The invariant that follows: only an address may refuse. A value longer than expected, a list with
-more entries than expected, a ``null`` where text was expected -- each costs that value and never
-the row it sits on, and additive display members are preserved. That is what keeps an
-additive contract change on the gateway side from breaking this page.
+The invariant that follows: apart from its ``item_id``, no value costs a row by being too long, too
+many or ``null``. Each costs only the excess or itself; a record inside a row that this build cannot
+read is left out alone; and additive display members are preserved. That is what keeps an additive
+contract change on the gateway side from breaking this page.
 
 Three refusals here are load-bearing rather than hygienic:
 
@@ -30,8 +30,8 @@ Three refusals here are load-bearing rather than hygienic:
 - a form field whose name reads like a credential, because the queue has no business asking AIST to
   collect one.
 
-What it deliberately does not refuse: an unknown vocabulary id, action name or icon token, and the
-size or shape of anything a row carries for display. Those are additive by contract -- the renderer
+What it deliberately does not refuse: an unknown vocabulary id, action name or icon token, the size
+of anything a row carries for display, or members this build does not know. Those are additive by contract -- the renderer
 shows the raw id, and a field type it cannot render it shows read-only -- and refusing them would
 reintroduce the coupling this surface exists to remove.
 """
@@ -39,6 +39,7 @@ reintroduce the coupling this surface exists to remove.
 from __future__ import annotations
 
 import logging
+from collections import Counter, defaultdict
 from typing import Any
 
 from rest_framework import serializers
@@ -56,6 +57,10 @@ MAX_ENUM_VALUES = 1000
 MAX_VOCABULARY_ENTRIES = 128
 MAX_HISTORY_ROWS = 200
 MAX_WORK_SUBJECTS = 64
+#: Records of row cards one page may hold, over every nested list together; the log counts those past it.
+MAX_CARD_RECORDS = 20_000
+#: How many of the records lost inside rows the log explains, for each kind; it counts them all.
+MAX_LOGGED_DROPS = 5
 MAX_TEXT = 64 * 1024
 MAX_ID = 256
 #: One entry of a listed value, cut to this. Not a memory guard -- the gateway client already
@@ -242,11 +247,44 @@ def _count(**kwargs: Any) -> serializers.IntegerField:
     return BoundedCountField(**kwargs)
 
 
+class _PageReading:
+
+    """What reading one page has used and left out, over all its lists together, however deeply they nest."""
+
+    def __init__(self):
+        self.card_room = MAX_CARD_RECORDS
+        self._left_out: Counter[str] = Counter()
+        self._explained: defaultdict[str, list[str]] = defaultdict(list)
+
+    def card_records(self, data: list[Any]) -> list[Any]:
+        """As many of these as the page still has room for."""
+        taken = data[: self.card_room]
+        self.card_room -= len(taken)
+        if len(taken) < len(data):
+            self.leave_out("card record", f"past the {MAX_CARD_RECORDS} a page may hold", count=len(data) - len(taken))
+        return taken
+
+    def leave_out(self, noun: str, reason: str, *, count: int = 1, explain: int = MAX_LOGGED_DROPS) -> None:
+        self._left_out[noun] += count
+        if len(self._explained[noun]) < explain:
+            self._explained[noun].append(reason)
+
+    def log(self) -> None:
+        for noun, count in self._left_out.items():
+            logger.warning(
+                "DAST queue: left out %d %s record(s) this build cannot show: %s",
+                count, noun, "; ".join(self._explained[noun]),
+            )
+
+
 def _each(
     serializer_class: type[serializers.Serializer],
     rows: list[Any],
     label: str,
     identity: str = "",
+    *,
+    reading: _PageReading,
+    explain: int = MAX_PAYLOAD_ITEMS,
 ) -> tuple[list[Any], list[str]]:
     """
     Validate rows one at a time, keeping the ones this build can read.
@@ -259,20 +297,62 @@ def _each(
     bare count tells an operator that something is missing and leaves them to work out what; the id
     is what makes the next question -- why this row -- answerable at all.
     """
+    serializer = serializer_class(context={"reading": reading})
     kept, dropped = [], []
     for row in rows:
-        serializer = serializer_class(data=row) if isinstance(row, dict) else None
-        if serializer is not None and serializer.is_valid():
-            kept.append(serializer.validated_data)
-            continue
-        named = str(row.get(identity) or "")[:MAX_ID] if isinstance(row, dict) and identity else ""
-        dropped.append(named)
-        logger.warning(
-            "DAST queue: dropped one %s this build cannot read (%r): %s",
-            label, named or "unidentified",
-            "not an object" if serializer is None else str(serializer.errors)[:200],
-        )
+        try:
+            if not isinstance(row, dict):
+                msg = "not an object"
+                raise serializers.ValidationError(msg)
+            kept.append(serializer.run_validation(row))
+        except serializers.ValidationError as refused:
+            named = str(row.get(identity) or "")[:MAX_ID] if isinstance(row, dict) and identity else ""
+            dropped.append(named)
+            reading.leave_out(label, f"{named or 'unidentified'!r}: {str(refused.detail)[:200]}", explain=explain)
     return kept, dropped
+
+
+class RecordListField(serializers.ListField):
+
+    """
+    Records the gateway lists inside a row, each kept or left out on its own.
+
+    A result this build cannot read, or an action it will not send, must cost that one record --
+    not the row it sits on.
+    """
+
+    def __init__(
+        self, serializer_class: type[serializers.Serializer], noun: str, identity: str = "",
+        *, limit: int, **kwargs: Any,
+    ):
+        self.serializer_class, self.noun, self.identity, self.limit = serializer_class, noun, identity, limit
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("default", list)
+        super().__init__(child=serializers.JSONField(), **kwargs)
+
+    def run_validation(self, data: Any = serializers.empty) -> list[Any]:
+        if data is not serializers.empty and not isinstance(data, list):
+            if data is not None:
+                self.context["reading"].leave_out(self.noun, "not a list")
+            data = []
+        return super().run_validation(data)
+
+    def run_child_validation(self, data: list[Any]) -> list[Any]:
+        return _each(
+            self.serializer_class, data[: self.limit], self.noun, self.identity,
+            reading=self.context["reading"], explain=MAX_LOGGED_DROPS,
+        )[0]
+
+
+class CardListField(RecordListField):
+
+    """A list of a row's card. These nest, so what bounds them is one allowance for the whole page."""
+
+    def __init__(self, serializer_class: type[serializers.Serializer], noun: str, identity: str = "", **kwargs: Any):
+        super().__init__(serializer_class, noun, identity, limit=MAX_CARD_RECORDS, **kwargs)
+
+    def run_child_validation(self, data: list[Any]) -> list[Any]:
+        return super().run_child_validation(self.context["reading"].card_records(data))
 
 
 class ProviderDocumentSerializer(serializers.Serializer):
@@ -427,6 +507,56 @@ class WorkSubjectSerializer(ProviderDocumentSerializer):
     conclusion = _text(8192)
 
 
+class CardLinkSerializer(ProviderDocumentSerializer):
+    item_id = serializers.CharField(max_length=MAX_ID)
+    label = _text()
+
+
+class CardFactSerializer(ProviderDocumentSerializer):
+
+    """One labelled fact: a text, rows it points at, or both."""
+
+    label = _text(512)
+    text = _text()
+    links = CardListField(CardLinkSerializer, "card link", "item_id")
+
+
+class CardEntrySerializer(ProviderDocumentSerializer):
+
+    """The facts about one thing; without a title they are about the row itself."""
+
+    id = serializers.CharField(max_length=MAX_ID)
+    title = _text()
+    facts = CardListField(CardFactSerializer, "card fact")
+
+
+class CardGroupSerializer(ProviderDocumentSerializer):
+    heading = VocabularyEntrySerializer(required=False, allow_null=True, default=None)
+    total = serializers.JSONField(required=False, allow_null=True, default=None)
+    entries = CardListField(CardEntrySerializer, "card entry", "id")
+
+    def validate_total(self, value: Any) -> int | None:
+        return value if type(value) is int else None
+
+
+class CardSectionSerializer(ProviderDocumentSerializer):
+
+    """One block of a row's card. What it is about is the gateway's to say; only its shape is declared."""
+
+    title = _text(512)
+    groups = CardListField(CardGroupSerializer, "card group")
+
+
+class RowPresentationSerializer(ProviderDocumentSerializer):
+
+    """How the gateway draws a row. Nothing is addressed through it, so it never costs the row."""
+
+    sections = CardListField(CardSectionSerializer, "card section", default=serializers.empty)
+
+    def run_validation(self, data: Any = serializers.empty) -> dict[str, Any]:
+        return super().run_validation(data if data is serializers.empty or isinstance(data, dict) else {})
+
+
 class TokenSplitSerializer(serializers.Serializer):
 
     """A job's tokens as DAST splits them, every part a count."""
@@ -492,20 +622,9 @@ class QueueItemSerializer(ProviderDocumentSerializer):
     actor = _text(256)
     reason = _text()
     tokens = serializers.JSONField(required=False, allow_null=True)
-    # Both are validated one at a time below. A result this build cannot read, or an action it will
-    # not send, must cost that one record -- not the row it sits on.
-    work_subjects = serializers.ListField(child=serializers.JSONField(), required=False, default=list)
-    actions = serializers.ListField(child=serializers.JSONField(), required=False, default=list)
-
-    def validate_actions(self, value: list[Any]) -> list[Any]:
-        kept, _dropped = _each(AffordanceSerializer, value[:MAX_ACTIONS_PER_ITEM], "action", "name")
-        return kept
-
-    def validate_work_subjects(self, value: list[Any]) -> list[Any]:
-        kept, _dropped = _each(
-            WorkSubjectSerializer, value[:MAX_WORK_SUBJECTS], "work subject", "verdict_id",
-        )
-        return kept
+    work_subjects = RecordListField(WorkSubjectSerializer, "work subject", "verdict_id", limit=MAX_WORK_SUBJECTS)
+    actions = RecordListField(AffordanceSerializer, "action", "name", limit=MAX_ACTIONS_PER_ITEM)
+    presentation = RowPresentationSerializer(required=False)
 
     def validate_tokens(self, value: Any) -> dict[str, int] | None:
         return token_split(value)
@@ -616,9 +735,11 @@ def normalise_page(payload: Any) -> dict[str, Any]:
     the page can say which row it is not showing.
     """
     page = _validated(QueuePageSerializer, payload, "QUEUE_PAGE_INVALID")
-    items, dropped = _each(QueueItemSerializer, page["items"], "item", "item_id")
-    history, _ = _each(QueueReceiptSerializer, page["history"], "receipt", "request_id")
-    handoffs, _ = _each(HandoffSerializer, page["handoffs"], "handoff", "handoff_id")
+    reading = _PageReading()
+    items, dropped = _each(QueueItemSerializer, page["items"], "item", "item_id", reading=reading)
+    history, _ = _each(QueueReceiptSerializer, page["history"], "receipt", "request_id", reading=reading)
+    handoffs, _ = _each(HandoffSerializer, page["handoffs"], "handoff", "handoff_id", reading=reading)
+    reading.log()
     page["items"] = items
     page["history"] = history
     page["handoffs"] = handoffs
