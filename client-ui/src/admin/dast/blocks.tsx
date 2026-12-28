@@ -2,8 +2,9 @@ import {
   CheckCircleOutlined, CloudServerOutlined, InfoCircleOutlined, RocketOutlined, SendOutlined, StopOutlined, TeamOutlined, WarningFilled,
 } from "@ant-design/icons";
 import { Alert, Card, Descriptions, Flex, Input, Steps, Table, Tag, Typography, type AlertProps, type TableColumnType } from "antd";
-import { Component, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ONBOARDING_KIND, type OnboardingBlock } from "../../lib/dastOnboarding";
+import { Boundary } from "./Boundary";
 import { FileChanges, type FileChange } from "./FileChanges";
 
 type Row = Record<string, unknown>;
@@ -167,28 +168,9 @@ function content(block: OnboardingBlock, value: unknown): ReactNode {
   return <Value value={value} />;
 }
 
-/** Keeps a block that cannot be drawn to itself, and tries again when its value changes. */
-class BlockBoundary extends Component<{ name: string; value: unknown; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  componentDidUpdate(previous: { value: unknown }) {
-    if (this.state.failed && previous.value !== this.props.value) this.setState({ failed: false });
-  }
-
-  render() {
-    return this.state.failed
-      ? <Alert type="error" message={`${this.props.name} could not be displayed`} description="The rest of this conversation still works." />
-      : this.props.children;
-  }
-}
-
 export function Block({ block, value }: { block: OnboardingBlock; value: unknown }) {
   return (
-    <BlockBoundary name={block.title || block.tab || block.id} value={value}>
+    <Boundary name={block.title || block.tab || block.id} value={value}>
       {block.kind === ONBOARDING_KIND.NOTICE && isRow(value) ?
         <NoticeLine type={value.level === "error" ? "error" : "info"} title={block.title}
           lines={[text(value.reason), text(value.done), text(value.next)]} />
@@ -198,7 +180,7 @@ export function Block({ block, value }: { block: OnboardingBlock; value: unknown
           {content(block, value)}
         </section>
       )}
-    </BlockBoundary>
+    </Boundary>
   );
 }
 

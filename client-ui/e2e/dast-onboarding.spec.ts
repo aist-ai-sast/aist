@@ -17,7 +17,7 @@ test.use({
 const task = (page: Page) => page.locator(".dast-task:visible");
 
 async function attachResource(page: Page, kind: string, file: { name: string; mimeType: string; buffer: Buffer }) {
-  await task(page).locator("deep-chat").getByRole("button", { name: "Attach a resource" }).click();
+  await task(page).locator(".dast-reply").getByRole("button", { name: "Attach a resource" }).click();
   const dialog = page.locator(".ant-modal");
   await dialog.getByText(kind, { exact: true }).click();
   await dialog.locator('input[type="file"]').setInputFiles(file);
@@ -72,13 +72,13 @@ test("continues one real DAST conversation with settings and an attachment", asy
   await task(page)
     .getByRole("button", { name: "Start investigation", exact: true })
     .click();
-  const conversation = task(page).locator("deep-chat #messages");
+  const conversation = task(page).locator(".dast-messages");
   await expect(conversation).toContainText(prompt, { timeout: 30_000 });
   await expect(conversation.getByText(prompt, { exact: true })).toHaveCount(1);
   await task(page)
-    .locator('deep-chat [contenteditable="true"]')
+    .locator(".dast-reply textarea")
     .fill("Use public endpoints until the operator supplies a test account.");
-  await task(page).locator('deep-chat [contenteditable="true"]').press("Enter");
+  await task(page).locator(".dast-reply textarea").press("Enter");
   await expect(conversation).toContainText("Use public endpoints until", {
     timeout: 30_000,
   });
@@ -101,9 +101,9 @@ test("continues one real DAST conversation with settings and an attachment", asy
   });
   const recoveryMessage = "Retain this request until delivery is confirmed";
   await task(page)
-    .locator('deep-chat [contenteditable="true"]')
+    .locator(".dast-reply textarea")
     .fill(recoveryMessage);
-  await task(page).locator('deep-chat [contenteditable="true"]').press("Enter");
+  await task(page).locator(".dast-reply textarea").press("Enter");
   const retry = page.getByRole("button", { name: "Retry delivery" });
   await expect(retry).toBeVisible();
   await page.context().setOffline(true);
@@ -128,7 +128,7 @@ test("continues one real DAST conversation with settings and an attachment", asy
     ),
   ).toBeEnabled({ timeout: 30_000 });
 
-  const draft = task(page).locator('deep-chat [contenteditable="true"]');
+  const draft = task(page).locator(".dast-reply textarea");
   await draft.fill("Keep this draft while the connection recovers");
   const sessions = page.getByRole("navigation", {
     name: "Onboarding conversations",
@@ -136,24 +136,22 @@ test("continues one real DAST conversation with settings and an attachment", asy
   const selectedTitle = await sessions
     .locator('[aria-current="true"] strong')
     .innerText();
-  const other = sessions.locator('.dast-session-select:not([aria-current="true"])').first();
-  if (await other.count()) {
-    await other.click();
-    await sessions
-      .getByRole("button")
-      .filter({ hasText: selectedTitle })
-      .click();
-    await expect(draft).toHaveText(
-      "Keep this draft while the connection recovers",
-    );
-  }
+  await page.getByRole("button", { name: "Add a new target" }).click();
+  await expect(draft).toBeHidden();
+  await sessions
+    .getByRole("button")
+    .filter({ hasText: selectedTitle })
+    .click();
+  await expect(draft).toHaveValue(
+    "Keep this draft while the connection recovers",
+  );
 
   await page.context().setOffline(true);
   await expect(task(page).locator('[data-dast="connection"]')).toContainText(
     "Connection interrupted",
     { timeout: 15_000 },
   );
-  await expect(draft).toHaveText(
+  await expect(draft).toHaveValue(
     "Keep this draft while the connection recovers",
   );
   await page.context().setOffline(false);
@@ -161,7 +159,7 @@ test("continues one real DAST conversation with settings and an attachment", asy
     "Connected to AIST",
     { timeout: 15_000 },
   );
-  await expect(draft).toHaveText(
+  await expect(draft).toHaveValue(
     "Keep this draft while the connection recovers",
   );
   await draft.fill("");
@@ -208,7 +206,7 @@ test("continues one real DAST conversation with settings and an attachment", asy
   const conversations = page.getByRole("navigation", {
     name: "Onboarding conversations",
   });
-  await conversations.getByRole("button").first().click();
+  await conversations.getByRole("button").filter({ hasText: selectedTitle }).first().click();
   await expect(conversation).toContainText(prompt);
   await expect(conversation).toContainText("Use public endpoints until");
   await expect(
@@ -286,8 +284,7 @@ for (const sourceArchive of [false, true]) {
     await task(page)
       .getByRole("button", { name: "Start investigation", exact: true })
       .click();
-    const conversation = task(page).locator("deep-chat #messages");
-    await expect(conversation.locator(".ai-message")).not.toHaveCount(0, {
+    await expect(task(page).locator(".dast-activity")).toContainText("Your answer is needed", {
       timeout: 10 * 60_000,
     });
     if (sourceArchive) {
@@ -308,13 +305,13 @@ for (const sourceArchive of [false, true]) {
       }
     }
     await task(page)
-      .locator('deep-chat [contenteditable="true"]')
+      .locator(".dast-reply textarea")
       .fill(
         "Use https://catalog.example.test in tier test with read-only rules. The deployment is not running yet; " +
           "do not probe it or enable autonomous execution. No more inputs are available. Propose the description " +
           "and public checks, retain the application title, and include an AIST binding with runtime verification pending.",
       );
-    await task(page).locator('deep-chat [contenteditable="true"]').press("Enter");
+    await task(page).locator(".dast-reply textarea").press("Enter");
     const approve = task(page).getByRole("button", {
       name: "Approve and publish",
       exact: true,

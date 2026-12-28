@@ -120,20 +120,29 @@ for (const width of [1440, 390]) {
     await page.locator(".aist-project-edit-btn").first().click();
     await page.locator('[data-project-tab="dast"]').click();
     const project = page.locator("#aistProjectModal");
-    await expect(project.locator("deep-chat #messages")).toContainText(
+    await expect(project.locator(".dast-messages")).toContainText(
       "Attach the API specification",
     );
     await expect(
-      project.locator('deep-chat [contenteditable="true"]'),
+      project.locator(".dast-reply textarea"),
     ).toBeVisible();
     await project
-      .locator('deep-chat [contenteditable="true"]')
+      .locator(".dast-reply textarea")
       .fill("Continue with the public API");
+    for (const part of [".dast-messages", ".dast-reply"]) {
+      const fit = await project.locator(part).evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return { left: box.left, right: box.right, overflow: element.scrollWidth - element.clientWidth };
+      });
+      expect(fit.left).toBeGreaterThanOrEqual(0);
+      expect(fit.right).toBeLessThanOrEqual(width);
+      expect(fit.overflow).toBeLessThanOrEqual(1);
+    }
     await project.screenshot({
       path: test.info().outputPath(`production-conversation-${width}.png`),
     });
     await project
-      .locator("deep-chat")
+      .locator(".dast-reply")
       .getByRole("button", { name: "Attach a resource", exact: true })
       .click();
     const upload = project.locator(".ant-modal");
@@ -168,7 +177,7 @@ for (const width of [1440, 390]) {
     await expect(upload).not.toBeVisible();
     await expect(project).toBeVisible();
     await expect(
-      project.locator('deep-chat [contenteditable="true"]'),
-    ).toHaveText("Continue with the public API");
+      project.locator(".dast-reply textarea"),
+    ).toHaveValue("Continue with the public API");
   });
 }

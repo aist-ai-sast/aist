@@ -185,7 +185,7 @@ TLS verification, endpoint policy and VPN routing.
 | Local project-to-provider conversation link and last validated display document | `DastTargetOnboarding` |
 | An operator's delivery intent, exact request and delivery receipt | `DastTargetOnboardingCommand` |
 | Broker delivery and recovery wakeups | Existing Celery workers and Beat |
-| HTTP forms and presentation | Admin templates, Deep Chat, the shared RJSF schema form with Ant Design controls, and TanStack Query for polling |
+| HTTP forms and presentation | Admin templates, the Ant Design X message list and reply field, the shared RJSF schema form with Ant Design controls, and TanStack Query for polling |
 | Target catalog and project bindings | Existing capability synchronization and `dast_targets` validation/save service |
 
 The browser renders provider fields and actions and sends operator input only to
@@ -202,14 +202,28 @@ the editor is visible. Draft fields and chat input survive refreshes, and a chan
 proposal clears its confirmation. A lost submission response retains the same
 request identity for retry; the server outbox owns delivery and recovery.
 
-Nonfinal research text appears as one updating, expandable progress block per turn
-inside the same chat. The collapsed preview shows two lines while research runs;
-after completion it becomes **Research progress** above the final answer. Existing
-messages update in place, preserving reading position, expansion and unsent input.
+The chat is built from the Ant Design X message list and reply field. It knows a
+conversation, not onboarding: any agent job whose provider sends messages and an activity
+can use it, and onboarding only maps its document to it. What the agent
+says first in a report is part of the conversation; one expandable row below it lists all
+the report's steps, with their number and, once settled, the report's duration. Existing
+messages update in place, preserving reading position, expansion and unsent input: the chat
+follows new messages only for a reader who is at its end, and always shows a message just sent.
+A refused message returns to the reply field, before anything typed meanwhile. A message too long or too
+deeply nested to format is shown whole as plain text, so no message takes the chat and its stop button away.
 The provider supplies redacted progress through the existing conversation document.
 
-Release AIST before DAST: AIST reads documents from both DAST versions, an earlier AIST
-refuses the newer ones. A page that was open during the release needs a reload. AIST keeps
+A message the provider marks `unread` is shown as waiting. Once DAST has read it, the
+work and the answer it leads to are placed below it. The line at the top of the reply
+field shows the document's `activity`: DAST is working, for how long and on what, or the
+operator's reply or decision is needed. The time and the current step appear only during a
+turn, and a published, cancelled or deleted task has no line unless DAST offers its button. A document from an earlier
+DAST carries neither: its messages stay in the order that DAST recorded them, and the line
+is derived from a report still open or an offered stop action.
+
+Release AIST before DAST: AIST reads documents from both DAST versions. An earlier AIST
+refuses a newer document whose block kinds it does not know, and leaves out the markers and
+the activity it does not know. A page that was open during the release needs a reload. AIST keeps
 the last document of a settled task and does not read it again, so after the DAST release
 ask for the current ones once from `manage.py shell`:
 
@@ -275,9 +289,9 @@ does not override an existing scan's AWS access policy.
 The provider can return build/provisioning receipts and exact proposed floor/exploration
 rows as ordinary descriptor tables. Optional `after_block` and `collapsed` presentation
 fields place a continuation beside its conversation and fold less frequent resource
-forms. An action placed after the conversation that takes no input and asks for no
-confirmation is a button beside the reply's own, such as the one that stops the work
-under way; a message the provider marks `stopped` is shown as such, and the reply field
+forms. The first action placed after the conversation that is neither prominent nor
+collapsed, takes no input and asks for no confirmation is a button in the activity line,
+such as the one that stops the work under way; a message the provider marks `stopped` is shown as such, and the reply field
 takes its hint from `ui:placeholder`. File actions can declare a form field that
 receives the selected file's name.
 These remain generic presentation features; they do not encode DAST target policy.

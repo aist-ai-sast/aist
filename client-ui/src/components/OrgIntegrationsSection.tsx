@@ -20,10 +20,7 @@ import { useToast } from "./ToastProvider";
 import PermissionGate from "./PermissionGate";
 import { SectionCard, AddButton, ResourceRow } from "./OrgIntegrationUI";
 import OrgIntegrationForm from "./OrgIntegrationForm";
-
-function variableCount(count: number): string {
-  return `${count} ${count === 1 ? "variable" : "variables"}`;
-}
+import { counted } from "../lib/counted";
 
 export default function OrgIntegrationsSection({ orgId }: { orgId: number }) {
   const toast = useToast();
@@ -207,7 +204,7 @@ export default function OrgIntegrationsSection({ orgId }: { orgId: number }) {
               integration.integration_type === "DAST"
                 ? integration.dast_state?.validation_state.replaceAll("_", " ")
                 : integration.integration_type === "BUILD_ENV"
-                  ? variableCount(integration.build_env?.length ?? 0)
+                  ? counted(integration.build_env?.length ?? 0, "variable")
                   : undefined
             }
             fingerprint={

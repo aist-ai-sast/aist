@@ -17,6 +17,7 @@ import { toUserMessage } from "../lib/api";
 import PaginationBar from "../components/PaginationBar";
 import PageErrorState from "../components/PageErrorState";
 import { SEVERITY_ORDER, severityBarClass } from "../lib/badgeStyles";
+import { counted } from "../lib/counted";
 import { formatAge, formatDateForUI } from "../lib/dateDisplay";
 
 const RISK_SCORE_META: Record<NonNullable<RiskScore["label"]>, { className: string }> = {
@@ -132,7 +133,7 @@ function ProjectTagRow({ summary, suggestions, projectActions }: { summary: Prod
   const updateTags = useUpdateProjectTags();
   const toast = useToast();
   const findings = summary.findingsTotal;
-  const findingWord = findings === 1 ? "finding" : "findings";
+  const affected = counted(findings, "finding");
   return (
     <EditableTagRow
       tags={summary.tags}
@@ -142,13 +143,13 @@ function ProjectTagRow({ summary, suggestions, projectActions }: { summary: Prod
       pending={updateTags.isPending}
       visibleCount={3}
       ownerLabel={`project ${summary.name}`}
-      footnote={findings > 0 ? `Applies to all ${findings} ${findingWord} in this project.` : undefined}
+      footnote={findings > 0 ? `Applies to all ${affected} in this project.` : undefined}
       removalFootnote={
         findings > 0
           ? (removed) =>
               removed.length === 1
-                ? `Removing “${removed[0]}” also removes it from ${findings} ${findingWord}.`
-                : `Removing ${removed.length} tags also removes them from ${findings} ${findingWord}.`
+                ? `Removing “${removed[0]}” also removes it from ${affected}.`
+                : `Removing ${removed.length} tags also removes them from ${affected}.`
           : undefined
       }
       onChange={(tags) =>

@@ -6,7 +6,8 @@ import { fetchJson, toUserMessage } from "../../lib/api";
 import { DELETE_ACTION, type OnboardingSummary, type OnboardingTask } from "../../lib/dastOnboarding";
 import { useDelivery } from "./delivery";
 import { ProjectBindings } from "./ProjectBindings";
-import { REFRESH_INTERVAL_MS, TaskPanel } from "./TaskPanel";
+import { REFRESH_INTERVAL_MS } from "./taskDocument";
+import { TaskPanel } from "./TaskPanel";
 import { TaskRemoval } from "./TaskRemoval";
 
 export type Project = { projectId: number; organizationId: number; name: string };

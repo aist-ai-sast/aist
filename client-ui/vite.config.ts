@@ -1,65 +1,46 @@
 import { readFileSync } from "node:fs";
 
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type UserConfig } from "vite";
+
+/** One admin page's script and styles, built from its directory under src/admin into AIST's static files. */
+function adminBundle({ directory, entry, name, file, licences }: {
+  directory: string; entry: string; name: string; file: string; licences: string[];
+}): UserConfig {
+  return {
+    plugins: [react()],
+    define: { "process.env.NODE_ENV": JSON.stringify("production") },
+    publicDir: false,
+    build: {
+      outDir: "../aist/static/aist/js",
+      emptyOutDir: false,
+      lib: { entry: `src/admin/${directory}/${entry}`, formats: ["iife"], name, fileName: () => `${file}.js` },
+      rollupOptions: { output: {
+        assetFileNames: `${file}.[ext]`,
+        banner: `/*! Generated from client-ui/src/admin/${directory}; do not edit.\n` +
+          licences.map((path) => readFileSync(`node_modules/${path}`, "utf8")).join("\n") + " */",
+      } },
+    },
+  };
+}
+
+const ADMIN_BUNDLES: Record<string, UserConfig> = {
+  "admin-access": adminBundle({
+    directory: "access", entry: "index.tsx", name: "AistUserAccess", file: "user-access",
+    licences: ["react/LICENSE", "antd/LICENSE"],
+  }),
+  "admin-queue": adminBundle({
+    directory: "queue", entry: "index.jsx", name: "AistDastQueue", file: "dast-queue",
+    licences: ["react/LICENSE", "antd/LICENSE", "echarts/LICENSE"],
+  }),
+  "admin-dast": adminBundle({
+    directory: "dast", entry: "index.tsx", name: "AistDast", file: "dast-admin",
+    licences: ["@ant-design/x/LICENSE", "react/LICENSE", "antd/LICENSE", "@rjsf/core/LICENSE.md", "fast-json-patch/LICENSE.txt"],
+  }),
+};
 
 export default defineConfig(({ mode }) => {
-  if (mode === "admin-access") {
-    return {
-      plugins: [react()],
-      define: { "process.env.NODE_ENV": JSON.stringify("production") },
-      publicDir: false,
-      build: {
-        outDir: "../aist/static/aist/js", emptyOutDir: false,
-        lib: { entry: "src/admin/access/index.tsx", formats: ["iife"], name: "AistUserAccess", fileName: () => "user-access.js" },
-        rollupOptions: { output: {
-          assetFileNames: "user-access.[ext]",
-          banner: "/*! Generated from client-ui/src/admin/access; do not edit.\n" +
-            readFileSync("node_modules/react/LICENSE", "utf8") + "\n" +
-            readFileSync("node_modules/antd/LICENSE", "utf8") + " */",
-        } },
-      },
-    };
-  }
-  if (mode === "admin-queue") {
-    return {
-      plugins: [react()],
-      define: { "process.env.NODE_ENV": JSON.stringify("production") },
-      publicDir: false,
-      build: {
-        outDir: "../aist/static/aist/js", emptyOutDir: false,
-        lib: { entry: "src/admin/queue/index.jsx", formats: ["iife"], name: "AistDastQueue", fileName: () => "dast-queue.js" },
-        rollupOptions: { output: {
-          assetFileNames: "dast-queue.[ext]",
-          banner: "/*! Generated from client-ui/src/admin/queue; do not edit.\n" +
-            readFileSync("node_modules/react/LICENSE", "utf8") + "\n" +
-            readFileSync("node_modules/antd/LICENSE", "utf8") + "\n" +
-            readFileSync("node_modules/echarts/LICENSE", "utf8") + " */",
-        } },
-      },
-    };
-  }
-  if (mode === "admin-dast") {
-    return {
-      plugins: [react()],
-      define: { "process.env.NODE_ENV": JSON.stringify("production") },
-      publicDir: false,
-      build: {
-        outDir: "../aist/static/aist/js",
-        emptyOutDir: false,
-        lib: { entry: "src/admin/dast/index.tsx", formats: ["iife"], name: "AistDast", fileName: () => "dast-admin.js" },
-        rollupOptions: { output: {
-          assetFileNames: "dast-admin.[ext]",
-          banner: "/*! Generated from client-ui/src/admin/dast by npm run build; do not edit.\n" +
-            readFileSync("node_modules/deep-chat/LICENSE", "utf8") + "\n" +
-            readFileSync("node_modules/react/LICENSE", "utf8") + "\n" +
-            readFileSync("node_modules/antd/LICENSE", "utf8") + "\n" +
-            readFileSync("node_modules/@rjsf/core/LICENSE.md", "utf8") + "\n" +
-            readFileSync("node_modules/fast-json-patch/LICENSE.txt", "utf8") + " */",
-        } },
-      },
-    };
-  }
+  if (ADMIN_BUNDLES[mode]) return ADMIN_BUNDLES[mode];
   if (mode === "csrf-runtime") {
     return {
       publicDir: false,

@@ -109,11 +109,15 @@ export function onboardingErrorText(code: string): string {
 /** The action that removes a task, rather than one the conversation offers. */
 export const DELETE_ACTION = "delete";
 
-/** An earlier DAST names no status and places nothing: its proposal then opens in one tab, with the decisions it asks for beside every tab. */
+/**
+ * An earlier DAST names no status and places nothing: its proposal then opens in one tab, with the decisions it asks for
+ * beside every tab, and its chat has a status only for work under way.
+ */
 export function placedOnboardingDocument(document: OnboardingDocument): OnboardingDocument {
   if (document.status) return document;
   return {
     ...document,
+    status: "DAST is working",
     blocks: document.blocks.map((block) => block.kind === ONBOARDING_KIND.CONVERSATION || block.kind === ONBOARDING_KIND.NOTICE
       ? block : { ...block, tab: "Overview" }),
     actions: document.actions.map((action) => ({ ...action, prominent: action.prominent || (action.transport !== "file" && Boolean(action.confirmation)) })),

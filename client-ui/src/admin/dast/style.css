@@ -164,8 +164,34 @@
   min-width: 0;
 }
 .dast-chat-heading { padding: 8px 14px; border-bottom: 1px solid var(--color-border); }
-.dast-chat-host { display: flex; flex: 1; min-height: 0; width: 100%; max-width: 960px; margin: 0 auto; }
-.dast-chat-host deep-chat { display: block; flex: 1; min-width: 0; min-height: 0; }
+.dast-chat { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; max-width: 960px; margin: 0 auto; }
+.dast-messages { flex: 1; min-height: 0; padding: 18px 16px; }
+.dast-messages .ant-bubble-end { padding-inline-start: 20%; }
+.dast-messages .ant-bubble-end .ant-bubble-content-filled { background: var(--color-dd-interactive-50); }
+.dast-messages .ant-bubble-content-borderless { width: 100%; min-height: 0; }
+.dast-messages .ant-bubble-footer { margin-top: 4px; }
+.dast-chat .ant-typography-secondary { font-size: 13px; color: var(--color-text-muted); }
+.dast-unread .ant-bubble-content { border-color: var(--color-dd-interactive-200); color: var(--color-text-muted); }
+.dast-markdown > :first-child { margin-top: 0; }
+.dast-markdown > :last-child { margin-bottom: 0; }
+.dast-markdown :is(h1, h2, h3, h4) { font-size: 15px; margin: 16px 0 8px; }
+.dast-markdown :is(ul, ol) { padding-inline-start: 20px; }
+.dast-markdown :is(pre, table) { display: block; overflow-x: auto; }
+.dast-steps { font-size: 13px; }
+.dast-steps.ant-collapse > .ant-collapse-item > .ant-collapse-header { display: inline-flex; padding: 0; color: var(--color-text-muted); }
+.dast-steps.ant-collapse > .ant-collapse-item > .ant-collapse-content > .ant-collapse-content-box { padding: 8px 0 0 6px; }
+.dast-steps ol { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 1px solid var(--color-border); }
+.dast-steps li { margin-bottom: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dast-steps small { display: block; color: var(--color-text-muted); }
+.dast-reply.ant-sender { flex-shrink: 0; width: auto; margin: 0 12px 12px; overflow: hidden; }
+/* The admin page rings every focused field; here the whole reply field shows the focus. */
+.dast-reply .ant-sender-input:focus { box-shadow: none; }
+.dast-activity {
+  display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 8px 6px 12px;
+  font-size: 13px; background: var(--color-surface-2); border-bottom: 1px solid var(--color-border);
+}
+.dast-activity > div:not(.ant-spin) { flex: 1; min-width: 0; }
+.dast-activity .ant-typography { display: block; }
 .dast-document {
   flex: 1;
   min-height: 0;

@@ -5,11 +5,11 @@ import {
   eventTypeLabel,
   formatCalendarDateTime,
   formatCalendarSummary,
-  formatDurationFromSeconds,
   getSeverityDistribution,
   pipelineStatusBadge,
 } from "../../lib/calendarEventUi";
 import { severityBarClass } from "../../lib/badgeStyles";
+import { formatDurationFromSeconds } from "../../lib/dateDisplay";
 
 type Props = {
   selectedEvent: CalendarEvent | null;

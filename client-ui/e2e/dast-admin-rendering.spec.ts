@@ -59,7 +59,7 @@ type Sent = { method: string; action: string; request_id: string; values: Record
 async function openPanel(page: Page, first: OnboardingDocument, state = "proposed") {
   const server = {
     document: first, present: true, unreadable: false, reads: 0, bindings: [] as object[], catalog: [target], sent: [] as Sent[],
-    answer: (_sent: Sent): "accepted" | "lost" | string => "accepted",
+    answer: (_sent: Sent): string | Promise<string> => "accepted",
     async refreshed() {
       await page.waitForResponse((response) => response.url().endsWith("/projects/1/onboarding/"));
       await page.waitForResponse((response) => response.url().endsWith("/projects/1/onboarding/"));
@@ -91,7 +91,7 @@ async function openPanel(page: Page, first: OnboardingDocument, state = "propose
       const files = form ? [...form.values()].filter((value): value is File => typeof value !== "string") : [];
       const sent = { ...JSON.parse(form ? String(form.get("command")) : body.toString()), method: request.method(), files: files.map((file) => file.name) };
       server.sent.push(sent);
-      const answer = server.answer(sent);
+      const answer = await server.answer(sent);
       if (answer === "lost") return route.abort("connectionfailed");
       return route.fulfill({ json: { request_id: sent.request_id, state: answer === "accepted" ? answer : "refused",
         error_code: answer === "accepted" ? "" : answer } });
@@ -196,7 +196,7 @@ test("the proposal is read by tabs and an update keeps the reader where they wer
 
   server.document = structuredClone(server.document);
   (server.document.data.messages as object[]).push({ id: "two", author: "dast", body: "One more note.", created_at: "2026-01-01T00:01:00Z" });
-  await expect(page.locator("deep-chat")).toContainText("One more note.");
+  await expect(page.locator(".dast-messages")).toContainText("One more note.");
   await expect(page.getByRole("searchbox")).toHaveValue("weakness 3");
   await expect(page.getByText("/v1/3", { exact: true })).toBeVisible();
   expect(await reader.evaluate((node) => node.scrollTop)).toBe(position);
@@ -245,6 +245,217 @@ test("a stopped publication names its reason and a document of an unknown kind a
   await expect(page.getByRole("checkbox", { name: "I approve publishing", exact: false })).toBeDisabled();
 });
 
+const at = (minute: number) => Date.UTC(2026, 0, 1, 0, minute) / 1000;
+const moment = (minute: number) => new Date(at(minute) * 1000).toISOString();
+const stop: OnboardingAction = {
+  id: "halt", label: "Stop", method: "POST", href: "stop", after_block: "conversation", input_key: "", confirmation: "",
+  form_schema: { type: "object", additionalProperties: false }, ui_schema: {},
+};
+
+test("the chat says a question waits, then shows the work and the answer below it", async ({ page }) => {
+  await page.clock.install({ time: new Date(at(12) * 1000) });
+  const step = (minute: number, text: string, latest_action = "") => ({ at: at(minute), text, actions: latest_action ? 1 : 0, latest_action });
+  const question = (id: string, body: string, unread = false) => ({ id, author: "operator", body, created_at: moment(10), ...(unread && { unread }) });
+  const before = { id: "turn", author: "dast", body: "", created_at: moment(0), progress: {
+    text: "", completed_at: null as number | null, steps: [step(0, "Registering the accounts."), step(4, "The first one works.", "Register the second account")] } };
+  const working = (detail: string) => ({ state: "working", since: moment(0), detail });
+  const document: OnboardingDocument = {
+    contract_version: 1, descriptor_digest: "working", title: "Research", status: "DAST is working", description: "", required_renderers: [],
+    blocks: [conversation], actions: [reply, stop],
+    data: { activity: working("Register the second account"),
+      messages: [question("start", "Look into it"), before, question("first", "Is a media server needed?", true), question("second", "And partners?", true)] },
+  };
+  const server = await openPanel(page, document);
+  const line = page.locator(".dast-activity");
+  const bubbles = page.locator(".dast-messages .ant-bubble");
+  await expect(line).toContainText("DAST is working · 12 min · 2 waiting");
+  await expect(line).toContainText("Register the second account");
+  await expect(line.locator(".ant-spin")).toBeVisible();
+  await expect(bubbles).toContainText(["Look into it", "Registering the accounts.", "2 steps so far", "Is a media server needed?", "And partners?"]);
+  await expect(bubbles.nth(3)).toContainText("Waiting · DAST reads it after this step");
+  await expect(page.locator(".dast-reply textarea")).toBeEditable();
+  await bubbles.nth(2).getByRole("button").click();
+  await expect(bubbles.nth(2).getByRole("listitem")).toContainText(["Registering the accounts.", "The first one works."]);
+  await bubbles.nth(2).getByRole("button").click();
+
+  const settled = { ...before, progress: { ...before.progress, completed_at: at(12) } };
+  const taken = { id: "next", author: "dast", body: "", created_at: moment(12), progress: {
+    text: "", completed_at: null as number | null, steps: [step(12, "Good question, checking the source.", "Read the roles")] } };
+  server.document = { ...document, data: { activity: working("Read the roles"),
+    messages: [question("start", "Look into it"), settled, question("first", "Is a media server needed?"), taken, question("second", "And partners?", true)] } };
+  await expect(line).toContainText("1 waiting");
+  await expect(bubbles).toContainText(["Look into it", "Registering the accounts.", "2 steps · 12 min", "Is a media server needed?",
+    "Good question, checking the source.", "1 step so far", "And partners?"]);
+  await expect(bubbles.nth(3)).not.toContainText("Waiting");
+  await expect(bubbles.nth(6)).toContainText("Waiting · DAST reads it after this step");
+
+  server.document = { ...document, status: "Your answer is needed", actions: [reply], data: {
+    activity: { state: "needs_you", since: null, detail: "Reply here to continue" },
+    messages: [question("start", "Look into it"), settled, question("first", "Is a media server needed?"), question("second", "And partners?"),
+      { ...taken, body: "Neither is needed.", progress: { ...taken.progress, completed_at: at(30) } }] } };
+  await expect(bubbles.last()).toHaveText("Neither is needed.");
+  await expect(line).toHaveText(/Your answer is needed\s*Reply here to continue/);
+  await expect(line.locator(".ant-spin")).toHaveCount(0);
+  await expect(line.getByRole("button")).toHaveCount(0);
+});
+
+test("the focused reply field shows one outline, its own", async ({ page }) => {
+  await openPanel(page, proposal());
+  await page.addStyleTag({ content: "textarea:where(:not([rows='0'])):focus { box-shadow: 0 0 0 1px blue }" });
+  const reply = page.locator(".dast-reply");
+  const outline = () => reply.evaluate((node) => [getComputedStyle(node).borderColor, getComputedStyle(node).boxShadow].join());
+  const rest = await outline();
+  await reply.locator("textarea").focus();
+  await expect(reply.locator("textarea")).toHaveCSS("box-shadow", "none");
+  await expect.poll(async () => (await reply.evaluate((node) => getComputedStyle(node, "::after").borderColor)) + await outline()).not.toBe(rest);
+});
+
+test("a refused message returns to the reply field and leaves the conversation as it was", async ({ page }) => {
+  const document = proposal();
+  const server = await openPanel(page, document);
+  server.answer = () => "ACTION_UNAVAILABLE";
+  const input = page.locator(".dast-reply textarea");
+  await input.fill("Skip billing");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.getByText("DAST no longer offers this action.").first()).toBeVisible();
+  await expect(input).toHaveValue("Skip billing");
+  await expect(page.locator(".dast-messages .ant-bubble")).toHaveText(["Please review."]);
+
+  // What the operator began to write meanwhile stays too.
+  let refuse = (_answer: string) => {};
+  server.answer = () => new Promise<string>((resolve) => { refuse = resolve; });
+  await page.getByRole("button", { name: "Send message" }).click();
+  await input.fill("And the partners?");
+  await expect.poll(() => server.sent.length).toBe(2);
+  refuse("ACTION_UNAVAILABLE");
+  await expect(input).toHaveValue("Skip billing\n\nAnd the partners?");
+});
+
+test("the chat follows its end, stays where the operator reads, and shows what they send", async ({ page }) => {
+  const said = (id: string, paragraphs: number) => ({ id, author: "dast", body: `${id}\n\n`.repeat(paragraphs), created_at: moment(0) });
+  const document: OnboardingDocument = {
+    contract_version: 1, descriptor_digest: "long", title: "Research", status: "Your answer is needed", description: "", required_renderers: [],
+    blocks: [conversation], actions: [reply],
+    data: { activity: { state: "needs_you", since: null, detail: "" }, messages: [said("Earlier", 60), said("Answer", 60)] },
+  };
+  const server = await openPanel(page, document);
+  const messages = page.locator(".dast-messages");
+  const last = messages.locator(".ant-bubble").last();
+  const arrive = (id: string) => {
+    server.document = structuredClone(server.document);
+    (server.document.data.messages as object[]).push(said(id, 1));
+  };
+  await expect.poll(() => messages.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(2);
+  arrive("Followed");
+  await expect(last).toHaveText("Followed");
+  await expect(last).toBeInViewport();
+
+  const belowView = () => messages.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight);
+  const window = page.viewportSize()!;
+  await messages.evaluate((node) => { (node.firstElementChild as HTMLElement).style.paddingBottom = "300px"; });
+  await expect.poll(belowView).toBeLessThan(2);
+  await page.setViewportSize({ width: 390, height: 500 });
+  await expect.poll(belowView).toBeLessThan(2);
+  await page.setViewportSize(window);
+  await expect.poll(belowView).toBeLessThan(2);
+
+  const reading = await messages.evaluate((node) => { node.scrollTop -= 500; return node.scrollTop; });
+  await server.refreshed();
+  arrive("Unnoticed");
+  await expect(last).toHaveText("Unnoticed");
+  expect(await messages.evaluate((node) => node.scrollTop)).toBe(reading);
+  await expect(last).not.toBeInViewport();
+
+  await page.locator(".dast-reply textarea").fill("Go on");
+  await page.locator(".dast-reply textarea").press("Enter");
+  await expect(last).toContainText("Go on");
+  await expect(last).toBeInViewport();
+});
+
+test("the chat stays at steps while they are open and follows again once they are folded", async ({ page }) => {
+  const step = (text: string) => ({ at: at(1), text, actions: 0, latest_action: "" });
+  const server = await openPanel(page, {
+    contract_version: 1, descriptor_digest: "folded", title: "Research", status: "DAST is working", description: "", required_renderers: [],
+    blocks: [conversation], actions: [reply],
+    data: { activity: null, messages: [
+      { id: "earlier", author: "dast", body: "Earlier\n\n".repeat(60), created_at: moment(0) },
+      { id: "turn", author: "dast", body: "", created_at: moment(0),
+        progress: { text: "", completed_at: at(4), steps: [step("First"), ...Array.from({ length: 30 }, (_, index) => step(`Step ${index}`))] } },
+    ] },
+  });
+  const last = page.locator(".dast-messages .ant-bubble").last();
+  const row = last.getByRole("button");
+  const arrive = (body: string) => {
+    server.document = structuredClone(server.document);
+    (server.document.data.messages as object[]).push({ id: body, author: "dast", body, created_at: moment(5) });
+  };
+  await row.click();
+  await row.click();
+  await expect(page.getByText("Step 29")).toBeHidden();
+  arrive("Followed");
+  await expect(last).toHaveText("Followed");
+  await expect(last).toBeInViewport();
+
+  await page.locator(".dast-steps").getByRole("button").click();
+  arrive("Unnoticed");
+  await expect(last).toHaveText("Unnoticed");
+  await expect(last).not.toBeInViewport();
+});
+
+test("messages that cannot be formatted leave the work visible and stoppable", async ({ page }) => {
+  const nested = ">".repeat(5000);
+  const step = { at: at(1), text: nested, actions: 1, latest_action: "" };
+  const server = await openPanel(page, {
+    contract_version: 1, descriptor_digest: "nested", title: "Research", status: "DAST is working", description: "", required_renderers: [],
+    blocks: [conversation], actions: [reply, stop],
+    data: { activity: { state: "working", since: moment(0), detail: { unexpected: true } }, messages: [
+      { id: "own", author: "operator", body: nested, created_at: moment(0) },
+      { id: "turn", author: "dast", body: "", created_at: moment(0), progress: { text: "", completed_at: null, steps: [{ at: at(0) }, step] } },
+    ] },
+  });
+  await expect(page.locator(".dast-messages .dast-markdown").first()).toHaveText(nested);
+  await expect(page.locator(".dast-messages .dast-markdown").last()).toHaveText(nested);
+  await page.getByRole("button", { name: stop.label }).click();
+  await expect.poll(() => server.sent.map((sent) => sent.action)).toEqual([stop.id]);
+});
+
+test("a button offered after the work has ended is still there", async ({ page }) => {
+  const server = await openPanel(page, {
+    contract_version: 1, descriptor_digest: "ended", title: "Research", status: "Finished", description: "", required_renderers: [],
+    blocks: [conversation], actions: [reply, { ...stop, id: "again", label: "Run again" }], data: { activity: null, messages: [] },
+  });
+  await expect(page.locator(".dast-activity")).toContainText("Finished");
+  await page.getByRole("button", { name: "Run again" }).click();
+  await expect.poll(() => server.sent.map((sent) => sent.action)).toEqual(["again"]);
+});
+
+for (const { name, progress, detail } of [
+  { name: "steps", detail: "Read the roles", progress: { text: "", steps: [{ at: at(1), text: "Reading", actions: 1, latest_action: "Read the roles" }] } },
+  { name: "one text", detail: "Inspecting the repository", progress: { text: "Reading the notes\nInspecting the repository" } },
+  { name: "nothing yet", detail: "", progress: { text: "" } },
+]) {
+  test(`work reported by an earlier DAST as ${name} shows as work, with its time`, async ({ page }) => {
+    await page.clock.install({ time: new Date(at(12) * 1000) });
+    await openPanel(page, {
+      contract_version: 1, descriptor_digest: "earlier", title: "Research", description: "", required_renderers: [], blocks: [conversation], actions: [reply],
+      data: { messages: [{ id: "turn", author: "dast", body: "", created_at: moment(0), progress: { ...progress, completed_at: null } }] },
+    });
+    const line = page.locator(".dast-activity");
+    await expect(line).toHaveText(`DAST is working · 12 min${detail}`);
+    await expect(line.locator(".ant-spin")).toBeVisible();
+  });
+}
+
+test("a stopped turn says so whatever it had reported", async ({ page }) => {
+  const step = { at: at(0), text: "Reading", actions: 0, latest_action: "" };
+  const turn = (id: string, steps: object[], body = "") => ({ id, author: "dast", body, created_at: moment(0), stopped: true, progress: { text: "", steps, completed_at: at(4) } });
+  await openPanel(page, {
+    contract_version: 1, descriptor_digest: "stopped", title: "Research", status: "Waiting for you", description: "", required_renderers: [],
+    blocks: [conversation], actions: [reply], data: { activity: null, messages: [turn("silent", []), turn("short", [step]), turn("told", [], "Waiting for you.")] },
+  });
+  await expect(page.locator(".dast-messages .ant-bubble")).toHaveText(["Stopped · 4 min", "Reading", "Stopped · 1 step · 4 min", "Stopped · 4 min", "Waiting for you."]);
+});
+
 test("research progress updates in place, preserves reading position and keeps provider text inert", async ({ page }) => {
   const step = (index: number) => ({ at: 1767225600 + index, text: `Observation ${index}: <img src=x onerror=alert(1)>`, actions: 2, latest_action: "Read the API" });
   const document: OnboardingDocument = {
@@ -256,12 +467,13 @@ test("research progress updates in place, preserves reading position and keeps p
     ] },
   };
   const server = await openPanel(page, document);
-  const progress = page.locator("deep-chat details.dast-research");
+  const progress = page.locator(".dast-steps");
   await expect(progress).toHaveCount(1);
-  await progress.locator("summary").click();
-  const input = page.locator('deep-chat [contenteditable="true"]');
+  const summary = progress.getByRole("button");
+  await summary.click();
+  const input = page.locator(".dast-reply textarea");
   await input.fill("Keep this unsent reply");
-  const messages = page.locator("deep-chat #messages");
+  const messages = page.locator(".dast-messages");
   await messages.evaluate((node) => { node.scrollTop = 0; });
   const change = (edit: (message: Record<string, never> & { progress: object; body: string }) => void) => {
     server.document = structuredClone(server.document);
@@ -269,54 +481,47 @@ test("research progress updates in place, preserves reading position and keeps p
   };
   change((message) => { message.progress = { text: "", steps: [step(0), step(1)], completed_at: null }; });
   await expect(progress).toContainText("Observation 1");
-  await expect(progress).toContainText("0:01 · 2 actions · Read the API");
-  await expect(progress).toHaveAttribute("open", "");
-  await expect(progress.locator("img")).toHaveCount(0);
-  await expect(input).toHaveText("Keep this unsent reply");
+  await expect(progress).toContainText("2 actions · Read the API");
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  await expect(messages.locator("img")).toHaveCount(0);
+  await expect(messages).toContainText("Observation 0: <img src=x onerror=alert(1)>");
+  await expect(input).toHaveValue("Keep this unsent reply");
   expect(await messages.evaluate((node) => node.scrollTop)).toBe(0);
   change((message) => {
     message.body = "Research completed. Please review the proposal.";
     // What DAST sent before it reported steps.
     message.progress = { text: "Inspecting the repository", completed_at: 1767225700 };
   });
-  await expect(progress).toContainText("Research progress · 1:40");
-  await expect(progress).toContainText("Inspecting the repository");
-  await expect(progress.locator(".spinner")).toHaveCount(0);
+  await expect(messages).toContainText("Inspecting the repository");
   await expect(page.getByText("Research completed. Please review the proposal.", { exact: true })).toHaveCount(1);
 
-  const body = "Keep ![image](https://example.test/image) and \\literal text";
+  const body = "Keep ![image](https://example.test/image) and \\d+\\.\\d+";
   await input.fill(body);
   await input.press("Enter");
   await expect.poll(() => server.sent.map((sent) => sent.values)).toEqual([{ body }]);
+  const own = messages.locator(".ant-bubble-end");
+  await expect(own).toContainText("Sending…");
+  await expect(input).toHaveValue("");
   server.document = structuredClone(server.document);
   (server.document.data.messages as object[]).push({ id: "reply", author: "operator", body, created_at: "2026-01-01T00:02:00Z" });
-  await server.refreshed();
-  await expect(page.locator("deep-chat .user-message-text")).toHaveCount(1);
+  await expect(own).not.toContainText("Sending…");
+  await expect(own).toHaveCount(1);
+  await expect(own).toHaveText("Keep image and \\d+\\.\\d+");
+  await expect(messages.locator("img")).toHaveCount(0);
 });
 
 test("work is stopped from the chat, and the correction is asked for and sent there", async ({ page }) => {
-  const stop: OnboardingAction = {
-    id: "halt", label: "Stop", method: "POST", href: "stop", after_block: "conversation", input_key: "", confirmation: "",
-    form_schema: { type: "object", additionalProperties: false }, ui_schema: {},
-  };
-  const turn = { id: "turn", author: "dast", body: "", created_at: "2026-01-01T00:00:00Z",
-    progress: { text: "Reading", steps: [], completed_at: null as number | null } };
+  const turn = { id: "turn", author: "dast", body: "", created_at: moment(0), progress: {
+    text: "", steps: [{ at: at(0), text: "Reading", actions: 1, latest_action: "Read the API" }], completed_at: null as number | null } };
   const document: OnboardingDocument = {
     contract_version: 1, descriptor_digest: "working", title: "Research", status: "DAST is working", description: "", required_renderers: [],
     blocks: [conversation], actions: [reply, stop], data: { messages: [turn] },
   };
   const server = await openPanel(page, document);
-  const button = page.locator("deep-chat").getByRole("button", { name: "Stop", exact: true });
-  const input = page.locator('deep-chat [contenteditable="true"]');
+  const button = page.locator(".dast-reply").getByRole("button", { name: "Stop", exact: true });
+  const input = page.locator(".dast-reply textarea");
   await input.fill("Skip the admin console");
-  await expect(button).toBeVisible();
-  const [field, own, send] = await Promise.all([
-    page.locator("deep-chat #text-input-container").boundingBox(), button.boundingBox(),
-    page.locator("deep-chat .input-button-svg").last().boundingBox(),
-  ]);
-  expect(own!.x).toBeGreaterThan(field!.x);
-  expect(own!.x + own!.width).toBeLessThanOrEqual(send!.x);
-  expect(own!.y + own!.height).toBeLessThanOrEqual(field!.y + field!.height);
+  await expect(button).toBeInViewport();
   server.answer = () => "ACTION_UNAVAILABLE";
   await button.click();
   await expect(page.getByText("DAST no longer offers this action.").first()).toBeVisible();
@@ -330,12 +535,12 @@ test("work is stopped from the chat, and the correction is asked for and sent th
     actions: [{ ...reply, ui_schema: { body: { "ui:widget": "textarea", "ui:placeholder": "What should DAST do instead?" } } }],
     data: { messages: [{ ...turn, stopped: true, body: "**DAST is waiting for you.**", progress: { ...turn.progress, completed_at: 1767225852 } }] },
   };
-  await expect(page.locator("deep-chat details.dast-research")).toContainText("Stopped · 4:12");
-  // The site's theme, which defines the colour, is not part of this page.
-  await page.addStyleTag({ content: ":root { --color-border-strong: rgb(1, 2, 3) }" });
-  await expect(page.locator("deep-chat .message-bubble", { hasText: "DAST is waiting for you." })).toHaveCSS("border-top-color", "rgb(1, 2, 3)");
+  await expect(page.locator(".dast-steps")).toContainText("Stopped · 1 step · 4 min");
+  const stopped = page.locator(".dast-messages .ant-bubble").last();
+  await expect(stopped).toHaveText("DAST is waiting for you.");
+  await expect(stopped.locator(".ant-bubble-content-outlined")).toBeVisible();
   await expect(button).toBeHidden();
-  await expect(input).toHaveText("Skip the admin console");
+  await expect(input).toHaveValue("Skip the admin console");
   await expect(input).toHaveAccessibleName("What should DAST do instead?");
   await input.press("Enter");
   await expect.poll(() => server.sent[server.sent.length - 1].values).toEqual({ body: "Skip the admin console" });
@@ -348,9 +553,9 @@ test("a failed document read keeps what the operator typed and the file they cho
     after_block: "conversation", form_schema: { type: "object", properties: { name } }, ui_schema: {},
   });
   const server = await openPanel(page, document);
-  const input = page.locator('deep-chat [contenteditable="true"]');
+  const input = page.locator(".dast-reply textarea");
   await input.fill("My unsent reply");
-  await page.locator("deep-chat").getByRole("button", { name: "Attach a resource" }).click();
+  await page.locator(".dast-reply").getByRole("button", { name: "Attach a resource" }).click();
   const dialog = page.locator(".ant-modal");
   await dialog.locator('input[type="file"]').setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
   server.unreadable = true;
@@ -359,7 +564,7 @@ test("a failed document read keeps what the operator typed and the file they cho
   await expect(page.getByText("Connection interrupted · input retained")).toBeVisible();
   server.unreadable = false;
   await expect(page.getByText("Connected to AIST")).toBeVisible();
-  await expect(input).toHaveText("My unsent reply");
+  await expect(input).toHaveValue("My unsent reply");
   await expect(dialog.getByLabel("File name", { exact: true })).toHaveValue("notes.txt");
 
   // An upload DAST withdraws and offers again later does not open by itself.
@@ -377,7 +582,7 @@ test("a block DAST sends in another shape does not take the conversation down", 
   const server = await openPanel(page, document);
   await expect(page.getByText("example could not be displayed")).toBeVisible();
   await expect(page.getByRole("tab", { name: "Checks 40" })).toBeVisible();
-  await expect(page.locator("deep-chat")).toContainText("Please review.");
+  await expect(page.locator(".dast-messages")).toContainText("Please review.");
   server.document = proposal();
   await expect(page.getByText("No production stand")).toBeVisible();
   await expect(page.getByText("could not be displayed")).toHaveCount(0);
@@ -387,10 +592,12 @@ test("a proposal from a DAST that places nothing is still reviewed and approved 
   const document = { ...proposal(), status: "" };
   document.blocks = document.blocks.filter((block) => block.kind !== "stages").map((block) => ({ ...block, tab: "" }));
   document.actions = document.actions.map((action) => ({ ...action, prominent: false }));
-  await openPanel(page, document);
+  const server = await openPanel(page, document);
   await expect(page.getByText("Fixtures were never run")).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: /^I approve publishing/ })).toBeVisible();
-  await expect(page.locator("deep-chat")).toBeVisible();
+  await expect(page.locator(".dast-reply textarea")).toBeVisible();
+  await page.getByRole("checkbox", { name: /^I approve publishing/ }).check();
+  await page.getByRole("button", { name: "Approve and publish" }).click();
+  await expect.poll(() => server.sent.map((sent) => sent.action)).toEqual(["approve"]);
 });
 
 test("editing another binding replaces the one that was open", async ({ page }) => {
@@ -451,7 +658,7 @@ test("task card deletion confirms, retries the same command and waits for the pr
   await remove.click();
   await page.getByRole("button", { name: "Keep task", exact: true }).click();
   expect(server.sent).toEqual([]);
-  const input = page.locator('deep-chat [contenteditable="true"]');
+  const input = page.locator(".dast-reply textarea");
   await input.fill("Check the staging API");
   await input.press("Enter");
   const retry = page.getByRole("button", { name: "Retry delivery", exact: true });
@@ -602,7 +809,7 @@ test("an upload survives a provider form refresh and a refusal without retaining
   document.data = { messages: [] };
   const server = await openPanel(page, document);
   server.answer = () => server.sent.length === 1 ? "The file was refused" : "accepted";
-  await page.locator("deep-chat").getByRole("button", { name: "Attach a resource" }).click();
+  await page.locator(".dast-reply").getByRole("button", { name: "Attach a resource" }).click();
   const dialog = page.locator(".ant-modal");
   await expect(dialog.getByText("Drag a file here or click to choose")).toBeVisible();
   await dialog.getByText("Access", { exact: true }).click();
@@ -643,7 +850,7 @@ test("text typed and then cleared in an upload is sent as empty text", async ({ 
   document.blocks = [conversation];
   document.data = { messages: [] };
   const server = await openPanel(page, document);
-  await page.locator("deep-chat").getByRole("button", { name: "Attach a resource" }).click();
+  await page.locator(".dast-reply").getByRole("button", { name: "Attach a resource" }).click();
   const dialog = page.locator(".ant-modal");
   await dialog.locator('input[type="file"]').setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
   await dialog.getByText("Additional options").click();

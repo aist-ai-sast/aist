@@ -1,3 +1,4 @@
+import { counted } from "../lib/counted";
 import type { Finding } from "../types";
 import { countReproductionSteps } from "../lib/dastNarrative";
 import { formatDateForUI } from "../lib/dateDisplay";
@@ -163,11 +164,11 @@ export default function FindingCard({
           <>
             <span className="inline-flex items-center gap-1">
               <GlobeIcon />
-              {`${endpointCount} endpoint${endpointCount === 1 ? "" : "s"}`}
+              {counted(endpointCount, "endpoint")}
             </span>
             <span className="inline-flex items-center gap-1">
               <CodeEvidenceIcon />
-              {`${stepCount} step${stepCount === 1 ? "" : "s"}`}
+              {counted(stepCount, "step")}
             </span>
           </>
         ) : (

@@ -33,3 +33,14 @@ export function formatDateForUI(value?: string | null): string | null {
 
   return date.toLocaleString();
 }
+
+export function formatDurationFromSeconds(durationSeconds?: number) {
+  if (durationSeconds == null || durationSeconds < 0) return null;
+  if (durationSeconds < 60) return `${durationSeconds} sec`;
+  const totalMinutes = Math.floor(durationSeconds / 60);
+  if (totalMinutes < 60) return `${totalMinutes} min`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (!minutes) return `${hours} h`;
+  return `${hours} h ${minutes} min`;
+}

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@ant-design/icons": "5.6.1",
+    "@ant-design/x": "1.6.1",
     "@fullcalendar/core": "6.1.17",
     "@fullcalendar/daygrid": "6.1.17",
     "@fullcalendar/interaction": "6.1.17",
@@ -32,7 +33,6 @@
     "axios": "1.11.0",
     "cmdk": "1.1.1",
     "date-fns": "2.30.0",
-    "deep-chat": "2.5.1",
     "dompurify": "3.5.2",
     "echarts": "^5.5.1",
     "echarts-for-react": "^3.0.2",
