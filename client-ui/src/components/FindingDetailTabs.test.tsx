@@ -95,6 +95,18 @@ describe("FindingDetailTabs", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 
+  it("keeps an unsent note while the reader looks at another tab", () => {
+    render(<FindingDetailTabs finding={buildFinding()} projectActions={projectActions} />);
+    fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+    fireEvent.change(screen.getByPlaceholderText("Add notes for this finding..."), { target: { value: "Fixed in 2.1" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(screen.queryByPlaceholderText("Add notes for this finding...")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+
+    expect(screen.getByPlaceholderText("Add notes for this finding...")).toHaveValue("Fixed in 2.1");
+  });
+
   it("renders AI reasoning as markdown in AI Assessment tab", () => {
     const aiResponse: AIResponse = {
       verdict: "true_positive",
