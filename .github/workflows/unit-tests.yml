@@ -94,7 +94,6 @@ jobs:
           -t aist-dast-connector-tests:${{ github.sha }}
           .
 
-      # test_dockerfile_versions.py reads files of the AIST repository, which this image does not hold.
       # Several tests assert over the Dockerfiles tree -- version pins, codeql's shared CLI
       # version, the go analyzer against the builder's entrypoint -- and some read it while
       # pytest is still collecting, where a missing directory ends the whole run rather than
@@ -108,7 +107,6 @@ jobs:
           -v "$PWD/Dockerfiles:/app/Dockerfiles:ro"
           aist-dast-connector-tests:${{ github.sha }}
           tests/pipeline_tests/
-          --ignore=tests/pipeline_tests/test_dockerfile_versions.py
           -p no:cacheprovider
           -q
 
