@@ -143,27 +143,19 @@ class AISTFindingTimelineAPI(AISTAPIView):
         pgh_created_at and last_status_update differ by microseconds.
         """
         finding_ids = findings.values("id")
-        event_rows = history_events_with_users(finding_ids, start, end)
-
         owner_index: dict[tuple[str, int, int], int | None] = {}
-        for row in event_rows:
-            finding_id = row.get("pgh_obj_id")
-            happened_at = row.get("pgh_created_at")
-            if finding_id is None or happened_at is None:
-                continue
-            ts = int(happened_at.timestamp())
-            user_id = row.get("user")
-            label = str(row.get("pgh_label") or "")
-            if label == "insert":
-                owner_index["finding_created", finding_id, ts] = user_id
+        for event in history_events_with_users(finding_ids, start, end):
+            ts = int(event.created_at.timestamp())
+            if event.label == "insert":
+                owner_index["finding_created", event.finding_id, ts] = event.user_id
             else:
                 # All updates are potential finding_processed events.
-                owner_index["finding_processed", finding_id, ts] = user_id
+                owner_index["finding_processed", event.finding_id, ts] = event.user_id
                 # Also index by last_status_update so that status-based
                 # timeline rows (whose happened_at = last_status_update) match.
-                lsu = row.get("last_status_update")
-                if lsu is not None:
-                    owner_index.setdefault(("finding_processed", finding_id, int(lsu.timestamp())), user_id)
+                if event.last_status_update is not None:
+                    status_ts = int(event.last_status_update.timestamp())
+                    owner_index.setdefault(("finding_processed", event.finding_id, status_ts), event.user_id)
         return owner_index
 
     @staticmethod

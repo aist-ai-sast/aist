@@ -26,6 +26,7 @@ from aist.models import (
     AISTLaunchConfigAction,
     AISTProject,
     AISTProjectLaunchConfig,
+    AISTProjectVersion,
     DastProjectBinding,
     LaunchSchedule,
     Organization,
@@ -50,11 +51,8 @@ _ERR_SYSTEM_PRINCIPAL = "System launch principal cannot carry a requester or PAT
 _ERR_AUTHORITY_SOURCE = "Launch authority kind is not valid for its source."
 _ERR_CONFIG_PROJECT = "Launch configuration must belong to the launch project."
 _ERR_SCHEDULE_CONFIG = "Launch schedule must belong to the launch configuration."
-_ERR_TRIGGER_PROJECT = "Trigger project version must belong to the launch project."
-_ERR_DAST_CONFIG = "DAST launch requests require a launch configuration with an explicit binding."
 _ERR_CLIENT_KEY = "Client request key must be a non-blank string of at most 255 characters."
 _ERR_IDEMPOTENCY_CONFLICT = "Client request key was already used with a different launch snapshot."
-_ERR_INITIAL_LAUNCH_DATA = "initial_launch_data_snapshot must be a JSON object."
 
 
 class LaunchEnqueueError(ValueError):
@@ -208,6 +206,196 @@ def _matches_existing(existing: PipelineLaunchRequest, values: dict[str, object]
     return all(getattr(existing, field) == values[field] for field in comparable_fields)
 
 
+@dataclass(frozen=True, slots=True)
+class _FrozenLaunch:
+
+    """What one launch will run with, fixed under the project's lock."""
+
+    execution_type: PipelineExecutionKind
+    project: AISTProject
+    params_snapshot: dict
+    capability_snapshot: dict
+    launch_data: dict
+    dast_binding: DastProjectBinding | None = None
+    trigger_project_version: AISTProjectVersion | None = None
+
+    @classmethod
+    def of(cls, arguments: PipelineArguments, *, launch_data: dict) -> _FrozenLaunch:
+        """Lock what the launch depends on and freeze it. Call inside a transaction."""
+        execution_type = PipelineExecutionKind(arguments.execution_type)
+        if execution_type == PipelineExecutionKind.DAST:
+            arguments = _ready_dast_arguments(arguments)
+        else:
+            _lock_project(arguments.project)
+        try:
+            snapshots = LaunchRequestSnapshots.from_values(
+                params=arguments.params_snapshot,
+                capability=arguments.capability_snapshot,
+            )
+        except (TypeError, ValueError, ValidationError, LaunchRequestSnapshotError) as exc:
+            raise LaunchEnqueueError(str(exc)) from exc
+        dast = arguments.dast if execution_type == PipelineExecutionKind.DAST else None
+        return cls(
+            execution_type=execution_type,
+            project=arguments.project,
+            params_snapshot=snapshots.params_snapshot(),
+            capability_snapshot=snapshots.capability_snapshot(),
+            launch_data=launch_data,
+            dast_binding=dast.binding if dast is not None else None,
+            trigger_project_version=dast.trigger_project_version if dast is not None else None,
+        )
+
+    def coalesce_key(
+        self, *, schedule: LaunchSchedule | None, launch_config: AISTProjectLaunchConfig | None,
+    ) -> str | None:
+        if self.execution_type == PipelineExecutionKind.SAST:
+            return build_sast_coalesce_key(
+                project_id=self.project.pk,
+                effective_project_version_id=(self.params_snapshot.get("project_version") or {}).get("id"),
+                params_snapshot=self.params_snapshot,
+                initial_launch_data_snapshot=self.launch_data,
+                schedule=resolve_effective_sast_schedule(schedule=schedule, launch_config=launch_config),
+            )
+        return build_dast_coalesce_key(
+            project_id=self.project.pk,
+            binding_id=self.dast_binding.pk,
+            integration_id=self.dast_binding.target.integration_id,
+            trigger_project_version_id=_pk(self.trigger_project_version),
+            params_snapshot=self.params_snapshot,
+            capability_snapshot=self.capability_snapshot,
+            retest=PipelineLaunchData(self.launch_data).retest,
+        )
+
+
+def _pk(instance) -> int | None:
+    return instance.pk if instance is not None else None
+
+
+def _lock_project(project: AISTProject) -> None:
+    AISTProject.objects.select_for_update().only("pk").get(pk=project.pk)
+
+
+def _ready_dast_arguments(arguments: PipelineArguments) -> PipelineArguments:
+    """The DAST arguments re-read under the integration's and project's locks, or a refusal when DAST is not ready."""
+    payload = arguments.dast
+    OrgIntegration.objects.select_for_update().only("pk").get(pk=payload.binding.target.integration_id)
+    _lock_project(arguments.project)
+    binding = (
+        DastProjectBinding.objects
+        .select_related(
+            "target__integration__dast_state",
+            "target__integration__vpn_integration__vpn_secret",
+        )
+        .get(pk=payload.binding.pk, project=arguments.project)
+    )
+    try:
+        frozen = PipelineArguments.for_dast(
+            project=arguments.project,
+            binding=binding,
+            trigger_project_version=payload.trigger_project_version,
+            raw_params=payload.parameters,
+        )
+    except (TypeError, ValueError, ValidationError) as exc:
+        raise LaunchEnqueueError(str(exc)) from exc
+    readiness = check_dast_launch_readiness(frozen)
+    if not readiness.ready:
+        codes = ", ".join(issue.code.value for issue in readiness.issues)
+        detail = f"DAST launch is not ready: {codes}."
+        raise LaunchEnqueueError(detail)
+    return frozen
+
+
+def _refuse_foreign_context(
+    *,
+    arguments: PipelineArguments,
+    principal: LaunchPrincipal,
+    launch_config: AISTProjectLaunchConfig | None,
+    schedule: LaunchSchedule | None,
+) -> None:
+    project = arguments.project
+    if project.pk is None or project.organization_id != principal.organization.pk:
+        raise LaunchEnqueueError(_ERR_PROJECT_ORGANIZATION)
+    if launch_config is not None and (
+        launch_config.project_id != project.pk
+        or PipelineExecutionKind(launch_config.execution_type) != PipelineExecutionKind(arguments.execution_type)
+    ):
+        raise LaunchEnqueueError(_ERR_CONFIG_PROJECT)
+    if schedule is not None and (launch_config is None or schedule.launch_config_id != launch_config.pk):
+        raise LaunchEnqueueError(_ERR_SCHEDULE_CONFIG)
+
+
+def _frozen_launch_data(
+    initial_launch_data: Mapping[str, object] | None, launch_config: AISTProjectLaunchConfig | None,
+) -> dict:
+    """The launch data to store: free of secrets, with the configuration's own actions and nobody else's."""
+    try:
+        launch_data = dict(initial_launch_data or {})
+        launch_data.pop("launch_config_actions", None)
+        if launch_config is not None:
+            launch_data["launch_config_actions"] = _launch_config_actions_snapshot(launch_config)
+        return validated_secret_free_json(launch_data, label="initial_launch_data_snapshot")
+    except (LaunchRequestSnapshotError, TypeError, ValueError) as exc:
+        raise LaunchEnqueueError(str(exc)) from exc
+
+
+def _replay_of(key_hash: str | None, values: dict[str, object]) -> PipelineLaunchRequest | None:
+    """The request this client key already made, or None; the same key for another launch is refused."""
+    if key_hash is None:
+        return None
+    existing = PipelineLaunchRequest.objects.filter(client_request_key_hash=key_hash).first()
+    if existing is not None and not _matches_existing(existing, values):
+        raise LaunchIdempotencyConflictError(_ERR_IDEMPOTENCY_CONFLICT)
+    return existing
+
+
+def _create_or_replay(key_hash: str | None, values: dict[str, object]) -> EnqueueResult:
+    if (existing := _replay_of(key_hash, values)) is not None:
+        return EnqueueResult(request=existing, created=False)
+    request = PipelineLaunchRequest(**values)
+    try:
+        request.full_clean(validate_unique=False)
+        with transaction.atomic():
+            request.save(force_insert=True)
+    except IntegrityError:
+        # A concurrent call with the same key saved first.
+        if (existing := _replay_of(key_hash, values)) is None:
+            raise
+        return EnqueueResult(request=existing, created=False)
+    except ValidationError as exc:
+        raise LaunchEnqueueError(str(exc)) from exc
+    return EnqueueResult(request=request, created=True)
+
+
+def _supersede_pending(request: PipelineLaunchRequest) -> None:
+    """Retire the waiting requests this one repeats."""
+    if request.coalesce_key is None:
+        return
+    superseded_count = (
+        PipelineLaunchRequest.objects
+        .select_for_update()
+        .filter(
+            project_id=request.project_id,
+            coalesce_key=request.coalesce_key,
+            state=PipelineLaunchRequestState.PENDING,
+        )
+        .exclude(pk=request.pk)
+        .update(
+            state=PipelineLaunchRequestState.SUPERSEDED,
+            superseded_by=request,
+            failure_code="SUPERSEDED",
+            failure_detail=f"Superseded by launch request {request.pk}.",
+        )
+    )
+    if superseded_count:
+        transaction.on_commit(
+            lambda: record_queue_event(
+                execution_type=request.execution_type,
+                event="coalesced",
+                amount=superseded_count,
+            ),
+        )
+
+
 def enqueue_pipeline_launch(
     *,
     arguments: PipelineArguments,
@@ -218,182 +406,48 @@ def enqueue_pipeline_launch(
     initial_launch_data: Mapping[str, object] | None = None,
 ) -> EnqueueResult:
     """Validate, normalize, freeze, and atomically persist one durable launch intent."""
-    project = arguments.project
-    execution_type = PipelineExecutionKind(arguments.execution_type)
-    if project.pk is None or project.organization_id != principal.organization.pk:
-        raise LaunchEnqueueError(_ERR_PROJECT_ORGANIZATION)
-    if launch_config is not None:
-        if launch_config.project_id != project.pk:
-            raise LaunchEnqueueError(_ERR_CONFIG_PROJECT)
-        if PipelineExecutionKind(launch_config.execution_type) != execution_type:
-            raise LaunchEnqueueError(_ERR_CONFIG_PROJECT)
-    if schedule is not None and (launch_config is None or schedule.launch_config_id != launch_config.pk):
-        raise LaunchEnqueueError(_ERR_SCHEDULE_CONFIG)
-
-    try:
-        initial_launch_data_snapshot = validated_secret_free_json(
-            dict(initial_launch_data or {}),
-            label="initial_launch_data_snapshot",
-        )
-    except (LaunchRequestSnapshotError, TypeError, ValueError) as exc:
-        raise LaunchEnqueueError(str(exc)) from exc
-    if not isinstance(initial_launch_data_snapshot, dict):
-        raise LaunchEnqueueError(_ERR_INITIAL_LAUNCH_DATA)
-    initial_launch_data_snapshot.pop("launch_config_actions", None)
-    if launch_config is not None:
-        initial_launch_data_snapshot["launch_config_actions"] = _launch_config_actions_snapshot(launch_config)
-        try:
-            initial_launch_data_snapshot = validated_secret_free_json(
-                initial_launch_data_snapshot,
-                label="initial_launch_data_snapshot",
-            )
-        except (LaunchRequestSnapshotError, TypeError, ValueError) as exc:
-            raise LaunchEnqueueError(str(exc)) from exc
+    _refuse_foreign_context(
+        arguments=arguments, principal=principal, launch_config=launch_config, schedule=schedule,
+    )
+    launch_data = _frozen_launch_data(initial_launch_data, launch_config)
     key_hash = _client_request_key_hash(
         principal=principal,
-        project_id=project.pk,
+        project_id=arguments.project.pk,
         client_request_key=client_request_key,
     )
     with transaction.atomic():
-        frozen_arguments = arguments
-        dast_binding = None
-        trigger_project_version = None
-        if execution_type == PipelineExecutionKind.DAST:
-            dast_payload = arguments.dast
-            OrgIntegration.objects.select_for_update().only("pk").get(
-                pk=dast_payload.binding.target.integration_id,
-            )
-            AISTProject.objects.select_for_update().only("pk").get(pk=project.pk)
-            dast_binding = (
-                DastProjectBinding.objects
-                .select_related(
-                    "target__integration__dast_state",
-                    "target__integration__vpn_integration__vpn_secret",
-                )
-                .get(pk=dast_payload.binding.pk, project=project)
-            )
-            try:
-                frozen_arguments = PipelineArguments.for_dast(
-                    project=project,
-                    binding=dast_binding,
-                    trigger_project_version=dast_payload.trigger_project_version,
-                    raw_params=dast_payload.parameters,
-                )
-            except (TypeError, ValueError, ValidationError) as exc:
-                raise LaunchEnqueueError(str(exc)) from exc
-            readiness = check_dast_launch_readiness(frozen_arguments)
-            if not readiness.ready:
-                codes = ", ".join(issue.code.value for issue in readiness.issues)
-                detail = f"DAST launch is not ready: {codes}."
-                raise LaunchEnqueueError(detail)
-            trigger_project_version = frozen_arguments.dast.trigger_project_version
-
-        else:
-            AISTProject.objects.select_for_update().only("pk").get(pk=project.pk)
-        try:
-            snapshots = LaunchRequestSnapshots.from_values(
-                params=frozen_arguments.params_snapshot,
-                capability=frozen_arguments.capability_snapshot,
-            )
-        except (TypeError, ValueError, ValidationError, LaunchRequestSnapshotError) as exc:
-            raise LaunchEnqueueError(str(exc)) from exc
-        params_snapshot = snapshots.params_snapshot()
-        capability_snapshot = snapshots.capability_snapshot()
-        if execution_type == PipelineExecutionKind.SAST:
-            coalesce_key = build_sast_coalesce_key(
-                project_id=project.pk,
-                effective_project_version_id=(params_snapshot.get("project_version") or {}).get("id"),
-                params_snapshot=params_snapshot,
-                initial_launch_data_snapshot=initial_launch_data_snapshot,
-                schedule=resolve_effective_sast_schedule(schedule=schedule, launch_config=launch_config),
-            )
-        else:
-            coalesce_key = build_dast_coalesce_key(
-                project_id=project.pk,
-                binding_id=dast_binding.pk,
-                integration_id=dast_binding.target.integration_id,
-                trigger_project_version_id=(
-                    trigger_project_version.pk if trigger_project_version is not None else None
-                ),
-                params_snapshot=params_snapshot,
-                capability_snapshot=capability_snapshot,
-                retest=PipelineLaunchData(initial_launch_data_snapshot).retest,
-            )
-        values: dict[str, object] = {
+        launch = _FrozenLaunch.of(arguments, launch_data=launch_data)
+        result = _create_or_replay(key_hash, {
             "origin": principal.source.value,
-            "execution_type": execution_type.value,
-            "project_id": project.pk,
-            "dast_binding_id": dast_binding.pk if dast_binding is not None else None,
-            "trigger_project_version_id": (
-                trigger_project_version.pk if trigger_project_version is not None else None
-            ),
-            "schedule_id": schedule.pk if schedule is not None else None,
-            "launch_config_id": launch_config.pk if launch_config is not None else None,
-            "requester_id": principal.requester.pk if principal.requester is not None else None,
-            "api_token_id": principal.api_token.pk if principal.api_token is not None else None,
+            "execution_type": launch.execution_type.value,
+            "project_id": launch.project.pk,
+            "dast_binding_id": _pk(launch.dast_binding),
+            "trigger_project_version_id": _pk(launch.trigger_project_version),
+            "schedule_id": _pk(schedule),
+            "launch_config_id": _pk(launch_config),
+            "requester_id": _pk(principal.requester),
+            "api_token_id": _pk(principal.api_token),
             "authority_kind": principal.kind.value,
-            "params_snapshot": params_snapshot,
-            "capability_snapshot": capability_snapshot,
-            "initial_launch_data_snapshot": initial_launch_data_snapshot,
-            "coalesce_key": coalesce_key,
+            "params_snapshot": launch.params_snapshot,
+            "capability_snapshot": launch.capability_snapshot,
+            "initial_launch_data_snapshot": launch.launch_data,
+            "coalesce_key": launch.coalesce_key(schedule=schedule, launch_config=launch_config),
             "client_request_key_hash": key_hash,
             "expires_at": timezone.now() + DEFAULT_LAUNCH_RETRY_POLICY.max_age,
-        }
-        if key_hash is not None:
-            existing = PipelineLaunchRequest.objects.filter(client_request_key_hash=key_hash).first()
-            if existing is not None:
-                if not _matches_existing(existing, values):
-                    raise LaunchIdempotencyConflictError(_ERR_IDEMPOTENCY_CONFLICT)
-                return EnqueueResult(request=existing, created=False)
-        request = PipelineLaunchRequest(**values)
-        try:
-            request.full_clean(validate_unique=False)
-            with transaction.atomic():
-                request.save(force_insert=True)
-        except IntegrityError:
-            if key_hash is None:
-                raise
-            existing = PipelineLaunchRequest.objects.get(client_request_key_hash=key_hash)
-            if not _matches_existing(existing, values):
-                raise LaunchIdempotencyConflictError(_ERR_IDEMPOTENCY_CONFLICT) from None
-            return EnqueueResult(request=existing, created=False)
-        except ValidationError as exc:
-            raise LaunchEnqueueError(str(exc)) from exc
-        if coalesce_key is not None:
-            superseded = (
-                PipelineLaunchRequest.objects
-                .select_for_update()
-                .filter(
-                    project_id=project.pk,
-                    coalesce_key=coalesce_key,
-                    state=PipelineLaunchRequestState.PENDING,
-                )
-                .exclude(pk=request.pk)
-            )
-            superseded_count = superseded.update(
-                state=PipelineLaunchRequestState.SUPERSEDED,
-                superseded_by=request,
-                failure_code="SUPERSEDED",
-                failure_detail=f"Superseded by launch request {request.pk}.",
-            )
-            if superseded_count:
-                transaction.on_commit(
-                    lambda: record_queue_event(
-                        execution_type=execution_type.value,
-                        event="coalesced",
-                        amount=superseded_count,
-                    ),
-                )
+        })
+        if not result.created:
+            return result
+        _supersede_pending(result.request)
         transaction.on_commit(
             lambda: audit_event(
                 "pipeline_launch_enqueued",
                 context=AuditContext(
                     organization_id=principal.organization.pk,
-                    project_id=project.pk,
-                    binding_id=dast_binding.pk if dast_binding is not None else None,
-                    request_id=request.pk,
-                    actor_id=principal.requester.pk if principal.requester is not None else None,
+                    project_id=launch.project.pk,
+                    binding_id=_pk(launch.dast_binding),
+                    request_id=result.request.pk,
+                    actor_id=_pk(principal.requester),
                 ),
             ),
         )
-    return EnqueueResult(request=request, created=True)
+    return result

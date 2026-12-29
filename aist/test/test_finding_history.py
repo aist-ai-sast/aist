@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pghistory
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -268,9 +269,9 @@ class HistoryEventsWithUsersTests(FindingHistoryBaseTestCase):
         start, end = self._range()
         rows = history_events_with_users(self._finding_ids_qs(finding), start, end)
         self.assertTrue(len(rows) >= 1)
-        insert_rows = [r for r in rows if r["pgh_label"] == "insert"]
+        insert_rows = [r for r in rows if r.label == "insert"]
         self.assertEqual(len(insert_rows), 1)
-        self.assertEqual(insert_rows[0]["pgh_obj_id"], finding.id)
+        self.assertEqual(insert_rows[0].finding_id, finding.id)
 
     def test_returns_update_event(self):
         if not self.FindingEvent:
@@ -287,25 +288,21 @@ class HistoryEventsWithUsersTests(FindingHistoryBaseTestCase):
 
         start, end = self._range()
         rows = history_events_with_users(self._finding_ids_qs(finding), start, end)
-        labels = {r["pgh_label"] for r in rows}
+        labels = {r.label for r in rows}
         self.assertIn("update", labels)
 
-    def test_user_field_present(self):
-        if not self.FindingEvent:
-            self.skipTest("FindingEvent model not available (migrations not run)")
-
-        finding = Finding.objects.create(
-            test=self.test_obj,
-            title="User enriched",
-            severity="Info",
-            reporter=self.user,
-        )
+    def test_an_event_names_the_user_who_made_the_change(self):
+        with pghistory.context(user=self.user.pk):
+            finding = Finding.objects.create(
+                test=self.test_obj,
+                title="User enriched",
+                severity="Info",
+                reporter=self.user,
+            )
 
         start, end = self._range()
-        rows = history_events_with_users(self._finding_ids_qs(finding), start, end)
-        # 'user' key must be present on every row (value may be None if no request context)
-        for row in rows:
-            self.assertIn("user", row)
+        (created,) = history_events_with_users(self._finding_ids_qs(finding), start, end)
+        self.assertEqual(created.user_id, self.user.pk)
 
     def test_empty_for_out_of_scope_findings(self):
         if not self.FindingEvent:
@@ -328,7 +325,7 @@ class HistoryEventsWithUsersTests(FindingHistoryBaseTestCase):
         start, end = self._range()
         # Query only for the other finding - events for 'finding' must not appear
         rows = history_events_with_users(self._finding_ids_qs(other_finding), start, end)
-        returned_ids = {r["pgh_obj_id"] for r in rows}
+        returned_ids = {r.finding_id for r in rows}
         self.assertNotIn(finding.id, returned_ids)
 
     def test_query_count_bounded(self):

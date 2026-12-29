@@ -5,6 +5,7 @@ A field change is found by comparing consecutive snapshots of one finding.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from django.apps import apps
@@ -16,6 +17,18 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from django.db.models import QuerySet
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryEvent:
+
+    """One stored change of a finding and the user who made it, when a user did."""
+
+    finding_id: int
+    label: str
+    created_at: datetime
+    last_status_update: datetime | None
+    user_id: int | None
 
 
 def severity_changed_events(finding_ids: QuerySet, start: datetime, end: datetime) -> QuerySet:
@@ -70,14 +83,11 @@ def history_events_with_users(
     finding_ids: QuerySet,
     start: datetime,
     end: datetime,
-) -> list[dict]:
+) -> list[HistoryEvent]:
     """
-    Return all insert/update events for the given findings within [start, end),
-    augmented with a 'user' field from the pghistory context.
+    Return all insert/update events for the given findings within [start, end), newest first.
 
-    Used by the timeline owner-index builder.  Returns a list of plain dicts:
-      pgh_obj_id (int), pgh_label (str), pgh_created_at (datetime),
-      last_status_update (datetime|None), user (int|None)
+    Used by the timeline owner-index builder.
     """
     FindingEvent = apps.get_model("dojo", "FindingEvent")
 
@@ -103,7 +113,13 @@ def history_events_with_users(
             if ctx.get("metadata")
         }
 
-    for row in event_rows:
-        row["user"] = context_user_map.get(row.get("pgh_context_id"))
-
-    return event_rows
+    return [
+        HistoryEvent(
+            finding_id=row["pgh_obj_id"],
+            label=row["pgh_label"],
+            created_at=row["pgh_created_at"],
+            last_status_update=row["last_status_update"],
+            user_id=context_user_map.get(row["pgh_context_id"]),
+        )
+        for row in event_rows
+    ]
