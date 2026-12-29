@@ -120,7 +120,7 @@ def annotate_line_fingerprints(finding_ids: Iterable[int], source_root: str) -> 
     return tally.fingerprinted
 
 
-def _normalize_vuln_id(vuln_id: str) -> str:
+def normalize_rule_id(vuln_id: str) -> str:
     """
     Normalize a scanner rule identifier so that format changes between scanner
     versions (dots/hyphens/slashes vs underscores) do not prevent evolution matching.
@@ -146,7 +146,7 @@ def _match_key(finding: Finding, lhash: str) -> MatchKey:
     return (
         finding.test.engagement.product_id,
         finding.file_path or "",
-        _normalize_vuln_id(finding.vuln_id_from_tool or ""),
+        normalize_rule_id(finding.vuln_id_from_tool or ""),
         finding.test.test_type.name if finding.test and finding.test.test_type else "",
         lhash,
     )

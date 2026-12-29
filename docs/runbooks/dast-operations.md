@@ -139,7 +139,9 @@ When a run appears stuck, check in order:
 
 A long scan is not a stuck one. AIST waits for a terminal provider outcome or an
 explicit cancellation. Provider silence does not end a run; unreachable and
-stop-pending attempts retry with backoff from 15 seconds up to five minutes.
+stop-pending attempts retry with backoff from 15 seconds up to five minutes. A
+launch DAST refuses ends as **DAST refused the launch**; correct what the pipeline log
+names and launch again.
 The former execution, provider-stall and unreachable-grace timeout settings are
 no longer used.
 

@@ -10,6 +10,7 @@ the other.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
@@ -198,17 +199,33 @@ def _answered_key(pipeline_id: str) -> str:
     return f"aist:dast-queue:answered:{pipeline_id}"
 
 
-def mark_command_queued(pipeline_id: str, command: QueueCommand) -> None:
+def names_one_question(pipeline_id: str, *, actor: str, request_id: str, question: dict[str, Any]) -> bool:
     """
-    Say this command is on its way, without overwriting an answer it already has.
+    Whether this ``request_id`` still stands for ``question``: false once it was used for another one, whose
+    answer would otherwise be collected as this one's.
+    """
+    key = f"{_outcome_key(pipeline_id, actor, request_id)}:question"
+    digest = hashlib.sha256(json.dumps(question, sort_keys=True).encode()).hexdigest()
+    return cache_add(key, digest, timeout=COMMAND_OUTCOME_SECONDS) or cache_get(key) in {None, digest}
 
-    The same ``request_id`` may be sent twice -- a reloaded page, a retried click. The gateway
-    treats the repeat as the same decision, and so must the page: an answer already collected stays
-    collectable instead of reverting to "waiting" until the worker runs again.
+
+def mark_queued(pipeline_id: str, *, actor: str, request_id: str) -> None:
+    """
+    Say this request is on its way, without overwriting an answer it already has: a reloaded page or a
+    retried click may send the same ``request_id`` twice.
     """
     cache_add(
-        _outcome_key(pipeline_id, command.actor, command.request_id),
+        _outcome_key(pipeline_id, actor, request_id),
         asdict(CommandOutcome(state=CommandState.QUEUED)),
+        timeout=COMMAND_OUTCOME_SECONDS,
+    )
+
+
+def store_outcome(pipeline_id: str, *, actor: str, request_id: str, outcome: CommandOutcome) -> bool:
+    """Leave one answer where the page that asked for it can collect it; False when it could not be stored."""
+    return cache_set(
+        _outcome_key(pipeline_id, actor, request_id),
+        asdict(replace(outcome, answered_at=outcome.answered_at or timezone.now())),
         timeout=COMMAND_OUTCOME_SECONDS,
     )
 
@@ -217,10 +234,9 @@ def store_command_outcome(pipeline_id: str, command: QueueCommand, outcome: Comm
     """Date one command's answer and leave it where the page that sent it can collect it."""
     answered_at = timezone.now()
     cache_set(_answered_key(pipeline_id), answered_at, timeout=COMMAND_ANSWERED_SECONDS)
-    stored = cache_set(
-        _outcome_key(pipeline_id, command.actor, command.request_id),
-        asdict(replace(outcome, answered_at=answered_at)),
-        timeout=COMMAND_OUTCOME_SECONDS,
+    stored = store_outcome(
+        pipeline_id, actor=command.actor, request_id=command.request_id,
+        outcome=replace(outcome, answered_at=answered_at),
     )
     if not stored:
         # The command was sent and the gateway answered; only the answer was lost. The operator is

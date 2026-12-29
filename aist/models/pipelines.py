@@ -37,6 +37,7 @@ class DastExecutionOutcome(models.TextChoices):
     TERMINAL = "TERMINAL", "Provider terminal"
     CANCELLED_BEFORE_START = "CANCELLED_BEFORE_START", "Cancelled before provider start"
     UNREACHABLE = "UNREACHABLE", "Provider unreachable"
+    REFUSED = "REFUSED", "Refused by the provider"
 
 
 class AISTPipeline(models.Model):

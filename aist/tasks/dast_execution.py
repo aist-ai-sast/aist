@@ -140,6 +140,7 @@ def _prepare_dast_runtime(pipeline_id: str) -> _DastRuntimeSpec:
             if binding.requires_source_repository
             else None
         )
+        retest = PipelineLaunchData(pipeline.launch_data).retest
         integration = binding.target.integration
         config = integration.get_dast_config()
         token = (integration.secret or "").strip()
@@ -180,6 +181,7 @@ def _prepare_dast_runtime(pipeline_id: str) -> _DastRuntimeSpec:
                 "capability_revision": capability.capability_revision,
                 "trigger": trigger.to_wire() if trigger is not None else None,
                 "parameters": parameters.to_snapshot(),
+                "retest": retest.as_wire() if retest is not None else None,
             }),
             token=token,
             ca_bundle=config.ca_bundle,
@@ -237,6 +239,7 @@ def _persist_dast_execution_result(pipeline_id: str, result) -> None:
         DastConnectorOutcomeState.STOP_PENDING: DastExecutionOutcome.STOP_PENDING,
         DastConnectorOutcomeState.CANCELLED_BEFORE_START: DastExecutionOutcome.CANCELLED_BEFORE_START,
         DastConnectorOutcomeState.UNREACHABLE: DastExecutionOutcome.UNREACHABLE,
+        DastConnectorOutcomeState.REFUSED: DastExecutionOutcome.REFUSED,
     }
     with transaction.atomic():
         pipeline = lock_existing_pipeline(pipeline_id)
@@ -364,7 +367,7 @@ def _record_dast_terminal_outcome(pipeline_id: str, result, outcome: ClassifiedD
 
     A result that carries a report was handed to the findings tail by ``finalize_dast_report``, which finishes it.
     """
-    record_dast_pipeline_outcome(pipeline_id, outcome.code)
+    record_dast_pipeline_outcome(pipeline_id, outcome.code, refusal=outcome.refusal)
     terminal_result = result.terminal_result
     if terminal_result is not None and terminal_result.status.carries_report:
         return

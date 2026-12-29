@@ -37,6 +37,7 @@ from aist.services.pipeline_results import (
     finish_or_schedule_pipeline_results,
     record_imported_tests,
 )
+from aist.services.retest_answers import apply_retest_answers, environment_label
 from aist.utils.pipeline import set_pipeline_status
 from aist.utils.pipeline_imports import _import_sast_pipeline_package
 
@@ -244,6 +245,11 @@ def finalize_dast_report(
                 pipeline=pipeline, report=report, route=route, version=destination_version,
                 logger=logger, lead=lead, envelope=envelope,
             ))
+        if launch_data.retest is not None:
+            apply_retest_answers(
+                pipeline=pipeline, request=launch_data.retest, answers=report.retests, user=lead,
+                environment=environment_label(report.run_metadata.tier if report.run_metadata else None, version),
+            )
         finding_ids = [finding_id for section in sections for finding_id in section.finding_ids]
         record_imported_tests(pipeline, launch_data, Test.objects.filter(pk__in=[section.test_id for section in sections]))
         launch_data.merge({

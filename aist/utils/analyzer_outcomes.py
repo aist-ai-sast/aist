@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
 
 from aist.models import AISTAIResponse, AISTPipeline
 from aist.services.pipeline_lifecycle import LaunchDataEdit, lock_existing_pipeline
 from aist.utils.ai_response_artifact import apply_ai_response_artifact
+
+if TYPE_CHECKING:
+    from aist.launch_data import PipelineLaunchData
 
 log = logging.getLogger(__name__)
 
@@ -29,9 +33,41 @@ def _result_by_analyzer(import_results: list[Any] | None) -> dict[str, Any]:
     }
 
 
+def _reason_source(analyzer_name: str) -> str:
+    return f"analyzer:{analyzer_name}"
+
+
 def analyzer_degraded_reason(analyzer_name: str, code: str, message: str) -> dict[str, str]:
     """The degraded reason a pipeline records for one analyzer."""
-    return {"source": f"analyzer:{analyzer_name}", "code": code, "message": message}
+    return {"source": _reason_source(analyzer_name), "code": code, "message": message}
+
+
+def analyzer_failures(launch_data: PipelineLaunchData, analyzer_name: str) -> list[str]:
+    """
+    Why a run's report of one analyzer cannot be relied on; empty when it succeeded and its report was imported.
+
+    Reads the analyzer's own status too: one whose result is not required fails without a degraded reason.
+    """
+    reasons = [
+        str(reason.get("message") or reason.get("code") or "no reason given")
+        for reason in launch_data.analyzer_degraded_reasons
+        if reason.get("source") == _reason_source(analyzer_name)
+    ]
+    if reasons:
+        return reasons
+    statuses = [outcome.get("status") for outcome in launch_data.analyzer_outcomes if outcome.get("name") == analyzer_name]
+    if not statuses:
+        return ["the run recorded no outcome for it"]
+    return [f"it ended as {status or 'unknown'}" for status in statuses if status != "success"]
+
+
+def analyzer_gave_up_on(launch_data: PipelineLaunchData, analyzer_name: str, file_path: str) -> bool:
+    """Whether a finished analyzer says it did not analyse all of ``file_path``."""
+    return any(
+        PurePosixPath("/", given_up_on) == PurePosixPath("/", file_path)
+        for outcome in launch_data.analyzer_outcomes if outcome.get("name") == analyzer_name
+        for given_up_on in outcome.get("files_given_up_on") or []
+    )
 
 
 def _import_failure_reasons(import_results: list[Any] | None) -> list[dict[str, str]]:

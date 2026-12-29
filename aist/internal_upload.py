@@ -237,6 +237,11 @@ def import_scan_file_via_default_importer(
     return result.test, list(Finding.objects.filter(test=result.test))
 
 
+def analyzer_test_title(analyzer_name: str, scan_type: str) -> str:
+    """The title of the Test one analyzer's report is imported into."""
+    return f"{analyzer_name} {scan_type}"
+
+
 def upload_report_internal(
     analyzer_name: str,
     product: Product,
@@ -256,7 +261,7 @@ def upload_report_internal(
         engagement=engagement,
         scan_type=scan_type,
         report_path=report_path,
-        test_title=f"{analyzer_name} {scan_type}",
+        test_title=analyzer_test_title(analyzer_name, scan_type),
         repo_params=repo_params,
         minimum_severity=cfg.minimum_severity,
         lead=lead,

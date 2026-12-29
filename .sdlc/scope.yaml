@@ -115,6 +115,7 @@ rules:
       - .codex/skills/aist-intake-review/**
       - .codex/skills/aist-intake-diff-review/**
       - .codex/skills/aist-finding-triage/**
+      - .codex/skills/aist-finding-retest/**
       - .codex/skills/aist-init-script-generator/**
       - .codex/skills/aist-project-profile-analyzer/**
       - aist/ai_triage_system_prompt.md

@@ -15,6 +15,9 @@ from aist.models import WorkItemLink, WorkItemStatusCategory
 # A finding a reviewer dismissed: no ticket is owed for it.
 DISMISSED_FINDING = Q(false_p=True) | Q(out_of_scope=True) | Q(risk_accepted=True)
 
+# A finding nobody has settled: neither fixed, nor dismissed, nor a repeat of another one.
+OPEN_FINDING = Q(active=True, duplicate=False, is_mitigated=False) & ~DISMISSED_FINDING
+
 # The ticket that still has work left decides: a finding is Done only when
 # none of its tickets is open or in progress.
 STATE_PRECEDENCE = (

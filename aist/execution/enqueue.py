@@ -20,6 +20,7 @@ from aist.execution.observability import AuditContext, audit_event, record_queue
 from aist.execution.retry import DEFAULT_LAUNCH_RETRY_POLICY
 from aist.execution.sast import build_sast_coalesce_key, resolve_effective_sast_schedule
 from aist.integrations.dast_readiness import check_dast_launch_readiness
+from aist.launch_data import PipelineLaunchData
 from aist.models import (
     AISTApiToken,
     AISTLaunchConfigAction,
@@ -316,6 +317,7 @@ def enqueue_pipeline_launch(
                 ),
                 params_snapshot=params_snapshot,
                 capability_snapshot=capability_snapshot,
+                retest=PipelineLaunchData(initial_launch_data_snapshot).retest,
             )
         values: dict[str, object] = {
             "origin": principal.source.value,

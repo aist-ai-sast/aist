@@ -10,6 +10,7 @@ Each skill has full instructions in its `SKILL.md`. To invoke, read the file and
 | Command | File |
 |---|---|
 | `/aist-finding-triage` | `.codex/skills/aist-finding-triage/SKILL.md` |
+| `/aist-finding-retest` | `.codex/skills/aist-finding-retest/SKILL.md` |
 | `/context-extractor-mcp-audit` | `.codex/skills/context-extractor-mcp-audit/SKILL.md` |
 | `/aist-api-review` | `.codex/skills/aist-api-review/SKILL.md` |
 | `/aist-security-check` | `.codex/skills/aist-security-check/SKILL.md` |

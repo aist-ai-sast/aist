@@ -130,10 +130,11 @@ DEFAULT_RESPONSE_POLICY = GatewayResponsePolicy()
 
 class DastGatewayClient:
 
-    """V2-only client for onboarding validation and target-catalog synchronization."""
+    """Client for the DAST gateway's v2 API, used by workers."""
 
     PING_PATH: ClassVar[str] = "/integrations/v2/ping"
     TARGETS_PATH: ClassVar[str] = "/integrations/v2/targets"
+    RETEST_PREVIEW_PATH: ClassVar[str] = "/integrations/v2/retests/preview"
     TIMEOUT: ClassVar[tuple[float, float]] = (3.05, 10.0)
     MAX_RESPONSE_BYTES: ClassVar[int] = 2 * 1024 * 1024
     MAX_TARGETS: ClassVar[int] = 1000
@@ -368,13 +369,23 @@ class DastGatewayClient:
             raise
         observe_provider_call(operation="queue_command", duration_seconds=time.monotonic() - started)
         payload, headers = answer
-        # The gateway answers a refusal with a typed `code`; a receipt never carries one.
-        accepted = not isinstance(payload.get("code"), str) or not payload.get("code")
-        return DastQueueCommandResult(
-            accepted=accepted,
-            payload=payload,
-            revision=(headers.get("ETag") or "").strip('"'),
+        return self._answered(payload, revision=(headers.get("ETag") or "").strip('"'))
+
+    def retest_preview(
+        self, *, target_id: str, parameters: Mapping[str, Any], retest: Mapping[str, Any],
+    ) -> DastQueueCommandResult:
+        """What DAST would do with each finding of a re-test request, launching nothing."""
+        payload, _headers = self._request_json(
+            "POST", self.RETEST_PREVIEW_PATH, policy=GatewayResponsePolicy(capture_refusal=True),
+            json_body={"target_id": target_id, "parameters": dict(parameters), "retest": dict(retest)},
         )
+        return self._answered(payload)
+
+    @staticmethod
+    def _answered(payload: Mapping[str, Any], *, revision: str = "") -> DastQueueCommandResult:
+        """The gateway answers a refusal with a typed `code`; no other answer carries one."""
+        refused = isinstance(payload.get("code"), str) and bool(payload["code"])
+        return DastQueueCommandResult(accepted=not refused, payload=payload, revision=revision)
 
     def _queue_read(self, *, operation: str, path: str, etag: str) -> DastQueueDocument:
         started = time.monotonic()

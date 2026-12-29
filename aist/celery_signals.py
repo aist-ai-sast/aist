@@ -10,6 +10,7 @@ from dojo.models import Finding, Test
 from aist.models import (
     AISTProject,
     AISTProjectVersion,
+    AISTStatus,
     AISTTestMeta,
     DastTargetOnboardingCommand,
     ProcessedFinding,
@@ -17,8 +18,14 @@ from aist.models import (
     VersionType,
 )
 from aist.services.pipeline_actions import claim_status_actions
+from aist.services.pipeline_lifecycle import TERMINAL_PIPELINE_STATUSES
+from aist.services.retest_sources import retest_launch
 from aist.signals import finding_deduplicated, pipeline_status_changed
 from aist.tasks.actions import run_pipeline_action
+from aist.tasks.finding_retests import answer_retest
+
+# Entered once a pipeline's results are deduplicated, or when it ends without that.
+_RETEST_ANSWERED_AT = {AISTStatus.FINDING_POSTPROCESSING, *TERMINAL_PIPELINE_STATUSES}
 
 
 @receiver(post_delete, sender=DastTargetOnboardingCommand)
@@ -173,3 +180,10 @@ def on_pipeline_status_changed(sender, pipeline_id=None, old_status=None, new_st
         return
     for key in claim_status_actions(pipeline_id, new_status):
         run_pipeline_action.delay(pipeline_id, key)
+
+
+@receiver(pipeline_status_changed)
+def answer_retest_on_status_change(sender, pipeline_id=None, new_status=None, **kwargs):
+    """Have a re-test answer for its findings as soon as it can: when its results are compared, or when it ends."""
+    if pipeline_id and new_status in _RETEST_ANSWERED_AT and retest_launch(pipeline_id):
+        answer_retest.delay(pipeline_id)

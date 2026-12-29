@@ -1,5 +1,5 @@
 """
-Tests for aist.api.finding_history - the narrow FindingEvent query layer.
+Tests for aist.services.finding_history - the narrow FindingEvent query layer.
 
 All tests require PostgreSQL (the dojo_findingevent triggers are DB-level).
 Tests are skipped automatically when the FindingEvent model is missing, which
@@ -28,12 +28,12 @@ from dojo.models import (
 )
 from rest_framework.test import APIClient
 
-from aist.api.finding_history import history_events_with_users, severity_changed_events
 from aist.models import (
     AISTProject,
     AISTProjectVersion,
     VersionType,
 )
+from aist.services.finding_history import history_events_with_users, severity_changed_events
 
 
 def _try_get_finding_event_model():

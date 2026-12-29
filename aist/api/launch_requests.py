@@ -72,6 +72,7 @@ def enqueue_requested_launch(
     arguments: PipelineArguments,
     launch_config: AISTProjectLaunchConfig | None = None,
     schedule: LaunchSchedule | None = None,
+    initial_launch_data: dict | None = None,
 ) -> PipelineLaunchRequest:
     """
     Queue a launch on behalf of the request's user or API token, keyed by its ``Idempotency-Key``.
@@ -90,6 +91,7 @@ def enqueue_requested_launch(
             launch_config=launch_config,
             schedule=schedule,
             client_request_key=launch_request_headers(request).get("client_request_key"),
+            initial_launch_data=initial_launch_data,
         ).request
     except LaunchIdempotencyConflictError as exc:
         raise LaunchConflict({"detail": str(exc)}) from exc

@@ -36,6 +36,8 @@ from aist.models import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from aist.retest_contracts import RetestRequest
+
 
 DAST_CAPABILITY_REVISION_MISMATCH = "CAPABILITY_REVISION_MISMATCH"
 _ERR_EXECUTION_TYPE = "DAST launch adapter received a different execution type."
@@ -56,12 +58,15 @@ def build_dast_coalesce_key(
     trigger_project_version_id: int | None,
     params_snapshot: Mapping[str, object],
     capability_snapshot: Mapping[str, object],
+    retest: RetestRequest | None = None,
 ) -> str:
     """
     Build the trusted identity for equivalent launches of one DAST binding.
 
     ``trigger_project_version_id`` is None for a target that declares no repository trigger;
     it stays part of the identity so a sourceless launch never collides with a source-based one.
+    ``retest`` keeps re-tests of different findings apart: without it the later one would supersede
+    the one still waiting.
     """
     return canonical_coalesce_key(
         execution_type=PipelineExecutionKind.DAST,
@@ -70,6 +75,7 @@ def build_dast_coalesce_key(
             "binding_id": binding_id,
             "integration_id": integration_id,
             "trigger_project_version_id": trigger_project_version_id,
+            **({"retest": retest.to_snapshot()} if retest else {}),
         },
         params_snapshot=params_snapshot,
         capability_snapshot=capability_snapshot,

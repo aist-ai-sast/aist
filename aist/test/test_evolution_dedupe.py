@@ -24,8 +24,8 @@ from django.test import SimpleTestCase
 from aist.dedupe.evolution import (
     AIST_EVOLUTION_TAG,
     AIST_LHASH_META_NAME,
-    _normalize_vuln_id,
     annotate_line_fingerprints,
+    normalize_rule_id,
     run_evolution_dedup,
 )
 
@@ -75,20 +75,20 @@ class _Finding:
 
 
 # ---------------------------------------------------------------------------
-# _normalize_vuln_id
+# normalize_rule_id
 # ---------------------------------------------------------------------------
 
 class NormalizeVulnIdTests(SimpleTestCase):
 
     def test_dots_replaced(self):
         self.assertEqual(
-            _normalize_vuln_id("javascript.browser.security.xss"),
+            normalize_rule_id("javascript.browser.security.xss"),
             "javascript_browser_security_xss",
         )
 
     def test_hyphens_replaced(self):
         self.assertEqual(
-            _normalize_vuln_id("insufficient-postmessage-origin-validation"),
+            normalize_rule_id("insufficient-postmessage-origin-validation"),
             "insufficient_postmessage_origin_validation",
         )
 
@@ -96,18 +96,18 @@ class NormalizeVulnIdTests(SimpleTestCase):
         # Real Semgrep rule that changed format between versions
         old = "javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation"
         new = "javascript_browser_security_insufficient_postmessage_origin_validation_insufficient_postmessage_origin_validation"
-        self.assertEqual(_normalize_vuln_id(old), _normalize_vuln_id(new))
+        self.assertEqual(normalize_rule_id(old), normalize_rule_id(new))
 
     def test_empty_string(self):
-        self.assertEqual(_normalize_vuln_id(""), "")
+        self.assertEqual(normalize_rule_id(""), "")
 
     def test_already_normalized(self):
         s = "python_sqli_injection"
-        self.assertEqual(_normalize_vuln_id(s), s)
+        self.assertEqual(normalize_rule_id(s), s)
 
     def test_slash_rule_id_matches_underscored_format(self):
         """Snyk Code switched from "python/XSS" to "python_xss"; both must normalize equally."""
-        self.assertEqual(_normalize_vuln_id("python/XSS"), _normalize_vuln_id("python_xss"))
+        self.assertEqual(normalize_rule_id("python/XSS"), normalize_rule_id("python_xss"))
 
 
 # ---------------------------------------------------------------------------

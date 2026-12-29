@@ -9,7 +9,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from aist.api.calendar_domain import SeverityBucket
-from aist.api.finding_history import severity_changed_events
+from aist.services.finding_history import severity_changed_events
 
 if TYPE_CHECKING:
     from datetime import date as date_type

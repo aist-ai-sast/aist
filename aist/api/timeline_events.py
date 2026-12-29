@@ -15,9 +15,9 @@ from rest_framework.response import Response
 
 from aist.api.common import CommaSeparatedListField, TimezoneNameField
 from aist.api.finding_event_stream import FindingEventStream
-from aist.api.finding_history import history_events_with_users
 from aist.api.schema import AISTApiTag
 from aist.authz import Action, AISTAPIView, ResourcePolicy, queryset_for_action
+from aist.services.finding_history import history_events_with_users
 
 if TYPE_CHECKING:
     from datetime import datetime

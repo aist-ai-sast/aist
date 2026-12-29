@@ -45,29 +45,28 @@ TRIGGER_BRANCH = "release/2026-07"
 LOGGER = logging.getLogger(__name__)
 
 
-# Real values from run 80c744a2be37d91c07a7a8ef97c520be.
 RUN_COVERAGE = {
     "unit": "endpoint",
-    "discovered": 784,
-    "reachable": 176,
+    "discovered": 600,
+    "reachable": 150,
     "analysed": 38,
     "planned": 10,
-    "analysed_names": ["analytics3-test-hdw-mx", "cloud-prod-hdw-mx"],
-    "beyond_plan_names": ["cloud-prod-hdw-mx"],
+    "analysed_names": ["reports-qa", "orders-api"],
+    "beyond_plan_names": ["orders-api"],
 }
 RUN_TOKEN_USAGE = {
-    "total": {"input": 16, "output": 2081, "thinking": 534, "cache_creation": 45877, "cache_read": 799618, "calls": 8},
+    "total": {"input": 16, "output": 2000, "thinking": 500, "cache_creation": 40000, "cache_read": 800000, "calls": 8},
     "by_phase": {
-        "2": {"input": 16, "output": 2081, "thinking": 534, "cache_creation": 45877, "cache_read": 799618, "calls": 8},
+        "2": {"input": 16, "output": 2000, "thinking": 500, "cache_creation": 40000, "cache_read": 800000, "calls": 8},
     },
     "by_agent_type": {
         "dast-verify": {
             "agents": 5,
             "input": 16,
-            "output": 2081,
-            "thinking": 534,
-            "cache_creation": 45877,
-            "cache_read": 799618,
+            "output": 2000,
+            "thinking": 500,
+            "cache_creation": 40000,
+            "cache_read": 800000,
             "calls": 8,
         },
     },
@@ -145,7 +144,10 @@ def _validated_report(
     )
 
 
-class DastFinalizationTests(TestCase):
+class DastFinalizationCase(TestCase):
+
+    """One bound DAST target, a finished autonomous run and an operator upload to finalize."""
+
     def setUp(self):
         dispatch = patch("dojo.importers.default_importer.dojo_dispatch_task")
         dispatch.start()
@@ -243,6 +245,8 @@ class DastFinalizationTests(TestCase):
             status=AISTStatus.ADMITTED,
         )
 
+
+class DastFinalizationTests(DastFinalizationCase):
     def test_remote_and_manual_use_identical_import_and_post_commit_handoff(self):
         report = _validated_report(correlation_id=self.remote.id)
 
@@ -454,9 +458,9 @@ class DastFinalizationTests(TestCase):
         self.assertEqual(row.run_id, "run-123")
         self.assertEqual(row.stand_id, "qa-1")
         self.assertEqual(row.tier, "external")
-        self.assertEqual((row.discovered, row.reachable, row.analysed, row.planned), (784, 176, 38, 10))
-        self.assertEqual(row.beyond_plan_names, ["cloud-prod-hdw-mx"])
-        self.assertEqual(row.output_tokens, 2081)
+        self.assertEqual((row.discovered, row.reachable, row.analysed, row.planned), (600, 150, 38, 10))
+        self.assertEqual(row.beyond_plan_names, ["orders-api"])
+        self.assertEqual(row.output_tokens, 2000)
         self.assertEqual(row.model_calls, 8)
         self.assertTrue(row.token_accounting_consistent)
         # An engine that predates the per-job breakdown leaves it absent, not empty.
@@ -578,7 +582,7 @@ class DastFinalizationTests(TestCase):
                 self.assertIsNone(row.token_by_job)
                 self.assertEqual(len(result.finding_ids), 1)
                 self.assertTrue(Finding.objects.filter(pk__in=result.finding_ids).exists())
-                self.assertEqual(row.output_tokens, 2081)
+                self.assertEqual(row.output_tokens, 2000)
                 self.assertEqual(row.model_calls, 8)
                 self.assertEqual([bucket["key"] for bucket in row.token_by_phase], ["2"])
                 self.assertEqual([bucket["key"] for bucket in row.token_by_agent_type], ["dast-verify"])

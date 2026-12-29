@@ -125,8 +125,11 @@ token and starts, observes, and can cancel the provider run. AIST retains
 cancellation intent, pipeline state, and the final import decision throughout.
 
 A DAST scan has no default duration limit in AIST. Provider silence is telemetry,
-not a reason to terminate a run. Transport failures are retried until the provider
-reports a terminal outcome or an operator cancels the scan. SAST and DAST share
+not a reason to terminate a run. Transport failures, a busy provider and its internal
+errors are retried until the provider reports a terminal outcome or an operator
+cancels the scan. A launch the provider refuses for good, such as an invalid request,
+ends at once: the pipeline log gives the provider's reason, and so does the comment
+on each finding of a refused re-test. SAST and DAST share
 the configurable [execution task limit](../runbooks/deployment-and-recovery.md#execution-task-limits),
 which defaults to unlimited; other background tasks retain their own limits.
 See [DAST operations](../runbooks/dast-operations.md#what-ends-a-run) for recovery.
@@ -582,6 +585,26 @@ to cost the smallest thing it can.
 | A row this build cannot read | That row. It still counts in the run's totals, and the block names the rows it is not listing |
 | More rows than one page holds | The rows past the limit; the run's own total still reports everything it owes |
 | A page envelope with no usable revision | The whole page, because the revision is what a command is decided against |
+
+## Re-testing findings
+
+AIST can start a DAST run that checks known findings instead of searching for new
+ones; [Finding re-test](../product/finding-retest.md) describes what a person
+sees. The start command then carries, for each finding, the identifier DAST
+published it under, the address to check, the requester's note, and the
+finding's own text. DAST resolves the finding in its history by that identifier
+and falls back to the text.
+
+The report of such a run answers in a `retests` list beside `findings`: an
+answer has the finding's identifier, address, status, explanation, and whether
+production is still unchecked. AIST refuses a report whose answers cannot be
+read. It applies the answers in the transaction that finalizes the import, so an
+answer is recorded once. DAST knows nothing about AIST's statuses, tags, or
+comments.
+
+A preview is asked by a worker, since the web process does not reach the
+gateway. Its result is collected under the request's identifier, as for the
+[work queue](#what-an-operator-may-send).
 
 ## Manual result import
 

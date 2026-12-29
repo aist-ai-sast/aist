@@ -19,7 +19,7 @@ the concrete Compose services, see [runtime deployment](runtime-deployment.md).
 | Celery workers | Delayed operations, retries, orchestration, and persistence of outcomes | Browser/API request handling |
 | SAST runtime | Workspace preparation, build, analyzer fan-out, and report production | Tenant admission or finding review |
 | Provider connector | One standalone provider execution, such as DAST | SAST analyzer fan-out |
-| Local AI bridge | Local AI CLI sessions run inside the bridge container, requested through a Unix socket; their skills write results through the platform's Django shell | Tenant authorization or pipeline status |
+| Local AI bridge | Local AI CLI sessions run inside the bridge container, requested through a Unix socket; their skills write results through the platform's Django shell, or as an answer file a worker reads for a finding re-test | Tenant authorization or pipeline status |
 
 ## Request and state path
 
@@ -57,7 +57,8 @@ The dashed arrows leave ordinary application processing:
 The execution package runs inside the worker rather than as a long-lived
 service. Its operation containers do not decide who may access a project. They
 receive a pipeline identity that has already passed admission, and their results
-become product state only through the platform import, the AI callback, or the
+become product state only through the platform import, the AI callback, the
+answer file of a finding re-test, which the worker validates, or the
 platform's Django shell, which the skills of the local AI bridge reach through
 the Docker socket and which applies no API authorization.
 

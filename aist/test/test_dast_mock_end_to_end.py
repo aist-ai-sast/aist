@@ -390,6 +390,27 @@ class _DastContractGatewayFixture(AISTApiBase):
 
 
 class DastMockEndToEndTests(_DastContractGatewayFixture):
+    def test_a_re_test_asks_dast_about_the_chosen_findings_and_an_ordinary_launch_about_none(self):
+        scan = self._enqueue(self.bindings["admin-api"], "Scan")
+        self.assertEqual(self._plan_and_publish(scan).status, LaunchPlanningStatus.READY)
+        self.assertIsNone(dast_execution._prepare_dast_runtime(scan.pipeline_id).command.retest)
+        with self._runtime_patches(), self.captureOnCommitCallbacks(execute=False):
+            dast_execution._execute_dast_pipeline(scan.pipeline_id)
+        finish_pipeline(scan.pipeline_id)
+        finding = AISTPipeline.objects.get(pk=scan.pipeline_id).tests.first().finding_set.get()
+
+        asked = self.client.post(
+            reverse("aist_admin_api:pipeline_retests", args=[scan.pipeline_id]),
+            {"findings": [{"finding": finding.pk, "note": "Fixed in 2.4"}]}, format="json")
+        self.assertEqual(asked.status_code, 202, asked.content)
+        retest = PipelineLaunchRequest.objects.get(pk=asked.json()["id"])
+        self.assertEqual(self._plan_and_publish(retest).status, LaunchPlanningStatus.READY)
+
+        [subject] = dast_execution._prepare_dast_runtime(retest.pipeline_id).command.to_wire()["retest"]["findings"]
+        self.assertEqual(
+            (subject["finding_id"], subject["address"], subject["source_run"], subject["note"]),
+            ("dast-bola-1", "https://admin.example.test", "run-admin-api", "Fixed in 2.4"))
+
     def test_onboarding_capacity_clean_findings_and_cancel_follow_one_generic_execution_path(self):
         clean_request = self._enqueue(self.bindings["payments-api"], "Clean target")
         finding_request = self._enqueue(self.bindings["admin-api"], "Finding target")

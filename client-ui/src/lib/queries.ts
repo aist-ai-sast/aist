@@ -129,7 +129,7 @@ type PipelineApi = {
   run_task_id: string | null;
   external_run_id: string | null;
   external_log_cursor: number;
-  external_execution_outcome: "" | "RUNNING" | "STOP_PENDING" | "TERMINAL" | "CANCELLED_BEFORE_START" | "UNREACHABLE";
+  external_execution_outcome: "" | "RUNNING" | "STOP_PENDING" | "TERMINAL" | "CANCELLED_BEFORE_START" | "UNREACHABLE" | "REFUSED";
   dast_outcome_code: import("./dastNarrative").DastOutcomeCode | null;
   external_execution_deadline: string | null;
   external_cancel_requested_at: string | null;

@@ -1,15 +1,7 @@
 """
-Narrow, index-friendly queries against dojo_findingevent (pghistory snapshot table).
+Queries against dojo_findingevent, the pghistory table of full-row Finding snapshots.
 
-Replaces the heavy DojoEvents CTE/UNION for Finding-specific history lookups.
-The table stores full-row snapshots; to detect field changes we compare consecutive
-snapshots with a correlated subquery on (pgh_obj_id, pgh_id).
-
-Key indices relied upon:
-  - PRIMARY KEY on pgh_id
-  - FK index on pgh_obj_id (created by Django for ForeignKey)
-  - AIST migration 0017 adds (pgh_obj_id, pgh_id DESC) composite index for the
-    correlated subquery used in severity_changed_events().
+A field change is found by comparing consecutive snapshots of one finding.
 """
 from __future__ import annotations
 
@@ -20,6 +12,7 @@ from django.db.models import F, OuterRef, Q, Subquery
 from pghistory.models import Context
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
 
     from django.db.models import QuerySet
@@ -58,6 +51,19 @@ def severity_changed_events(finding_ids: QuerySet, start: datetime, end: datetim
         .exclude(Q(prev_severity__isnull=True) | Q(prev_severity=F("severity")))
         .order_by("-pgh_created_at", "-pgh_id")
     )
+
+
+def repeats_reported_by(test_ids: Collection[int], *, since: datetime) -> list:
+    """
+    The latest snapshot of each finding of ``test_ids`` that deduplication marked a repeat of another one.
+
+    Such a finding is deleted soon after; its history stays. No index covers this filter; call it once per run.
+    """
+    FindingEvent = apps.get_model("dojo", "FindingEvent")
+    events = FindingEvent.objects.filter(
+        pgh_created_at__gte=since, test_id__in=test_ids, duplicate=True, duplicate_finding_id__isnull=False,
+    ).order_by("pgh_id")
+    return list({event.pgh_obj_id: event for event in events}.values())
 
 
 def history_events_with_users(

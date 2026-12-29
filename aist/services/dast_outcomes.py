@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import ClassVar
 
 from django.db import transaction
 
@@ -23,6 +24,8 @@ from pipeline.dast.contracts import (  # type: ignore[import-not-found]  # noqa:
 class ClassifiedDastOutcome:
     code: DastPipelineOutcomeCode
     degraded: bool
+    #: What the provider said when it refused the launch; blank for every other outcome.
+    refusal: str = ""
 
 
 _PROVIDER_REASON_CODES = {
@@ -43,7 +46,8 @@ _DEGRADED_STATUS_CODES = {
 
 def classify_dast_execution_result(result) -> ClassifiedDastOutcome | None:
     """
-    Map a typed connector result without exposing provider-controlled reason text.
+    Map a typed connector result to a public outcome code; only a refused launch also carries the provider's own
+    text, in ``refusal``.
 
     Returns None while the provider run is not settled, which the caller retries.
     """
@@ -53,6 +57,12 @@ def classify_dast_execution_result(result) -> ClassifiedDastOutcome | None:
         return None
     if state is DastConnectorOutcomeState.CANCELLED_BEFORE_START:
         return ClassifiedDastOutcome(code=DastPipelineOutcomeCode.CANCELLED, degraded=True)
+    if state is DastConnectorOutcomeState.REFUSED:
+        return ClassifiedDastOutcome(
+            code=_PROVIDER_REASON_CODES.get(provider_reason, DastPipelineOutcomeCode.REQUEST_REFUSED),
+            degraded=True,
+            refusal=result.outcome.refusal,
+        )
 
     terminal_result = result.terminal_result
     if state is not DastConnectorOutcomeState.TERMINAL or terminal_result is None:
@@ -83,7 +93,7 @@ def classify_terminal_run(
     return ClassifiedDastOutcome(code=DastPipelineOutcomeCode.INVALID_RESULT, degraded=True)
 
 
-def record_dast_pipeline_outcome(pipeline_id: str, code: DastPipelineOutcomeCode) -> None:
+def record_dast_pipeline_outcome(pipeline_id: str, code: DastPipelineOutcomeCode, *, refusal: str = "") -> None:
     """Persist one normalized outcome on exactly one standalone DAST pipeline."""
     code = DastPipelineOutcomeCode(code)
     with transaction.atomic():
@@ -92,22 +102,41 @@ def record_dast_pipeline_outcome(pipeline_id: str, code: DastPipelineOutcomeCode
             msg = "DAST outcomes can be recorded only on standalone DAST pipelines."
             raise ValueError(msg)
         with LaunchDataEdit(pipeline) as launch_data:
-            launch_data.merge({
-                "dast_outcome": {
-                    "version": "1",
-                    "code": code.value,
-                },
-            })
+            launch_data.merge({"dast_outcome": RecordedDastOutcome(code, refusal).as_dict()})
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedDastOutcome:
+
+    """The outcome a DAST pipeline ended with, as its launch data stores it."""
+
+    VERSION: ClassVar[str] = "1"
+
+    code: DastPipelineOutcomeCode
+    #: What the provider said when it refused the launch; blank for every other outcome.
+    refusal: str = ""
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "version": self.VERSION, "code": self.code.value, **({"refusal": self.refusal} if self.refusal else {}),
+        }
+
+    @classmethod
+    def of(cls, pipeline: AISTPipeline) -> RecordedDastOutcome | None:
+        """The pipeline's recorded outcome; None when it has none, or one this version does not read."""
+        stored = (pipeline.launch_data or {}).get("dast_outcome")
+        if pipeline.execution_type != PipelineExecutionType.DAST or not isinstance(stored, dict):
+            return None
+        match stored:
+            case {"version": cls.VERSION, "code": str(code), **rest} if (
+                code in DastPipelineOutcomeCode and set(rest) <= {"refusal"}
+            ):
+                return cls(DastPipelineOutcomeCode(code), rest.get("refusal", ""))
+            case _:
+                return None
 
 
 def public_dast_outcome_code(pipeline: AISTPipeline) -> str | None:
     """Return a validated public code from persisted pipeline data."""
-    if pipeline.execution_type != PipelineExecutionType.DAST:
-        return None
-    marker = (pipeline.launch_data or {}).get("dast_outcome")
-    if not isinstance(marker, dict) or set(marker) != {"version", "code"} or marker.get("version") != "1":
-        return None
-    try:
-        return DastPipelineOutcomeCode(marker.get("code")).value
-    except (TypeError, ValueError):
-        return None
+    outcome = RecordedDastOutcome.of(pipeline)
+    return outcome.code.value if outcome else None

@@ -42,9 +42,13 @@ bulk action requires a reason. A close action also requires one of the supported
 close reasons. AIST locks the selected findings while it applies a bulk action;
 it reports a conflict instead of applying overlapping changes.
 
+Notes are shown as Markdown; HTML in a note is shown as text.
+
 ## Relationship to later scans
 
 The review decision belongs to the historical finding. When a later import
 matches that finding through deduplication, AIST updates the existing record;
-an unmatched re-detection becomes a new active finding for review. The
+an unmatched re-detection becomes a new active finding for review. To learn
+whether known findings were fixed, a platform administrator can start a
+[re-test](finding-retest.md). The
 [Pipeline execution](pipeline-execution.md) page describes the import path.

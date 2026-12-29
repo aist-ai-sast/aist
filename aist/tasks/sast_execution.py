@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from django.db import transaction
@@ -22,9 +23,11 @@ from aist.models import (
 )
 from aist.pipeline_args import PipelineArguments
 from aist.profile import ProjectProfile
+from aist.services.agent_retests import AgentRetest
 from aist.services.pipeline_actions import record_action_run
 from aist.services.pipeline_lifecycle import lock_existing_pipeline
 from aist.services.pipeline_results import attach_findings_and_finish, record_imported_tests
+from aist.services.sast_retests import ask_agent
 from aist.utils.agent_runtime import build_agent_runtime_env
 from aist.utils.analyzer_outcomes import consume_analyzer_outcomes
 from aist.utils.bridge_client_factory import build_bridge_client_from_settings
@@ -63,6 +66,7 @@ def run_sast_execution(pipeline_id: str) -> None:
         logger=install_pipeline_logging(pipeline_id, log_level),
         launch_config_id=request.launch_config_id,
         requester=request.requester,
+        retest=request if PipelineLaunchData(request.get_initial_launch_data_snapshot()).retest else None,
     )
     try:
         _execute_sast_pipeline(run, params)
@@ -84,6 +88,8 @@ class _SastRun:
     logger: object
     launch_config_id: int | None
     requester: object
+    #: The launch request when this run re-tests known findings; None for a scan.
+    retest: PipelineLaunchRequest | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +114,14 @@ def _execute_sast_pipeline(run: _SastRun, params: dict) -> None:
     runtime = _prepare_sast_runtime(run, pipeline, arguments)
     ld = _run_sast(run, arguments.sast, runtime)
     ld = _persist_sast_launch_data(run, arguments.sast, ld)
+    if run.retest is not None:
+        ask_agent(run.retest, AgentRetest(
+            pipeline_id=run.pipeline_id,
+            source_root=ld.project_path or runtime.project_build_path,
+            output_dir=Path(ld.output_dir or runtime.output_dir),
+            bridge=runtime.bridge_client,
+            logger=run.logger,
+        ))
     _import_sast_results(run, arguments.sast, ld, runtime)
 
 
@@ -138,14 +152,13 @@ def _prepare_sast_runtime(run: _SastRun, pipeline: AISTPipeline, arguments: Pipe
     project_build_path, output_dir = arguments.prepare_execution(run.pipeline_id)
     # Claude credentials, when configured for the project's organization, reach the agent bridge as a
     # generic auth_env; the bridge client factory stays integration-agnostic.
-    claude_auth = claude_subprocess_env(pipeline.project)
     return _SastRuntime(
         project_build_path=str(project_build_path),
         output_dir=str(output_dir),
         # Per-pipeline config for agent-bridge analyzers; the bridge reads it from a sidecar file, not from the
         # builder container's environment.
         agent_runtime_env=build_agent_runtime_env(pipeline),
-        bridge_client=build_bridge_client_from_settings(auth_env=claude_auth),
+        bridge_client=build_bridge_client_from_settings(auth_env=claude_subprocess_env(pipeline.project)),
         vpn=resolve_source_vpn(pipeline.project),
         build_env=build_environment(pipeline.project),
     )
@@ -188,7 +201,8 @@ def _run_sast(run: _SastRun, sast, runtime: _SastRuntime) -> PipelineLaunchData:
                         additional_env=sast.runtime_env,
                         secret_env=runtime.build_env.secret_values(),
                         network=f"container:{vpn_container}" if vpn_container else None,
-                        bridge_client=runtime.bridge_client,
+                        # A re-test prepares the sources but does not repeat an agent's search.
+                        bridge_client=None if run.retest else runtime.bridge_client,
                         agent_bridge_runtime_env=runtime.agent_runtime_env,
                     ),
                 ),

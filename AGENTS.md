@@ -198,6 +198,7 @@ To invoke a skill, read its SKILL.md and follow the instructions exactly.
 | Command | Description | File |
 |---|---|---|
 | `/aist-finding-triage` | Classify findings TP/FP, produce AISTAIFindingResponse | `.codex/skills/aist-finding-triage/SKILL.md` |
+| `/aist-finding-retest` | Answer whether known findings are still present after a fix | `.codex/skills/aist-finding-retest/SKILL.md` |
 | `/context-extractor-mcp-audit` | Replay findings through MCP, produce isolated tests | `.codex/skills/context-extractor-mcp-audit/SKILL.md` |
 | `/aist-api-review` | Deep review of REST endpoints for org isolation and patterns | `.codex/skills/aist-api-review/SKILL.md` |
 | `/aist-security-check` | Deep audit of changed files for security violations | `.codex/skills/aist-security-check/SKILL.md` |

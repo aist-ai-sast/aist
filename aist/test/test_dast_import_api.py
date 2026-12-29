@@ -501,15 +501,14 @@ class DastImportPreviewRunMetadataTests(PipelineImportAPITests):
 
     """The operator sees what the run covered before committing the import."""
 
-    # Real values from run 80c744a2be37d91c07a7a8ef97c520be.
     COVERAGE = {
         "unit": "endpoint",
         "discovered": 784,
         "reachable": 176,
         "analysed": 38,
         "planned": 10,
-        "analysed_names": ["analytics3-test-hdw-mx", "cloud-prod-hdw-mx"],
-        "beyond_plan_names": ["cloud-prod-hdw-mx"],
+        "analysed_names": ["reports-qa", "orders-api"],
+        "beyond_plan_names": ["orders-api"],
     }
     TOKEN_USAGE = {
         "total": {

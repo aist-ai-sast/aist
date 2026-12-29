@@ -22,7 +22,7 @@ from aist.models import (
     PipelineLaunchRequest,
     PipelineLaunchRequestState,
 )
-from aist.services.dast_outcomes import DastRunState, public_dast_outcome_code
+from aist.services.dast_outcomes import DastRunState, RecordedDastOutcome, public_dast_outcome_code
 from aist.tasks import dast_execution
 from aist.tasks.pipeline import stop_pipeline_execution
 from aist.test import dast_fixtures
@@ -162,6 +162,24 @@ class DastExecutionLivenessTests(_DastPipelineFixture):
         self.pipeline.refresh_from_db()
         self.lease.refresh_from_db()
         self.assertEqual(public_dast_outcome_code(self.pipeline), "RUNTIME_FAILED")
+        self.assertIsNotNone(self.lease.released_at)
+
+    def test_a_refused_launch_ends_with_its_reason_and_frees_the_slot(self):
+        refused = dast_fixtures.connector_result(
+            correlation_id=self.pipeline.id, state=dast_execution.DastConnectorOutcomeState.REFUSED, run_id=None,
+            reason_code="INVALID_REQUEST", refusal="name the address to re-test it at",
+        )
+        dast_execution._persist_dast_execution_result(self.pipeline.id, refused)
+        with patch.object(dast_execution, "_execute_dast_pipeline", return_value=refused):
+            dast_execution.run_dast_execution(
+                dast_fixtures.FakeRetryingTask(), self.pipeline.id, operation=ProviderOperation.EXECUTE)
+
+        self.pipeline.refresh_from_db()
+        self.lease.refresh_from_db()
+        self.assertEqual(self.pipeline.status, AISTStatus.FINISHED_WITH_WARNINGS)
+        self.assertEqual(public_dast_outcome_code(self.pipeline), "REQUEST_REFUSED")
+        self.assertEqual(RecordedDastOutcome.of(self.pipeline).refusal, "name the address to re-test it at")
+        self.assertFalse(DastPipelineLaunchAdapter.should_recover(self.pipeline))
         self.assertIsNotNone(self.lease.released_at)
 
 

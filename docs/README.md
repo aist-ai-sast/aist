@@ -22,6 +22,7 @@ external system. Runbooks contain commands, diagnostics, and recovery.
 - [Pipeline execution](product/pipeline-execution.md)
 - [Scheduled pipeline launches](product/scheduled-pipeline-launches.md)
 - [Finding review](product/finding-review.md)
+- [Finding re-test](product/finding-retest.md)
 - [AI triage](product/ai-triage.md)
 - [Work-item links](product/work-item-links.md)
 - [Pipeline actions](product/pipeline-actions.md)

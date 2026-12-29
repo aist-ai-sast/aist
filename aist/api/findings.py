@@ -38,6 +38,7 @@ from aist.findings_bulk_lock import (
     release_bulk_locks,
 )
 from aist.models import AISTAIFindingResponse, AISTPipeline, VersionType
+from aist.services.finding_reopen import reopen_finding
 from aist.utils.ai_response import ai_answered_finding_ids
 from aist.work_items.finding_state import (
     LINKED_AT_FIELD,
@@ -508,7 +509,10 @@ class AISTFindingDetailAPI(AISTAPIView):
         finding = self.resolve(id=finding_id)
         serializer = AISTFindingUpdateSerializer(finding, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        with transaction.atomic():
+            if serializer.validated_data.get("active") and not finding.active:
+                reopen_finding(finding, user=request.user)
+            serializer.save()
         return Response(AISTFindingListItemSerializer(finding, context={"request": request}).data)
 
 
@@ -1020,15 +1024,7 @@ def _apply_bulk_status_update(
 
 
 def _bulk_reopen_finding(*, finding, user, note_entry: str) -> None:
-    finding.active = True
-    finding.is_mitigated = False
-    finding.false_p = False
-    finding.out_of_scope = False
-    finding.duplicate = False
-    finding.under_review = False
-    finding.last_reviewed = timezone.now()
-    finding.last_reviewed_by = user
-    finding.save()
+    reopen_finding(finding, user=user)
     _add_bulk_note(finding=finding, user=user, note_entry=note_entry)
 
 

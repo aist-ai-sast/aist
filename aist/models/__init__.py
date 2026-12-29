@@ -82,6 +82,7 @@ from aist.models.projects import (
     ProjectIntegrationOverride,
     VersionType,
 )
+from aist.models.retests import FindingRetest, RetestOutcome
 from aist.models.scm import (
     PullRequest,
     RepositoryInfo,
@@ -142,6 +143,7 @@ __all__ = [
     "DastTargetOnboarding",
     "DastTargetOnboardingCommand",
     "DastTestBinding",
+    "FindingRetest",
     "GoogleAccessRequest",
     "GoogleAccountPolicy",
     "GoogleRequestStatus",
@@ -170,6 +172,7 @@ __all__ = [
     "ProjectIntegrationOverride",
     "PullRequest",
     "RepositoryInfo",
+    "RetestOutcome",
     "ScmGerritBinding",
     "ScmGiteaBinding",
     "ScmGithubBinding",

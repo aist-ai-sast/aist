@@ -37,7 +37,7 @@ from aist.services.dast_queue_state import (
     cache_set,
     integration_of,
     last_command_answered_at,
-    mark_command_queued,
+    mark_queued,
     no_run,
     run_id_of,
     snapshot_of,
@@ -232,7 +232,7 @@ def enqueue_command(pipeline: AISTPipeline, command: QueueCommand) -> None:
     apply_dast_queue_command.delay(str(pipeline.id), **asdict(command))
     # Marked only once the broker has the command: a command that was never published must not
     # leave its page waiting on an answer no worker will ever write.
-    mark_command_queued(str(pipeline.id), command)
+    mark_queued(str(pipeline.id), actor=command.actor, request_id=command.request_id)
 
 
 # ---------------------------------------------------------------------------

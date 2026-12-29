@@ -185,6 +185,7 @@ def connector_result(
     run_id: str | None = "run-123",
     log_cursor: int = 0,
     report_path: Path | None = None,
+    refusal: str | None = None,
 ) -> DastExecutionResult:
     """What the DAST connector hands back for one attempt; a terminal state carries a terminal result."""
     recovery = DastRecoveryState(
@@ -204,7 +205,8 @@ def connector_result(
             report={"findings": list(findings)},
         )
     return DastExecutionResult(
-        outcome=DastConnectorOutcome(state=state, recovery=recovery, reason_code=reason_code),
+        outcome=DastConnectorOutcome(
+            state=state, recovery=recovery, reason_code=reason_code, refusal=refusal),
         terminal_result=terminal,
         recovery=recovery,
         telemetry=DastExecutionTelemetry.empty(),

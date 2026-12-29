@@ -24,7 +24,7 @@ from aist.utils.ai_response import ai_answered_finding_ids
 from aist.utils.urls import public_finding_url
 from aist.work_items.backends.base import IssueDraft, WorkItemSyncError
 from aist.work_items.backends.registry import issue_creating_types, tracker_session
-from aist.work_items.finding_state import DISMISSED_FINDING
+from aist.work_items.finding_state import OPEN_FINDING
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable, Mapping
@@ -96,12 +96,7 @@ def finding_kind(finding: Finding) -> FindingKind:
 
 def eligible_findings(findings: QuerySet[Finding]) -> QuerySet[Finding]:
     """The findings a ticket is filed for: open, not a duplicate, not dismissed, and not linked to any work item."""
-    return findings.filter(
-        active=True,
-        duplicate=False,
-        is_mitigated=False,
-        work_item_links__isnull=True,
-    ).exclude(DISMISSED_FINDING)
+    return findings.filter(OPEN_FINDING, work_item_links__isnull=True)
 
 
 @dataclass(frozen=True)

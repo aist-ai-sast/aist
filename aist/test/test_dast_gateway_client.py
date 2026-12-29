@@ -127,6 +127,27 @@ class DastGatewayClientTests(SimpleTestCase):
             client.onboarding_command(task_id="task-a", method="POST", href="onboarding/tasks/task-b/messages", body={})
         session.request.assert_not_called()
 
+    def test_a_re_test_preview_returns_the_plan_or_the_reason_it_is_refused(self):
+        asked = {"findings": [{"finding_id": "dast-1"}], "tier": "", "stand": ""}
+        answers = {
+            True: FakeResponse(200, {"tier": "qa", "findings": []}, headers={"Content-Type": "application/json"}),
+            False: FakeResponse(400, {"code": "INVALID_REQUEST", "message": "no such finding"},
+                                headers={"Content-Type": "application/json"}),
+        }
+        for accepted, response in answers.items():
+            with self.subTest(accepted=accepted):
+                session = MagicMock(spec=requests.Session)
+                session.request.return_value = response
+
+                answer = self._client(session).retest_preview(target_id="webapp", parameters={}, retest=asked)
+
+                self.assertEqual(answer.accepted, accepted)
+                self.assertEqual(answer.payload, json.loads(response._body))
+                method, url = session.request.call_args.args
+                self.assertEqual((method, urlsplit(url).path), ("POST", "/integrations/v2/retests/preview"))
+                self.assertEqual(session.request.call_args.kwargs["json"],
+                                 {"target_id": "webapp", "parameters": {}, "retest": asked})
+
     def test_queue_continuations_forward_opaque_parameters_on_the_same_authenticated_session(self):
         session = MagicMock(spec=requests.Session)
         session.get.return_value = FakeResponse(200, {"items": []}, headers={"Content-Type": "application/json"})

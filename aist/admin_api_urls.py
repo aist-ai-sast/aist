@@ -27,6 +27,11 @@ from aist.api.dast_targets import (
     ProjectDastBindingDetailAPI,
     ProjectDastBindingListCreateAPI,
 )
+from aist.api.finding_retests import (
+    FindingRetestAPI,
+    PipelineRetestAPI,
+    PipelineRetestPreviewAPI,
+)
 from aist.api.gerrit_integration import ImportProjectFromGerritAPI
 from aist.api.gitea_integration import ImportProjectFromGiteaAPI
 from aist.api.github_integration import (
@@ -181,6 +186,10 @@ urlpatterns = [
          name="pipeline_dast_queue_command"),
     path("pipelines/<str:pipeline_id>/dast-queue/command/<str:request_id>/", PipelineDastQueueCommandOutcomeAPI.as_view(),
          name="pipeline_dast_queue_command_outcome"),
+    path("pipelines/<str:pipeline_id>/retests/", PipelineRetestAPI.as_view(), name="pipeline_retests"),
+    path("pipelines/<str:pipeline_id>/retests/preview/", PipelineRetestPreviewAPI.as_view(),
+         name="pipeline_retest_preview"),
+    path("findings/<int:finding_id>/retests/", FindingRetestAPI.as_view(), name="finding_retests"),
     path("projects/<int:project_id>/dast-onboarding/", ProjectDastOnboardingAPI.as_view(),
          name="project_dast_target_onboarding"),
     path("dast-onboarding/<uuid:task_id>/", DastOnboardingTaskAPI.as_view(), name="dast_target_onboarding"),

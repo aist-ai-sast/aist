@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import cache
@@ -16,6 +16,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
 from aist.parser_overrides import DAST_SCAN_TYPE
+from aist.retest_contracts import RetestAnswer
 
 DAST_RESULT_MAX_BYTES = 16 * 1024 * 1024
 # A provider string longer than the column that stores it fails inside the database, in the
@@ -115,9 +116,25 @@ _SECTION_PROPERTIES = {
     "version": {"type": ["string", "null"]},
     "findings": {"type": "array"},
 }
+_STORABLE_TEXT = {"type": "string", "not": {"pattern": "\x00"}}
 _REPORT_CONTENT_VALIDATOR = Draft202012Validator({
     "type": "object",
     "properties": {
+        # A re-test's answers. An unreadable one refuses the report: the answers are all it carries.
+        "retests": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "finding_id": {**_STORABLE_TEXT, "pattern": r"\S"},
+                    "status": {**_STORABLE_TEXT, "pattern": r"\S"},
+                    "address": _STORABLE_TEXT,
+                    "reasoning": _STORABLE_TEXT,
+                    "awaits_production": {"type": "boolean"},
+                },
+                "required": ["finding_id", "status", "address", "reasoning", "awaits_production"],
+            },
+        },
         "findings": _SECTION_PROPERTIES["findings"],
         "results": {
             "type": "array",
@@ -333,6 +350,7 @@ class ValidatedDastReport:
     canonical_json: bytes
     sections: tuple[DastReportSection, ...]
     run_metadata: ValidatedDastRunMetadata | None = None
+    retests: tuple[RetestAnswer, ...] = ()
 
     def source_commit_for(self, repository_key: str) -> Any | None:
         return next((commit for key, commit in self.source_commits if key == repository_key), None)
@@ -819,6 +837,12 @@ def _report_sections(report: dict[str, Any]) -> tuple[DastReportSection, ...]:
     return tuple(sections)
 
 
+def _retest_answers(report: dict[str, Any]) -> tuple[RetestAnswer, ...]:
+    """The answers of a re-test run whose shape :func:`_report_sections` has checked."""
+    names = [field.name for field in fields(RetestAnswer)]
+    return tuple(RetestAnswer(**{name: row[name] for name in names}) for row in report.get("retests", []))
+
+
 def validate_dast_report_bytes(
     raw: bytes,
     *,
@@ -877,4 +901,5 @@ def validate_dast_report_bytes(
         sections=sections,
         canonical_json=canonical_json,
         run_metadata=run_metadata,
+        retests=_retest_answers(report),
     )

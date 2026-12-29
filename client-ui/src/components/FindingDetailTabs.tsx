@@ -9,6 +9,7 @@ import { isDastFinding } from "../lib/findingStatus";
 import { useAddFindingNote } from "../lib/mutations";
 import { useFindingNotes, useFindingTimeline } from "../lib/queries";
 import ExternalReference from "./ExternalReference";
+import NoteText from "./NoteText";
 import PermissionGate from "./PermissionGate";
 import { useToast } from "./ToastProvider";
 import { ACCENT_SELECTED_CLASS } from "../lib/uiClasses";
@@ -313,7 +314,7 @@ export default function FindingDetailTabs({
                       ([item.author?.first_name, item.author?.last_name].filter(Boolean).join(" ") || "Unknown")} ·{" "}
                     {item.date ? new Date(item.date).toLocaleString() : ""}
                   </div>
-                  <div className="mt-1 text-slate-200">{item.entry}</div>
+                  <NoteText className="mt-1 text-slate-200" value={item.entry} />
                 </div>
               ))
             ) : (
@@ -358,11 +359,15 @@ export default function FindingDetailTabs({
                       <span>•</span>
                       <span>{new Date(event.happenedAt).toLocaleString()}</span>
                     </div>
-                    <div className="mt-2 text-sm text-slate-100 break-words">{event.details || "Updated"}</div>
-                    {event.eventType === "finding_note_added" ? null : (
-                      <div className="mt-2 text-xs text-slate-400">
-                        Severity: <span className="text-slate-200">{event.severity || "Unknown"}</span>
-                      </div>
+                    {event.eventType === "finding_note_added" ? (
+                      <NoteText className="mt-2 text-sm text-slate-100" value={event.details || "Updated"} />
+                    ) : (
+                      <>
+                        <div className="mt-2 text-sm text-slate-100 break-words">{event.details || "Updated"}</div>
+                        <div className="mt-2 text-xs text-slate-400">
+                          Severity: <span className="text-slate-200">{event.severity || "Unknown"}</span>
+                        </div>
+                      </>
                     )}
                   </div>
                 </div>

@@ -7,6 +7,7 @@ from django.db import models
 from aist.action_runs import ActionRun
 from aist.ai_filter import AIFilterError, validate_and_normalize_filter
 from aist.integrations.dast_config import DastExecutionSnapshot
+from aist.retest_contracts import RetestRequest
 
 
 class AIMode(models.TextChoices):
@@ -265,6 +266,19 @@ class PipelineLaunchData:
     @dast_execution.setter
     def dast_execution(self, value: DastExecutionSnapshot) -> None:
         self._data["dast_execution"] = value.to_snapshot()
+
+    #: Where :attr:`retest` is stored, for a query over launch data.
+    RETEST_KEY = "retest"
+
+    @property
+    def retest(self) -> RetestRequest | None:
+        """The findings this launch re-tests; None for one that looks for new ones."""
+        snapshot = self._data.get(self.RETEST_KEY)
+        return RetestRequest.from_snapshot(snapshot) if snapshot else None
+
+    @retest.setter
+    def retest(self, value: RetestRequest) -> None:
+        self._data[self.RETEST_KEY] = value.to_snapshot()
 
     def merge(self, fields: dict) -> None:
         """Merge a dict of fields into launch data."""

@@ -20,7 +20,7 @@ vi.mock("../lib/mutations", () => ({
 vi.mock("../lib/queries", () => ({
   useCweMeta: () => ({ data: undefined }),
   useFinding: () => ({ data: null, isLoading: false }),
-  useFindingNotes: () => ({ data: [], isLoading: false }),
+  useFindingNotes: () => ({ data: notes, isLoading: false }),
   useFindingTimeline: () => ({ data: [], isLoading: false }),
   useFindingTagsByProject: () => ({
     data: { names: ["backend", "pci", "next-sprint"], counts: {} },
@@ -29,6 +29,7 @@ vi.mock("../lib/queries", () => ({
 }));
 
 let projectActions: ProjectAction[];
+let notes: Array<{ id: number; entry: string }> = [];
 
 vi.mock("./ToastProvider", () => ({
   useToast: () => ({ push: vi.fn() }),
@@ -55,6 +56,7 @@ beforeAll(() => {
 beforeEach(() => {
   projectActions = ["finding_edit", "project_operate"];
   updateFindingTags.mockClear();
+  notes = [];
 });
 
 afterEach(() => {
@@ -77,6 +79,22 @@ function buildFinding(overrides?: Partial<Finding>): Finding {
 }
 
 describe("FindingDetailTabs", () => {
+  it("shows a re-test comment as steps to follow, and HTML in a comment as text", () => {
+    notes = [
+      { id: 1, entry: "**Steps to verify:**\n1. Open the order.\n   **If fixed:** 403.\n2. Open its invoice." },
+      { id: 2, entry: "try <img src=x onerror=alert(1)>" },
+    ];
+    const { container } = render(<FindingDetailTabs finding={buildFinding()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent?.trim())).toEqual([
+      expect.stringContaining("Open the order."), "Open its invoice.",
+    ]);
+    expect(screen.getByText("If fixed:").tagName).toBe("STRONG");
+    expect(screen.getByText("try <img src=x onerror=alert(1)>")).toBeInTheDocument();
+    expect(container.querySelector("img")).toBeNull();
+  });
+
   it("renders AI reasoning as markdown in AI Assessment tab", () => {
     const aiResponse: AIResponse = {
       verdict: "true_positive",
