@@ -64,3 +64,13 @@ test("manual SAST start shows queueing state and redirects to the durable reques
   expect(requestId).toMatch(/^\d+$/);
   await expect(page.locator("#launch-dashboard-toast")).toContainText(`Launch request #${requestId} queued.`);
 });
+
+test("a focused field of an admin page draws no second ring inside its frame", async ({ page }) => {
+  await page.goto("/aist-admin/aist/start/");
+
+  const field = page.locator("input[class*='ant-']").first();
+  await field.focus();
+
+  await expect(field).toBeFocused();
+  await expect(field).toHaveCSS("box-shadow", "none");
+});

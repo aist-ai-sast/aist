@@ -120,7 +120,7 @@ test("a finished pipeline's page shows its run time in clock and in words", asyn
 });
 
 test("the status panel refreshes automatically when the event stream is unavailable", async ({ page }) => {
-  await page.route(`**/pipeline/${RUNNING_PIPELINE}/status/stream/`, (route) => route.abort());
+  await page.route(`**/pipeline/${RUNNING_PIPELINE}/status/stream/**`, (route) => route.abort());
   await page.goto(`${LIST_PATH}${RUNNING_PIPELINE}/`);
   await expect(page.locator("#pipeline-status-container")).toHaveAttribute("data-status", "EXECUTING");
 
