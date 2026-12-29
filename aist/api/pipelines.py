@@ -293,7 +293,12 @@ class PipelineDastRunAPI(AISTAPIView):
         return Response({"dast_run": dast_run_detail(pipeline)}, status=status.HTTP_200_OK)
 
 
-def pipeline_status_stream_response(pipeline_id: str) -> StreamingHttpResponse:
+def pipeline_state_key(pipeline: AISTPipeline) -> str:
+    return f"{pipeline.status}@{pipeline.updated.isoformat()}"
+
+
+def pipeline_status_stream_response(pipeline_id: str, *, shown: str = "") -> StreamingHttpResponse:
+    """Reports each change of the pipeline; `shown` is the state the page already renders, which is not a change."""
     def event_stream():
         last_status = None
         last_updated = None
@@ -316,9 +321,10 @@ def pipeline_status_stream_response(pipeline_id: str) -> StreamingHttpResponse:
                     break
 
                 if obj.status != last_status:
+                    if last_status is not None or pipeline_state_key(obj) != shown:
+                        yield f"event: status\ndata: {obj.status}\n\n"
                     last_status = obj.status
                     last_updated = obj.updated
-                    yield f"event: status\ndata: {last_status}\n\n"
                     if is_terminal_pipeline_status(last_status):
                         done_at = time.time() + 6
                 elif last_status is not None and obj.updated != last_updated:

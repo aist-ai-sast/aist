@@ -98,9 +98,12 @@ class _FindingAnswers:
             )
         if not self.may_settle:
             return
-        self._tag()
         self._mark_fixed_instances(user)
-        if all(row.is_fixed for row in self.answers) and not open_instances(self.finding):
+        still_open = open_instances(self.finding)
+        checked = any(row.outcome != RetestOutcome.INCONCLUSIVE for row in self.answers)
+        self._tag(fixed_in_part=(
+            checked and bool(still_open) and self.finding.status_finding.filter(mitigated=True).exists()))
+        if all(row.is_fixed for row in self.answers) and not still_open:
             close_finding(
                 finding=self.finding, user=user, is_mitigated=True, mitigated=None, mitigated_by=user,
                 false_p=False, out_of_scope=False, duplicate=False,
@@ -113,10 +116,15 @@ class _FindingAnswers:
             [status for status in open_instances(self.finding) if address_of(status.endpoint) in fixed], user)
         endpoints.persist()
 
-    def _tag(self) -> None:
-        """The latest re-test replaces what an earlier one said, unless some address could not be checked."""
+    def _tag(self, *, fixed_in_part: bool) -> None:
+        """
+        The latest re-test replaces what an earlier one said, unless some address could not be checked.
+
+        ``fixed_in_part`` says that some of the affected addresses are fixed and others are not.
+        """
         said = {
-            PARTLY_FIXED_TAG: any(row.outcome == RetestOutcome.PARTLY_FIXED for row in self.answers),
+            PARTLY_FIXED_TAG: fixed_in_part or any(
+                row.outcome == RetestOutcome.PARTLY_FIXED for row in self.answers),
             AWAITS_PRODUCTION_TAG: any(
                 row.outcome == RetestOutcome.FIXED and row.answer.awaits_production for row in self.answers),
         }

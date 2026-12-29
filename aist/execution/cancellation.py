@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from aist.models import AISTStatus, PipelineExecutionLease, PipelineLaunchRequest, PipelineLaunchRequestState
-from aist.services.pipeline_lifecycle import transition_pipeline_status
+from aist.services.pipeline_lifecycle import TERMINAL_PIPELINE_STATUSES, transition_pipeline_status
 
 # Requests in these states have not yet been handed to a worker; cancelling here only
 # needs to flip the state and release any lease it already holds. DISPATCHED requests
@@ -16,6 +17,9 @@ CANCELLABLE_STATES = frozenset({
     PipelineLaunchRequestState.PLANNED,
     PipelineLaunchRequestState.PUBLISHED,
 })
+#: A launch request that still waits for its run, or whose run has not ended.
+UNFINISHED_LAUNCH = Q(state__in=CANCELLABLE_STATES) | (
+    Q(state=PipelineLaunchRequestState.DISPATCHED) & ~Q(pipeline__status__in=TERMINAL_PIPELINE_STATUSES))
 
 
 def cancel_launch_request(*, request_id: int, now=None) -> bool:

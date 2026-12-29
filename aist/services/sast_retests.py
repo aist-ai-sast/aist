@@ -11,7 +11,7 @@ from dojo.models import Finding
 from aist.dedupe.evolution import normalize_rule_id
 from aist.internal_upload import analyzer_test_title
 from aist.launch_data import PipelineLaunchData
-from aist.models import RetestOutcome
+from aist.models import AISTPipeline, PipelineExecutionType, PipelineLaunchRequest, RetestOutcome
 from aist.pipeline_args import PipelineArguments
 from aist.profile import ProjectProfile
 from aist.retest_contracts import RetestAnswer, RetestRequest, RetestSubject
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
     from pipeline.config_utils import AnalyzerReport  # type: ignore[import-not-found]
 
-    from aist.models import AISTPipeline, AISTProjectVersion, PipelineLaunchRequest
+    from aist.models import AISTProjectVersion
     from aist.services.agent_retests import AgentRetest
     from aist.services.finding_retests import RetestChoice
 
@@ -53,20 +53,39 @@ class SastRetestSource(RetestSource):
     def supported(self, findings: QuerySet[Finding]) -> QuerySet[Finding]:
         return findings.filter(test__title__in=_analyzers_by_test_title())
 
+    def pipelines(self) -> QuerySet[AISTPipeline]:
+        return AISTPipeline.objects.filter(
+            project=self.pipeline.project_id, execution_type=PipelineExecutionType.SAST)
+
     def request(self, choices: Iterable[RetestChoice], *, tier: str = "", stand: str = "") -> RetestRequest:
         chosen = self.chosen(choices)
         if tier or stand or any(choice.address or choice.found_at for choice, _candidate in chosen):
             msg = "A SAST finding is re-tested in the source; it has no address or environment."
             raise RetestRequestError(msg)
         return RetestRequest(
-            source_pipeline=self.pipeline.pk, source_run="",
             subjects=tuple(RetestSubject(
                 finding=candidate.finding.pk, finding_id=str(candidate.finding.pk), found_at="",
-                address=_location(candidate.finding), note=choice.note, report={},
+                address=_location(candidate.finding), note=choice.note, source_run="", report={},
             ) for choice, candidate in chosen),
         )
 
+    def source_version(self, request: RetestRequest) -> str:
+        """The version every one of these findings was last found on; a scan of another could not tell them fixed."""
+        launched = PipelineLaunchRequest.objects.filter(
+            pipeline__in=self.pipelines(), pipeline__tests__finding__in=[row.finding for row in request.subjects],
+        ).order_by("pipeline__created").values_list("pipeline__tests__finding", "params_snapshot")
+        versions = {params["project_version"].get("version", "") for params in dict(launched).values()}
+        if len(versions) > 1:
+            msg = (
+                f"These findings were found on different versions: {', '.join(sorted(versions))}. "
+                "Re-test the findings of each version separately."
+            )
+            raise RetestRequestError(msg)
+        return next(iter(versions), "")
+
     def arguments(self, request: RetestRequest, version: AISTProjectVersion | None = None) -> PipelineArguments:
+        if version is None:
+            self.source_version(request)
         launch = getattr(self.pipeline, "launch_request", None)
         if launch is None:
             msg = "This pipeline has no recorded launch to repeat."

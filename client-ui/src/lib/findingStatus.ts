@@ -19,6 +19,11 @@ export function isDastFinding(finding: Finding): boolean {
   return Boolean(finding.dynamicFinding) || Boolean(finding.tags?.includes("dast"));
 }
 
+/** Whether a re-test can be offered; whether these findings can share one is the server's answer. */
+export function canRetest(finding: Finding): boolean {
+  return Boolean(finding.active) && !finding.retest && !FINDING_STATUS_RULES.some((rule) => rule.enabled(finding));
+}
+
 export function getFindingStatusBadges(finding: Finding): FindingStatusBadge[] {
   const statuses = FINDING_STATUS_RULES
     .filter((rule) => rule.enabled(finding))

@@ -69,6 +69,7 @@ export function PhaseSequence({ run, selection }) {
             title={
               <>
                 <b>{item.label}</b>
+                <div>{term(run, KIND.phase, item.id).help}</div>
                 {(item.counts || []).map((count) => (
                   <div key={count.id}>
                     {count.label}: {value(count.value)}
@@ -88,8 +89,9 @@ export function PhaseSequence({ run, selection }) {
                 (item.active ? "current" : "")
               }
             >
-              <span className="wb-phase-id">
-                {item.id}
+              <span className="wb-phase-name">
+                <Icon name={item.icon} />
+                {item.label}
                 {item.active && <Icon name="play" />}
               </span>
               <span className="wb-phase-counts">
@@ -225,7 +227,7 @@ export function TokenPanel({ selection }) {
           onClick={() => setOpen((shown) => !shown)}
           aria-expanded={open}
         >
-          Tokens{phase ? " · phase " + phase.id : ""}
+          Tokens{phase ? " · " + phase.label : ""}
           <DownOutlined aria-hidden rotate={open ? 180 : 0} />
         </Button>
         {!phase?.metrics && (
@@ -234,7 +236,7 @@ export function TokenPanel({ selection }) {
         {phase && (
           <SpendMeasures
             spend={phase.spend}
-            label={`Phase ${phase.id} token spend`}
+            label={`${phase.label} token spend`}
             onSelect={chooseMeasure}
           />
         )}

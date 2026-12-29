@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build --mode csrf-runtime && vite build --mode admin-dast && vite build --mode admin-queue && vite build --mode admin-access && vite build",
+    "build": "vite build --mode csrf-runtime && vite build --mode admin-dast && vite build --mode admin-queue && vite build --mode admin-access && vite build --mode admin-select && vite build --mode admin-retest && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
     "test": "vitest run src",

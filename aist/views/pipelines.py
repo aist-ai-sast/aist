@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING
 
@@ -25,11 +26,12 @@ from aist.ai_filter import (
     select_by_ai_filter,
     validate_and_normalize_filter,
 )
+from aist.api.pipelines import pipeline_state_key
 from aist.authz import Action, queryset_for_action
 from aist.execution.enqueue import LaunchEnqueueError, LaunchPrincipal, enqueue_pipeline_launch
 from aist.forms import AISTPipelineRunForm, DastPipelineRunForm, PipelineActionRunForm
 from aist.launch_data import PipelineLaunchData
-from aist.models import AISTLaunchConfigAction, AISTPipeline, AISTStatus, PipelineExecutionType
+from aist.models import AISTLaunchConfigAction, AISTPipeline, AISTStatus, PipelineExecutionType, RetestOutcome
 from aist.queries import (
     get_authorized_aist_pipelines,
     get_authorized_aist_projects,
@@ -38,6 +40,8 @@ from aist.queries import (
 from aist.services.ai_triage import resolve_triage_type
 from aist.services.dast_queue import queue_is_addressable
 from aist.services.dast_run_metadata import dast_run_detail
+from aist.services.finding_retests import RetestRequestError
+from aist.services.open_retests import RetestStage, open_retests
 from aist.services.pipeline_actions import ActionRunRefusedError, request_action_run
 from aist.services.pipeline_lifecycle import (
     PipelineTransitionError,
@@ -45,6 +49,7 @@ from aist.services.pipeline_lifecycle import (
     pipeline_elapsed_expression,
     transition_allowed,
 )
+from aist.services.retest_sources import retest_source
 from aist.tasks.actions import run_pipeline_action
 from aist.utils.http import _qs_without, page_of
 from aist.utils.ordering import ORDERING_PARAM, TableOrderingFilter, requested_ordering
@@ -168,12 +173,14 @@ def _findings_table(request: HttpRequest, pipeline: AISTPipeline) -> FindingsTab
         return FindingsTable()
 
     tests_qs = pipeline.tests.all()
-    if not tests_qs.exists():
+    outcomes = _retest_outcomes(pipeline)
+    if not tests_qs.exists() and not outcomes:
         return FindingsTable()
 
     base_qs = (
         Finding.objects
-        .filter(test__in=tests_qs)
+        .filter(Q(test__in=tests_qs) | Q(pk__in=outcomes))
+        .prefetch_related("status_finding__endpoint")
         .select_related("test__test_type")
     )
     base_total = base_qs.count()
@@ -200,7 +207,11 @@ def _findings_table(request: HttpRequest, pipeline: AISTPipeline) -> FindingsTab
         default=FINDINGS_PAGE_SIZES[0],
         prefix=FINDINGS_PARAM_PREFIX,
     )
-    rows = [_finding_row(finding) for finding in page_obj.object_list]
+    stages = open_retests()
+    rows = [
+        _finding_row(finding, outcome=outcomes.get(finding.pk), stage=stages.get(finding.pk))
+        for finding in page_obj.object_list
+    ]
 
     return FindingsTable(
         total=base_total,
@@ -228,9 +239,36 @@ def _ai_filter_selection(base_qs, snapshot: dict) -> tuple:
     return base_qs.filter(id__in=selected_ids), matched_total, validate_and_normalize_filter(snapshot)["limit"]
 
 
-def _finding_row(finding: Finding) -> dict:
+RETEST_OUTCOME_BADGES = {
+    RetestOutcome.FIXED: "success",
+    RetestOutcome.PARTLY_FIXED: "warning",
+    RetestOutcome.STILL_OPEN: "danger",
+}
+
+
+def _retest_outcomes(pipeline: AISTPipeline) -> dict[int, RetestOutcome]:
+    """What a pipeline that is a re-test answered about each finding."""
+    outcomes = defaultdict(list)
+    for finding, outcome in pipeline.finding_retests.values_list("finding", "outcome"):
+        outcomes[finding].append(outcome)
+    return {finding: RetestOutcome.together(answers) for finding, answers in outcomes.items()}
+
+
+def _retestable_findings(pipeline: AISTPipeline) -> list[int]:
+    """The findings this page offers to re-test."""
+    if not is_terminal_pipeline_status(pipeline.status):
+        return []
+    try:
+        source = retest_source(pipeline)
+    except RetestRequestError:
+        return []
+    return [candidate.finding.pk for candidate in source.candidates()]
+
+
+def _finding_row(finding: Finding, *, outcome: RetestOutcome | None, stage: RetestStage | None) -> dict:
     test_type = getattr(getattr(finding.test, "test_type", None), "name", None)
-    file_label = finding.file_path or "-"
+    hosts = sorted({str(row.endpoint.host) for row in finding.status_finding.all() if row.endpoint.host})
+    file_label = finding.file_path or ", ".join(hosts) or "-"
     if finding.line:
         file_label = f"{file_label}:{finding.line}" if finding.file_path else f"Line {finding.line}"
     return {
@@ -245,6 +283,9 @@ def _finding_row(finding: Finding) -> dict:
         "description": finding.description or "",
         "mitigation": finding.mitigation or "",
         "is_false_positive": bool(finding.false_p),
+        "retest_stage": stage.label if stage else "",
+        "retest_outcome": outcome.label if outcome else "",
+        "retest_outcome_class": RETEST_OUTCOME_BADGES.get(outcome, "secondary"),
     }
 
 
@@ -460,6 +501,8 @@ def pipeline_detail(request, pipeline_id: str):
         "pipeline": pipeline,
         # The lifecycle forbids leaving a terminal status, so the action is offered only where it can succeed.
         "can_return_to_push_to_ai": transition_allowed(pipeline.status, AISTStatus.WAITING_CONFIRMATION_TO_PUSH_TO_AI),
+        "pipeline_state_key": pipeline_state_key(pipeline),
+        "retest_open_findings": _retestable_findings(pipeline),
         "ai_auto_triage": PipelineLaunchData(pipeline.launch_data).ai.pushes_automatically(resolve_triage_type(pipeline)),
         **_build_findings_context(request, pipeline),
     }

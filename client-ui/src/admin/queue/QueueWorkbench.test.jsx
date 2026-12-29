@@ -71,7 +71,7 @@ it("offers no choice for a measure that names no rows", () => {
 
 it("narrows the table to the retried jobs from the phase's token spend", () => {
   show();
-  const phaseSpend = screen.getByRole("group", { name: "Phase 2 token spend" });
+  const phaseSpend = screen.getByRole("group", { name: "Application checks token spend" });
   expect(within(phaseSpend).getByText("Discarded").closest("button")).toBeNull();
   fireEvent.click(within(phaseSpend).getByText("Retried jobs").closest("button"));
   expect(jobTitles()).toEqual(["job-login"]);

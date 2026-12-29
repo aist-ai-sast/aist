@@ -604,7 +604,8 @@ comments.
 
 A preview is asked by a worker, since the web process does not reach the
 gateway. Its result is collected under the request's identifier, as for the
-[work queue](#what-an-operator-may-send).
+[work queue](#what-an-operator-may-send). DAST answers where each finding can be
+checked, which environments the target declares, and which of them is production.
 
 ## Manual result import
 

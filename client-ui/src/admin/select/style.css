@@ -1,0 +1,3 @@
+.aist-dressed-select { position: relative; }
+/* Under the shared control, not removed: the browser can still point at a required one that is empty. */
+.aist-dressed-select > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }

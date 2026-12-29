@@ -1,5 +1,5 @@
 import type { FindingsFilterUrlState } from "./findingsFilterUrl";
-import { AI_STATUS_OPTIONS, RISK_STATE_LABELS, WORK_ITEM_STATUS_OPTIONS, optionLabel } from "./findingsFilterOptions";
+import { AI_STATUS_OPTIONS, RETEST_OPTIONS, RISK_STATE_LABELS, WORK_ITEM_STATUS_OPTIONS, optionLabel } from "./findingsFilterOptions";
 import { setTagState } from "./tagFilter";
 
 export type ActiveFilterTone = "neutral" | "include" | "exclude";
@@ -94,6 +94,9 @@ export function describeActiveFilters(
   }
   if (state.workItemStatus !== "all") {
     neutral("work_item", "Work item", optionLabel(WORK_ITEM_STATUS_OPTIONS, state.workItemStatus), { workItemStatus: "all" });
+  }
+  if (state.retest !== "all") {
+    neutral("retest", "Re-test", optionLabel(RETEST_OPTIONS, state.retest), { retest: "all" });
   }
   return chips;
 }

@@ -4,13 +4,15 @@ import SelectField from "./SelectField";
 import TextInput from "./TextInput";
 import type { FindingCloseReason } from "../lib/mutations";
 
-export type BulkAction = "close" | "reopen" | "risk_accept";
+export type BulkAction = "close" | "reopen" | "risk_accept" | "retest";
 
 export const BULK_ACTION_OPTIONS: { value: string; label: string }[] = [
   { value: "close", label: "Close Findings" },
   { value: "reopen", label: "Reopen Findings" },
   { value: "risk_accept", label: "Risk Accept Findings" },
 ];
+
+const RETEST_OPTION = { value: "retest", label: "Re-test Findings" };
 
 export const BULK_CLOSE_REASON_OPTIONS: { value: string; label: string }[] = [
   { value: "mitigated", label: "Mitigated" },
@@ -28,6 +30,10 @@ export type BulkEditBarProps = {
   onReasonNoteChange: (note: string) => void;
   /** False when the product forbids full risk acceptance; the banner explains it. */
   riskAcceptEnabled: boolean;
+  /** Only platform administrators may start a re-test. */
+  retestAllowed: boolean;
+  /** Why the selection cannot be re-tested together; blank when it can. */
+  retestRefusal: string;
   /** Everything selected, including findings on pages that are no longer rendered. */
   selectedCount: number;
   /** Selectable findings on the current page only. */
@@ -85,6 +91,8 @@ export default function BulkEditBar(props: BulkEditBarProps) {
     reasonNote,
     onReasonNoteChange,
     riskAcceptEnabled,
+    retestAllowed,
+    retestRefusal,
     selectedCount,
     visibleSelectableCount,
     allVisibleSelected,
@@ -98,7 +106,7 @@ export default function BulkEditBar(props: BulkEditBarProps) {
 
   const [phoneExpanded, setPhoneExpanded] = useState(false);
 
-  const actionLabel = BULK_ACTION_OPTIONS.find((option) => option.value === action)?.label ?? action;
+  const actionLabel = [...BULK_ACTION_OPTIONS, RETEST_OPTION].find((option) => option.value === action)?.label ?? action;
   const closeReasonLabel = BULK_CLOSE_REASON_OPTIONS.find((option) => option.value === closeReason)?.label;
   const summary = action === "close" && closeReasonLabel ? `${actionLabel} · ${closeReasonLabel}` : actionLabel;
   const selectVisibleLabel = allVisibleSelected
@@ -113,7 +121,7 @@ export default function BulkEditBar(props: BulkEditBarProps) {
           label="BULK ACTION"
           value={action}
           onChange={(value) => onActionChange(value as BulkAction)}
-          options={BULK_ACTION_OPTIONS}
+          options={retestAllowed ? [...BULK_ACTION_OPTIONS, RETEST_OPTION] : BULK_ACTION_OPTIONS}
           hideLabel
         />
       </div>
@@ -129,14 +137,15 @@ export default function BulkEditBar(props: BulkEditBarProps) {
           />
         </div>
       ) : null}
-      <div className="min-w-0 flex-[2] sm:min-w-[260px]">
+      {action === "retest" ? null : <div className="min-w-0 flex-[2] sm:min-w-[260px]">
         <label className={LABEL_CLASS}>{action === "risk_accept" ? "JUSTIFICATION" : "REASON"}</label>
         <TextInput
           value={reasonNote}
           onChange={(event) => onReasonNoteChange(event.target.value)}
           placeholder={action === "risk_accept" ? "Enter risk justification" : "Enter reason for audit log"}
         />
-      </div>
+      </div>}
+      {action === "retest" && retestRefusal ? <p className="w-full text-xs text-amber-300">{retestRefusal}</p> : null}
       {action === "risk_accept" ? (
         <div className="w-full">
           <RiskAcceptBanner enabled={riskAcceptEnabled} />
@@ -175,7 +184,7 @@ export default function BulkEditBar(props: BulkEditBarProps) {
             Hide Bulk Edit
           </button>
           <button type="button" className={APPLY_CLASS} disabled={!canApply} onClick={onApply}>
-            Apply to {selectedCount}
+            {action === "retest" ? `Re-test ${selectedCount}` : `Apply to ${selectedCount}`}
           </button>
         </div>
       </div>

@@ -136,7 +136,7 @@
 #dast-queue .wb-work-heading > .ant-space > .ant-space-item {
   max-width: 100%;
 }
-#dast-queue .wb-phase-id {
+#dast-queue .wb-phase-name {
   overflow-wrap: anywhere;
   max-width: 100%;
 }

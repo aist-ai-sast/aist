@@ -42,6 +42,7 @@ const FULL_STATE: FindingsFilterUrlState = {
   risk: ["risk_accepted"],
   aiStatus: "ai_tp",
   workItemStatus: "OPEN",
+  retest: "all",
 };
 
 function wrapper() {

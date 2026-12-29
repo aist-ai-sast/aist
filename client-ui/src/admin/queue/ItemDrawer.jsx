@@ -129,7 +129,7 @@ export function ItemDrawer({
         <Status run={run} row={row} />
         {row.phase && (
           <Tag>
-            Phase {row.phase} · {term(run, KIND.phase, row.phase).label}
+            {term(run, KIND.phase, row.phase).label}
           </Tag>
         )}
       </Space>

@@ -50,6 +50,15 @@ _ERR_SNAPSHOT = "DAST launch request contains an invalid immutable provider snap
 _ERR_CAPABILITY_MISMATCH = "DAST provider capability revision changed; synchronize the catalog before retrying."
 
 
+#: How many runs one organization's DAST integration takes at a time.
+DAST_CONCURRENT_RUNS = 1
+
+
+def dast_resource_key(integration_id: int) -> str:
+    """The capacity every launch through one DAST integration shares."""
+    return f"dast-integration:{integration_id}"
+
+
 def build_dast_coalesce_key(
     *,
     project_id: int,
@@ -201,8 +210,8 @@ class DastPipelineLaunchAdapter:
                 else EffectiveVersionPolicy.NO_VERSION
             ),
             effective_project_version_id=None,
-            resource_key=f"dast-integration:{binding.target.integration_id}",
-            resource_limit=1,
+            resource_key=dast_resource_key(binding.target.integration_id),
+            resource_limit=DAST_CONCURRENT_RUNS,
             coalesce_key=coalesce_key,
             initial_launch_data=initial_launch_data,
             authority=context.authority,

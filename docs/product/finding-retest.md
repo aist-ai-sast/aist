@@ -4,19 +4,34 @@ A re-test answers one question about findings AIST already holds: are they
 fixed? It settles the existing records instead of asking a reviewer to compare
 two scans. Only platform administrators can start one or list its answers. Its
 comment, tags and status change are visible to everyone who can read the
-finding.
+finding, and so is the mark that a re-test is queued or running.
 
 ## Choose what to re-test
 
-A re-test is started through the administrative API; the interface does not
-offer it. It starts from the pipeline that found the findings and takes one of
-them or several. Only open findings can be chosen: one that is closed, a false
-positive, out of scope, a duplicate, or risk accepted is not checked again. The
-request may name the version that carries the fix and add a note about the fix
-for each finding.
+A platform administrator can start a re-test from three places:
+
+- a finding in the portal, for that finding
+- **Start bulk edit** on the portal's findings page, for the selected ones
+- the page of the pipeline that found them, for some or all of its findings
+
+One re-test takes findings of one DAST target, or those that code analyzers
+found in one project on one version. They may come from different runs. Only
+open findings can be chosen: one that is closed, a false positive, out of
+scope, a duplicate, or risk accepted is not checked again. A finding that is
+already being re-tested is refused until its answer arrives.
+
+A window then shows where each finding will be checked. For DAST findings it
+offers the target's environments and the addresses each declares; an address
+can be changed for all findings of one service or for one finding. A note may
+say what was fixed. A request through the API may also name the version that
+carries the fix.
 
 The re-test is a pipeline of its own and enters the same launch queue as any
-other, with the same limits on what may run at once.
+other, with the same limits on what may run at once. When the organization's
+DAST is busy, the window says that the re-test will wait.
+
+The **Re-test** filter of the findings page lists the findings being re-tested
+now, or those a re-test has answered about.
 
 ## How each kind of finding is checked
 
@@ -51,7 +66,7 @@ could not fully analyse the file. Other analyzers do not say so.
 | Answer | Effect on the finding |
 |---|---|
 | Fixed | Closed as mitigated once every affected instance is fixed |
-| Partly fixed | Stays open with the tag `aist:partially-fixed` |
+| Partly fixed, or fixed on some of the affected instances only | Stays open with the tag `aist:partially-fixed` |
 | Not fixed | Stays open |
 | Could not check | Stays as it was, tags included; the comment says what was missing |
 

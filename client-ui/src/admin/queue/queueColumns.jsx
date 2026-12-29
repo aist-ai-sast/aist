@@ -65,7 +65,7 @@ export function queueColumns({ run, allPhases, onOpen, onCommand }) {
       ),
     },
     ...(allPhases
-      ? [{ title: "Phase", dataIndex: "phase", sortKey: "phase", width: 80 }]
+      ? [{ title: "Phase", dataIndex: "phase", sortKey: "phase", width: 130, render: (phase) => term(run, KIND.phase, phase).label }]
       : []),
     {
       title: "Attempt",

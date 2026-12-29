@@ -20,6 +20,12 @@ export const WORK_ITEM_STATUS_OPTIONS: SelectOption[] = [
   { value: "UNKNOWN", label: "Unknown" },
 ];
 
+export const RETEST_OPTIONS: SelectOption[] = [
+  { value: "all", label: "All" },
+  { value: "in_progress", label: "In progress" },
+  { value: "done", label: "Re-tested" },
+];
+
 export const RISK_STATE_LABELS = {
   risk_accepted: "Risk Accepted",
   under_review: "Under Review",

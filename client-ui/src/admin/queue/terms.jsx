@@ -4,18 +4,23 @@ import {
   BlockOutlined,
   BulbOutlined,
   CheckCircleOutlined,
+  ClearOutlined,
   ClockCircleOutlined,
   CloseCircleOutlined,
+  DatabaseOutlined,
   EditOutlined,
   FileTextOutlined,
   FlagOutlined,
   ForwardOutlined,
+  GlobalOutlined,
   InfoCircleOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
+  SafetyCertificateOutlined,
   SearchOutlined,
   StopOutlined,
+  UnorderedListOutlined,
   UploadOutlined,
 } from "@ant-design/icons";
 
@@ -38,6 +43,11 @@ const ICONS = {
   search: SearchOutlined,
   flag: FlagOutlined,
   layers: BlockOutlined,
+  server: DatabaseOutlined,
+  list: UnorderedListOutlined,
+  shield: SafetyCertificateOutlined,
+  globe: GlobalOutlined,
+  broom: ClearOutlined,
 };
 
 /** The severities a DAST descriptor uses. */

@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Alert, Button, Empty, Space } from "antd";
 import { QueueAction } from "./QueueActions.jsx";
 import { ItemDrawer } from "./ItemDrawer.jsx";
-import { Status } from "./terms.jsx";
+import { Icon, Status } from "./terms.jsx";
 import {
   PhaseProgress,
   PhaseSequence,
@@ -88,7 +88,7 @@ export default function QueueWorkbench({
         <div className="wb-work-heading">
           <div>
             <h2>
-              {phase ? `Phase ${phase.id} · ${phase.label}` : "All phases"}
+              {phase ? <><Icon name={phase.icon} /> {phase.label}</> : "All phases"}
             </h2>
           </div>
           <Space wrap>

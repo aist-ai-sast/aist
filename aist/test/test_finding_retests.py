@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from django.urls import reverse
 from django.utils import timezone
-from dojo.models import Finding, Product, Product_Type
+from dojo.models import Dojo_User, Finding, Product, Product_Type, Product_Type_Member, Role
 
 from aist.api.throttling import SharedScopedRateThrottle
 from aist.execution.contracts import DastPipelineOutcomeCode
@@ -74,6 +74,23 @@ class RetestTestCase(DastFinalizationCase):
                 logger=LOGGER, lead=self.lead)
         self.remote.refresh_from_db()
         return list(Finding.objects.filter(test__aist_pipelines=self.remote).order_by("pk"))
+
+    def found_later(self, finding, *, run_id):
+        """The finding a second finished run of the same target reported."""
+        pipeline = AISTPipeline.objects.create(
+            id=f"pipeline-{run_id}", project=self.project, trigger_project_version=self.trigger,
+            dast_binding=self.binding, execution_type=PipelineExecutionType.DAST, status=AISTStatus.EXECUTING)
+        PipelineLaunchRequest.objects.create(
+            project=self.project, execution_type=PipelineExecutionType.DAST, dast_binding=self.binding,
+            trigger_project_version=self.trigger, requester=self.lead, pipeline=pipeline,
+            state=PipelineLaunchRequestState.DISPATCHED)
+        DastExecutionState.objects.create(pipeline=pipeline, run_id=run_id)
+        with self.captureOnCommitCallbacks(execute=False):
+            finalize_dast_report(
+                pipeline_id=pipeline.id, report=_validated_report(
+                    correlation_id=pipeline.id, findings=[finding], run_id=run_id),
+                binding=self.binding, logger=LOGGER, lead=self.lead)
+        return Finding.objects.get(unique_id_from_tool=finding["unique_id_from_tool"])
 
     def request(self, *choices, **place):
         return DastRetestSource(self.remote).request(choices, **place)
@@ -215,12 +232,22 @@ class RetestAnswerTests(RetestTestCase):
             dict(finding.status_finding.values_list("endpoint__host", "mitigated")),
             {"api.example.test": True, "api-2.example.test": False})
 
+        self.assertIn("aist:partially-fixed", finding.tags.get_tag_list())
+
         remaining = self.request(RetestChoice(finding.pk))
         self.assertEqual([subject.found_at for subject in remaining.subjects], [SECOND])
         self.answered(remaining, {}, run_id="retest-2")
 
         finding.refresh_from_db()
         self.assertFalse(finding.active)
+
+    def test_a_check_that_failed_says_nothing_about_an_instance_fixed_before(self):
+        [finding] = self.found(_found(hosts=(STAGE, SECOND)))
+        finding.status_finding.filter(endpoint__host="api-2.example.test").update(mitigated=True)
+
+        self.answered(self.request(RetestChoice(finding.pk)), {"status": "inconclusive"})
+
+        self.assertEqual(finding.tags.get_tag_list(), [])
 
     def test_an_instance_a_person_dismissed_neither_is_asked_about_nor_keeps_the_finding_open(self):
         [finding] = self.found(_found(hosts=(STAGE, SECOND)))
@@ -337,18 +364,109 @@ class RetestApiTests(RetestTestCase):
 
     def ask(self, *findings, **body):
         return self.client.post(
-            self.url(), {"findings": [{"finding": finding.pk} for finding in findings], **body},
+            reverse("aist_admin_api:findings_retest"),
+            {"findings": [{"finding": finding.pk} for finding in findings], **body},
             content_type="application/json")
 
-    def test_waiting_re_tests_of_different_findings_do_not_replace_each_other(self):
+    def test_a_finding_being_re_tested_is_refused_and_the_waiting_re_tests_stay(self):
         first, second = self.found(_found("First", uid="dast-1"), _found("Second", uid="dast-2"))
 
-        answers = [self.ask(first), self.ask(second), self.ask(second)]
+        answers = [self.ask(first), self.ask(second), self.ask(second), self.ask(first, second)]
 
-        self.assertEqual([answer.status_code for answer in answers], [202, 202, 202], [a.content for a in answers])
-        states = PipelineLaunchRequest.objects.filter(
-            pk__in=[answer.json()["id"] for answer in answers]).order_by("pk").values_list("state", flat=True)
-        self.assertEqual(list(states), ["PENDING", "SUPERSEDED", "PENDING"])
+        self.assertEqual([answer.status_code for answer in answers], [202, 202, 400, 400])
+        launches = PipelineLaunchRequest.objects.exclude(pipeline=self.remote)
+        self.assertEqual(list(launches.values_list("state", flat=True)), ["PENDING", "PENDING"])
+
+    def test_a_finding_can_be_re_tested_again_once_its_re_test_ended(self):
+        [finding] = self.found(_found())
+        self.launched(self.request(RetestChoice(finding.pk)), "retest-running")
+        self.assertEqual(self.ask(finding).status_code, 400)
+
+        AISTPipeline.objects.filter(pk="retest-running").update(status=AISTStatus.FINISHED)
+
+        self.assertEqual(self.ask(finding).status_code, 202)
+
+    def test_a_retried_request_returns_its_own_launch(self):
+        [finding] = self.found(_found())
+
+        answers = [
+            self.client.post(
+                reverse("aist_admin_api:findings_retest"), {"findings": [{"finding": finding.pk}]},
+                content_type="application/json", headers={"Idempotency-Key": "click-1"})
+            for _attempt in range(2)
+        ]
+
+        self.assertEqual([answer.status_code for answer in answers], [202, 202])
+        self.assertEqual(answers[0].json()["id"], answers[1].json()["id"])
+
+    def test_findings_of_two_runs_of_one_target_are_re_tested_by_one_launch(self):
+        [first] = self.found(_found("First", uid="dast-1"))
+        second = self.found_later(_found("Second", uid="dast-2"), run_id="run-later")
+
+        answer = self.ask(first, second)
+
+        self.assertEqual(answer.status_code, 202, answer.content)
+        launch = PipelineLaunchRequest.objects.get(pk=answer.json()["id"])
+        rows = PipelineLaunchData(launch.initial_launch_data_snapshot).retest.as_wire()["findings"]
+        self.assertEqual(
+            {row["finding_id"]: row["source_run"] for row in rows}, {"dast-1": "run-123", "dast-2": "run-later"})
+
+    def test_everyone_who_reads_a_finding_sees_that_it_is_being_re_tested(self):
+        waiting, running, answered = self.found(*(_found(f"Finding {n}", uid=f"dast-{n}") for n in range(3)))
+        self.answered(self.request(RetestChoice(answered.pk)), {"status": "open"})
+        self.ask(waiting)
+        self.launched(self.request(RetestChoice(running.pk)), "retest-running")
+        reader = Dojo_User.objects.create_user(username="reader", password="not-used")  # noqa: S106
+        Product_Type_Member.objects.create(
+            user=reader, product_type=self.organization.product_type, role=Role.objects.get(name="Reader"))
+        self.client.force_login(reader)
+
+        def listed(**query):
+            rows = self.client.get(reverse("aist_api:finding_list"), query).json()["results"]
+            return {row["id"]: row["retest"] for row in rows}
+
+        self.assertEqual(listed(), {waiting.pk: "queued", running.pk: "running", answered.pk: None})
+        self.assertEqual(set(listed(retest="in_progress")), {waiting.pk, running.pk})
+        self.assertEqual(set(listed(retest="done")), {answered.pk})
+
+    def test_the_pipeline_page_offers_an_administrator_the_findings_that_can_be_re_tested(self):
+        waiting, offered, closed = self.found(*(_found(f"Finding {n}", uid=f"dast-{n}") for n in range(3)))
+        self.answered(self.request(RetestChoice(closed.pk)), {})
+        self.ask(waiting)
+        AISTPipeline.objects.filter(pk=self.remote.pk).update(status=AISTStatus.FINISHED)
+        page = reverse("aist:pipeline_detail", args=[self.remote.pk])
+
+        shown = self.client.get(page)
+
+        self.assertEqual(shown.context["retest_open_findings"], [offered.pk])
+
+    def test_the_page_of_a_re_test_shows_its_findings_with_their_answers(self):
+        first, second = self.found(_found("First", uid="dast-1", hosts=(STAGE, SECOND)), _found("Second", uid="dast-2"))
+        pipeline = self.answered(
+            self.request(RetestChoice(first.pk), RetestChoice(second.pk)), {}, {"status": "open"}, {"status": "open"})
+        AISTPipeline.objects.filter(pk=pipeline.pk).update(status=AISTStatus.FINISHED)
+
+        shown = self.client.get(reverse("aist:pipeline_detail", args=[pipeline.pk]))
+
+        self.assertEqual(
+            {row["title"]: row["retest_outcome"] for row in shown.context["findings_rows"]},
+            {"First": "Partly fixed", "Second": "Not fixed"})
+
+    def test_the_preview_warns_when_the_organizations_dast_is_busy(self):
+        first, second = self.found(_found("First", uid="dast-1"), _found("Second", uid="dast-2"))
+        with patch("aist.api.finding_retests.preview_dast_retest.delay"):
+            free = self.preview(second, request_id="free-1").json()
+            self.ask(first)
+            busy = self.preview(second, request_id="busy-1").json()
+
+        self.assertEqual(free["queue_notice"], "")
+        self.assertTrue(busy["queue_notice"])
+
+    def preview(self, *findings, request_id):
+        return self.client.post(
+            reverse("aist_admin_api:findings_retest_preview"),
+            {"findings": [{"finding": finding.pk} for finding in findings], "request_id": request_id},
+            content_type="application/json")
 
     def test_the_launch_freezes_what_was_asked(self):
         [finding] = self.found(_found())
@@ -356,7 +474,7 @@ class RetestApiTests(RetestTestCase):
         launch = PipelineLaunchRequest.objects.get(pk=self.ask(finding, tier="prod").json()["id"])
 
         request = PipelineLaunchData(launch.initial_launch_data_snapshot).retest
-        self.assertEqual((request.tier, request.source_pipeline), ("prod", self.remote.id))
+        self.assertEqual(request.tier, "prod")
         self.assertEqual([subject.finding for subject in request.subjects], [finding.pk])
         self.assertEqual((launch.dast_binding, launch.trigger_project_version), (self.binding, self.trigger))
 
@@ -368,7 +486,7 @@ class RetestApiTests(RetestTestCase):
         history = self.client.get(reverse("aist_admin_api:finding_retests", args=[finding.pk])).json()
 
         self.assertEqual((candidate["finding"], candidate["addresses"]), (finding.pk, [STAGE]))
-        self.assertEqual(history["source_pipeline"], self.remote.id)
+        self.assertTrue(history["available"])
         self.assertEqual([(row["outcome"], row["address"]) for row in history["history"]], [("open", STAGE)])
 
     def test_a_finding_reopened_after_its_fix_can_be_re_tested_where_it_was(self):
@@ -377,7 +495,7 @@ class RetestApiTests(RetestTestCase):
         self.assertEqual(self.client.get(self.url()).json()["candidates"], [])
 
         history = reverse("aist_admin_api:finding_retests", args=[finding.pk])
-        self.assertIsNone(self.client.get(history).json()["source_pipeline"])
+        self.assertFalse(self.client.get(history).json()["available"])
 
         for run, reopen in enumerate((self.reopen_in_bulk, self.reopen_one)):
             with self.subTest(reopen.__name__):
@@ -431,25 +549,21 @@ class RetestApiTests(RetestTestCase):
             ask = gateway.return_value.__enter__.return_value.retest_preview
             ask.return_value = DastQueueCommandResult(accepted=True, payload=preview)
             with patch("aist.api.finding_retests.preview_dast_retest.delay") as delayed:
-                sent = self.client.post(
-                    self.url("pipeline_retest_preview"),
-                    {"findings": [{"finding": finding.pk}], "request_id": "ask-1"}, content_type="application/json")
+                sent = self.preview(finding, request_id="ask-1")
             delayed.assert_called_once()
             preview_dast_retest(*delayed.call_args.args, **delayed.call_args.kwargs)
 
-        self.assertEqual((sent.status_code, sent.json()["done"]), (202, False))
+        self.assertEqual(sent.status_code, 202)
+        self.assertEqual([(row["finding"], row["found_at"]) for row in sent.json()["findings"]], [(finding.pk, STAGE)])
         self.assertEqual(ask.call_args.kwargs["target_id"], "cloud-app")
-        collected = self.client.get(self.url("pipeline_dast_queue_command_outcome", "ask-1")).json()
+        collected = self.client.get(sent.json()["outcome_url"]).json()
         self.assertEqual((collected["done"], collected["accepted"], collected["receipt"]), (True, True, preview))
 
     def test_the_answer_about_one_selection_is_never_shown_for_another(self):
         first, second = self.found(_found(), _found("Second defect", uid="dast-2"))
         with patch("aist.api.finding_retests.preview_dast_retest.delay") as delayed:
             answers = [
-                self.client.post(
-                    self.url("pipeline_retest_preview"),
-                    {"findings": [{"finding": asked.pk}], "request_id": "ask-3"}, content_type="application/json",
-                ).status_code
+                self.preview(asked, request_id="ask-3").status_code
                 for asked in (first, first, second)
             ]
 
@@ -478,7 +592,7 @@ class RetestApiTests(RetestTestCase):
         answers = [
             self.ask(finding), self.client.get(self.url()),
             self.client.get(reverse("aist_admin_api:finding_retests", args=[finding.pk])),
-            self.client.post(self.url("pipeline_retest_preview"), {}, content_type="application/json"),
+            self.preview(finding, request_id="ask-4"),
         ]
 
         self.assertTrue(all(answer.status_code in {403, 404} for answer in answers), answers)

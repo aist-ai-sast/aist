@@ -155,6 +155,8 @@ export function useFindingsFilterState({ projects, extraParams }: UseFindingsFil
       selectedWorkItemStatus: state.workItemStatus,
       onWorkItemStatusChange: (workItemStatus) =>
         apply({ workItemStatus: workItemStatus as FindingsFilterUrlState["workItemStatus"] }),
+      selectedRetest: state.retest,
+      onRetestChange: (retest) => apply({ retest: retest as FindingsFilterUrlState["retest"] }),
       onClearAll: clearAll,
     }),
     [apply, availableTags, clearAll, projects, state, tagsQuery.data],

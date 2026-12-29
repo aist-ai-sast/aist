@@ -5,6 +5,7 @@ import SchemaForm, { schemaFormDefaults, schemaFormErrors } from "../../componen
 import { fetchJson, toUserMessage } from "../../lib/api";
 import { targetRequiresSourceRepository } from "../../lib/dast";
 import type { DastProjectBinding, DastTarget } from "../../lib/queries";
+import { newRequestId } from "../../lib/requestId";
 import { InnerModal } from "./InnerModal";
 
 /** What an editor was opened on; `opened` tells two openings apart. */
@@ -112,7 +113,7 @@ export function ProjectBindings({ project, routes, shown, revision }: {
         void refresh();
         throw new Error("This binding was removed.");
       }
-      return { opened: crypto.randomUUID(), targets, binding };
+      return { opened: newRequestId(), targets, binding };
     },
   });
   const remove = useMutation({

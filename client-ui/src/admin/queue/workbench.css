@@ -72,10 +72,10 @@
   color: var(--color-text);
   box-shadow: inset 0 -2px var(--color-dd-interactive-700);
 }
-.wb-phase.current .wb-phase-id {
+.wb-phase.current .wb-phase-name {
   color: var(--color-dd-interactive-700);
 }
-.wb-phase-id {
+.wb-phase-name {
   font-weight: 700;
   display: flex;
   align-items: center;

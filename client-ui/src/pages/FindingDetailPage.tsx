@@ -1,9 +1,12 @@
+import RetestDialog from "../components/retest/PortalRetestDialog";
 import { Link, useParams } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import FindingDetailTabs from "../components/FindingDetailTabs";
 import AiVerdictBadge from "../components/AiVerdictBadge";
 import CweTooltip from "../components/CweTooltip";
 import SkeletonBlock from "../components/SkeletonBlock";
+import RetestBadge from "../components/retest/RetestBadge";
+import RetestButton from "../components/retest/RetestButton";
 import {
   useAiFindingResponses,
   useAiResponse,
@@ -37,6 +40,8 @@ export default function FindingDetailPage() {
   const findingProjectVersionQuery = useFindingProjectVersion(findingId);
   const exportFinding = useExportFinding();
   const toast = useToast();
+  const [retesting, setRetesting] = useState(false);
+  const retestSubject = useMemo(() => (params.id ? [Number(params.id)] : []), [params.id]);
 
   const projects = projectsQuery.data ?? [];
   const resolvedProjectId = finding?.projectId ?? findingProjectVersionQuery.data?.projectId ?? undefined;
@@ -231,6 +236,11 @@ export default function FindingDetailPage() {
               });
             }}
           />
+          {finding.retest ? <RetestBadge stage={finding.retest} /> : null}
+          <RetestButton finding={finding} onRetest={() => setRetesting(true)} />
+          {retesting ? (
+            <RetestDialog findings={retestSubject} onClose={() => setRetesting(false)} />
+          ) : null}
           <button
             className="aist-icon-button h-10 disabled:opacity-50"
             onClick={() => {

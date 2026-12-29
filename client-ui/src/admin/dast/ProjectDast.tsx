@@ -4,6 +4,7 @@ import { Alert, Button, Select, Spin, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchJson, toUserMessage } from "../../lib/api";
 import { DELETE_ACTION, type OnboardingSummary, type OnboardingTask } from "../../lib/dastOnboarding";
+import { newRequestId } from "../../lib/requestId";
 import { useDelivery } from "./delivery";
 import { ProjectBindings } from "./ProjectBindings";
 import { REFRESH_INTERVAL_MS } from "./taskDocument";
@@ -89,7 +90,7 @@ export function ProjectDast({ project, routes, active, close }: {
   const create = useMutation({
     mutationFn: () => {
       // The same id until AIST confirms it, so a repeated click cannot create a second task.
-      createId.current ??= crypto.randomUUID();
+      createId.current ??= newRequestId();
       return fetchJson<OnboardingTask>(listUrl, {
         method: "POST", body: JSON.stringify({ id: createId.current, integration_id: choice }),
       });

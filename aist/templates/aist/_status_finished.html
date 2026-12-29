@@ -120,7 +120,7 @@
 
                 <div class="d-flex align-items-center gap-2 mb-2 flex-nowrap"
                      style="display:flex; align-items:center; gap:.5rem; flex-wrap:nowrap; white-space:nowrap;">
-                    <form method="get" class="d-flex align-items-center gap-2 flex-nowrap"
+                    <form method="get" hx-boost="true" hx-push-url="false" hx-target="#pipeline-status-container" hx-swap="outerHTML show:none" class="d-flex align-items-center gap-2 flex-nowrap"
                           style="display:flex; align-items:center; gap:.5rem; flex-wrap:nowrap; margin:0;">
                         <input type="hidden" name="{{ findings_page_param }}" value="1">
                         {% if findings_ordering %}
@@ -187,10 +187,20 @@
                     </div>
                 {% endif %}
 
+                {% if retest_open_findings %}
+                    {{ retest_open_findings|json_script:"aist-retest-open" }}
+                    <div style="display:flex; align-items:center; gap:.5rem; margin-bottom:.5rem;">
+                        <button type="button" id="aist-retest-start" class="btn btn-sm btn-primary" disabled>
+                            <i class="fa-solid fa-rotate mr-1" aria-hidden="true"></i><span>Re-test selected</span>
+                        </button>
+                        <button type="button" id="aist-retest-all" class="btn btn-sm btn-outline-secondary">Select all {{ retest_open_findings|length }} open</button>
+                    </div>
+                {% endif %}
                 <div class="table-responsive aist-findings-table">
                     <table class="table text-sm table-hover align-middle mb-0">
-                        <thead class="bg-gray-50">
+                        <thead class="bg-gray-50" hx-boost="true" hx-push-url="false" hx-target="#pipeline-status-container" hx-swap="outerHTML show:none">
                         <tr>
+                            {% if retest_open_findings %}<th style="width: 36px;"><input type="checkbox" id="aist-retest-page" aria-label="Select findings on this page"></th>{% endif %}
                             <th style="width: 120px;">{% table_sort request "Severity" "severity" None findings_ordering_param findings_page_param %}</th>
                             <th>{% table_sort request "Finding" "title" None findings_ordering_param findings_page_param %}</th>
                             <th>{% table_sort request "Location" "file" None findings_ordering_param findings_page_param %}</th>
@@ -202,6 +212,7 @@
                         <tbody>
                         {% for f in findings_rows %}
                             <tr>
+                                {% if retest_open_findings %}<td>{% if f.id in retest_open_findings %}<input type="checkbox" class="aist-retest-select" value="{{ f.id }}" aria-label="Select finding {{ f.id }}">{% endif %}</td>{% endif %}
                                 <td>
                                     <span class="badge badge-{{ f.severity_class }}">{{ f.severity }}</span>
                                     {% if f.is_false_positive %}
@@ -212,6 +223,8 @@
                                     <a href="{% url 'view_finding' f.id %}" class="font-semibold">
                                         {{ f.title }}
                                     </a>
+                                    {% if f.retest_stage %}<span class="badge badge-info"><i class="fa-solid fa-rotate mr-1" aria-hidden="true"></i>{{ f.retest_stage }}</span>{% endif %}
+                                    {% if f.retest_outcome %}<span class="badge badge-{{ f.retest_outcome_class }}" title="What this re-test answered"><i class="fa-solid fa-rotate mr-1" aria-hidden="true"></i>{{ f.retest_outcome }}</span>{% endif %}
                                     <div class="small text-muted">
                                         #{{ f.id }} · {{ f.date|date:"Y-m-d" }}
                                     </div>
@@ -229,7 +242,7 @@
                                 </td>
                             </tr>
                             <tr>
-                                <td colspan="6" class="p-0">
+                                <td colspan="7" class="p-0">
                                     <div id="finding-details-{{ f.id }}" class="collapse">
                                         <div class="p-3 bg-gray-100 rounded">
                                         <div class="small text-muted mb-1">Description</div>
@@ -244,7 +257,7 @@
                             </tr>
                         {% empty %}
                             <tr>
-                                <td colspan="6" class="text-muted">No findings match the current filters.</td>
+                                <td colspan="7" class="text-muted">No findings match the current filters.</td>
                             </tr>
                         {% endfor %}
                         </tbody>
@@ -252,7 +265,7 @@
                 </div>
 
                 {% if findings_page %}
-                    <div class="clearfix mt-2">
+                    <div class="clearfix mt-2" hx-boost="true" hx-push-url="false" hx-target="#pipeline-status-container" hx-swap="outerHTML show:#aist-findings:top">
                         {% include "dojo/paging_snippet.html" with page=findings_page prefix="findings_" %}
                     </div>
                 {% endif %}

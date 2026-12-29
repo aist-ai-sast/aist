@@ -88,6 +88,11 @@ def acquire_execution_plan_lease(
     return None
 
 
+def taken_slots(resource_key: str) -> int:
+    """How much of a resource's capacity launches hold now."""
+    return PipelineExecutionLease.objects.filter(resource_key=resource_key, released_at__isnull=True).count()
+
+
 def release_execution_lease(*, lease_id: int, request_id: int, now=None) -> bool:
     """Idempotently release ownership while following request-before-lease lock order."""
     release_time = now or timezone.now()

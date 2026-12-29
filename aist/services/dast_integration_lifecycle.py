@@ -5,6 +5,7 @@ from enum import StrEnum
 
 from django.db import transaction
 
+from aist.execution.cancellation import UNFINISHED_LAUNCH
 from aist.models import (
     AISTPipeline,
     AISTProject,
@@ -22,7 +23,6 @@ from aist.models import (
     PipelineExecutionLease,
     PipelineExecutionType,
     PipelineLaunchRequest,
-    PipelineLaunchRequestState,
 )
 from aist.services.pipeline_lifecycle import TERMINAL_PIPELINE_STATUSES
 
@@ -137,18 +137,7 @@ def delete_dast_integration(integration_id: int) -> DastDeleteResult:
             execution_type=PipelineExecutionType.DAST,
             dast_binding_id__in=binding_ids,
         )
-        active_requests = requests.exclude(
-            state__in={
-                PipelineLaunchRequestState.SUPERSEDED,
-                PipelineLaunchRequestState.FAILED,
-                PipelineLaunchRequestState.EXPIRED,
-                PipelineLaunchRequestState.CANCELLED,
-            },
-        ).exclude(
-            state=PipelineLaunchRequestState.DISPATCHED,
-            pipeline__status__in=TERMINAL_PIPELINE_STATUSES,
-        )
-        active_count = active_requests.count()
+        active_count = requests.filter(UNFINISHED_LAUNCH).count()
         active_count += AISTPipeline.objects.filter(
             launch_request__in=requests,
         ).exclude(status__in=TERMINAL_PIPELINE_STATUSES).count()

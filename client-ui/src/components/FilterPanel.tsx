@@ -6,7 +6,8 @@ import SelectField from "./SelectField";
 import TagFilter from "./TagFilter";
 import TextInput from "./TextInput";
 import type { TagFilterValue } from "../lib/tagFilter";
-import { AI_STATUS_OPTIONS, WORK_ITEM_STATUS_OPTIONS } from "../lib/findingsFilterOptions";
+import { SEVERITY_ORDER } from "../lib/badgeStyles";
+import { AI_STATUS_OPTIONS, RETEST_OPTIONS, WORK_ITEM_STATUS_OPTIONS } from "../lib/findingsFilterOptions";
 
 export type FilterPanelProps = {
   products: Project[];
@@ -38,6 +39,8 @@ export type FilterPanelProps = {
   onAiResponseChange: (value: string) => void;
   selectedWorkItemStatus: string;
   onWorkItemStatusChange: (value: string) => void;
+  selectedRetest: string;
+  onRetestChange: (value: string) => void;
   onClearAll: () => void;
 };
 
@@ -71,6 +74,8 @@ export default function FilterPanel({
   onAiResponseChange,
   selectedWorkItemStatus,
   onWorkItemStatusChange,
+  selectedRetest,
+  onRetestChange,
   onClearAll,
 }: FilterPanelProps) {
   return (
@@ -108,7 +113,7 @@ export default function FilterPanel({
         </div>
         <MultiSelectChips
           label="Severity"
-          options={["Critical", "High", "Medium", "Low", "Info"]}
+          options={SEVERITY_ORDER}
           selected={selectedSeverities}
           onChange={onSeveritiesChange}
           onClear={() => onSeveritiesChange([])}
@@ -267,6 +272,21 @@ export default function FilterPanel({
             value={selectedWorkItemStatus}
             onChange={onWorkItemStatusChange}
             options={WORK_ITEM_STATUS_OPTIONS}
+          />
+        </div>
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label className="text-xs text-slate-400">Re-test</label>
+            {selectedRetest !== "all" ? (
+              <FilterClearButton onClick={() => onRetestChange("all")} />
+            ) : null}
+          </div>
+          <SelectField
+            label="Re-test"
+            hideLabel
+            value={selectedRetest}
+            onChange={onRetestChange}
+            options={RETEST_OPTIONS}
           />
         </div>
       </div>

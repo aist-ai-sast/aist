@@ -400,7 +400,7 @@ class DastMockEndToEndTests(_DastContractGatewayFixture):
         finding = AISTPipeline.objects.get(pk=scan.pipeline_id).tests.first().finding_set.get()
 
         asked = self.client.post(
-            reverse("aist_admin_api:pipeline_retests", args=[scan.pipeline_id]),
+            reverse("aist_admin_api:findings_retest"),
             {"findings": [{"finding": finding.pk, "note": "Fixed in 2.4"}]}, format="json")
         self.assertEqual(asked.status_code, 202, asked.content)
         retest = PipelineLaunchRequest.objects.get(pk=asked.json()["id"])

@@ -16,6 +16,8 @@ function renderBar(overrides: Partial<BulkEditBarProps> = {}) {
     reasonNote: "",
     onReasonNoteChange: vi.fn(),
     riskAcceptEnabled: true,
+    retestAllowed: false,
+    retestRefusal: "",
     selectedCount: 12,
     visibleSelectableCount: 24,
     allVisibleSelected: false,

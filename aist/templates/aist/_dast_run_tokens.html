@@ -32,7 +32,7 @@
                 <thead><tr><th>Phase</th><th>Tokens</th><th>Model calls</th></tr></thead>
                 <tbody>
                     {% for bucket in dast_run.token_by_phase %}
-                        <tr><td>{{ bucket.key }}{% if bucket.name %} · {{ bucket.name }}{% endif %}</td><td>{{ bucket.total_tokens|default_if_none:"—"|intcomma }}</td><td>{{ bucket.calls|default_if_none:"—"|intcomma }}</td></tr>
+                        <tr><td>{{ bucket.name|default:bucket.key }}</td><td>{{ bucket.total_tokens|default_if_none:"—"|intcomma }}</td><td>{{ bucket.calls|default_if_none:"—"|intcomma }}</td></tr>
                     {% endfor %}
                 </tbody>
             </table>

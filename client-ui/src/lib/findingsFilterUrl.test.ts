@@ -55,6 +55,7 @@ describe("parseFindingsFiltersFromSearch", () => {
       risk: ["risk_accepted", "under_review"],
       aiStatus: "ai_tp",
       workItemStatus: "all",
+      retest: "all",
     });
   });
 });
@@ -104,6 +105,7 @@ describe("buildFindingsFilterSearch", () => {
       risk: ["mitigated", "risk_accepted"],
       aiStatus: "ai_u",
       workItemStatus: "all",
+      retest: "all",
     });
 
     expect(query.toString()).toBe(
@@ -178,6 +180,7 @@ describe("toFindingsApiFilters", () => {
         risk: ["mitigated"],
         aiStatus: "ai_fp",
         workItemStatus: "all",
+        retest: "in_progress",
       },
       { limit: 25, offset: 50, ordering: "-severity" },
     );
@@ -200,6 +203,7 @@ describe("toFindingsApiFilters", () => {
       file: "src/a.ts",
       aiStatus: "ai_fp",
       workItemStatus: undefined,
+      retest: "in_progress",
       severities: ["High"],
       status: "disabled",
       riskStates: ["mitigated"],

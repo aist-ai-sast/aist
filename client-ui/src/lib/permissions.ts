@@ -13,6 +13,11 @@ export function usePermissions(organizationId?: number) {
   return { actions, isLoading: auth.isLoading };
 }
 
+/** Whether the account administers the platform, not only an organization. */
+export function useIsPlatformAdmin(): boolean {
+  return useAuthStatus().data?.allowed_actions?.includes("open_admin") ?? false;
+}
+
 /** Integration types the server lets this account create, change or override. */
 export function useManageableIntegrationTypes(): readonly IntegrationType[] {
   return useAuthStatus().data?.manageable_integration_types ?? [];

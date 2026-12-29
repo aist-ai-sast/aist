@@ -13,6 +13,7 @@ from django.db import OperationalError, transaction
 from django.db.models import Count, TextChoices
 from django.http import HttpResponse
 from django.utils import timezone
+from django.utils.functional import cached_property
 from django_filters import rest_framework as django_filters
 from django_filters.fields import BaseCSVField
 from dojo.api_v2 import serializers as dojo_serializers
@@ -39,6 +40,7 @@ from aist.findings_bulk_lock import (
 )
 from aist.models import AISTAIFindingResponse, AISTPipeline, VersionType
 from aist.services.finding_reopen import reopen_finding
+from aist.services.open_retests import RetestFilter, RetestStage, filter_by_retest, open_retests
 from aist.utils.ai_response import ai_answered_finding_ids
 from aist.work_items.finding_state import (
     LINKED_AT_FIELD,
@@ -131,8 +133,18 @@ class AISTFindingListItemSerializer(dojo_serializers.FindingSerializer):
     # used by the client-ui DAST finding view. The base FindingSerializer's own
     # `endpoints` field returns bare PKs, which isn't useful for display.
     affected_endpoints = serializers.SerializerMethodField()
+    # Null for a finding no re-test covers now.
+    retest = serializers.SerializerMethodField()
     # The subset of ``tags`` inherited from the project. Vendor's serializer excludes it.
     project_tags = serializers.SerializerMethodField()
+
+    @cached_property
+    def _open_retests(self) -> dict[int, RetestStage]:
+        return open_retests()
+
+    @extend_schema_field(serializers.ChoiceField(choices=RetestStage.choices, allow_null=True))
+    def get_retest(self, obj) -> str | None:
+        return self._open_retests.get(obj.pk)
 
     @extend_schema_field(serializers.ListField(child=serializers.CharField()))
     def get_project_tags(self, obj) -> list[str]:
@@ -217,6 +229,7 @@ class AISTFindingFilter(ApiFindingFilter):
         choices=[(value, value) for value in FINDING_API_CHOICES.ai_status],
     )
     work_item_status = django_filters.CharFilter(method="filter_work_item_status")
+    retest = django_filters.ChoiceFilter(method="filter_retest", choices=RetestFilter.choices)
     work_item_linked_gte = django_filters.IsoDateTimeFilter(method="filter_work_item_linked_gte")
     work_item_linked_lte = django_filters.IsoDateTimeFilter(method="filter_work_item_linked_lte")
     ordering = django_filters.OrderingFilter(
@@ -271,6 +284,9 @@ class AISTFindingFilter(ApiFindingFilter):
         if value == "any":
             return queryset.filter(work_item_links__isnull=False).distinct()
         return with_work_item_state(queryset).filter(**{STATE_FIELD: value})
+
+    def filter_retest(self, queryset, name, value):
+        return filter_by_retest(queryset, value)
 
     def _is_date_only_bound(self, key: str) -> bool:
         raw_value = (self.data.get(key) or "").strip()
@@ -429,6 +445,10 @@ class AISTFindingListAPI(AISTAPIView):
             OpenApiParameter(
                 name="work_item_status", required=False, type=str,
                 description="none, any, or the status category of the finding's deciding ticket.",
+            ),
+            OpenApiParameter(
+                name="retest", required=False, type=str, enum=list(RetestFilter.values),
+                description="Findings a re-test covers now, or those a re-test has answered about.",
             ),
             OpenApiParameter(
                 name="work_item_linked_gte", required=False, type=str,

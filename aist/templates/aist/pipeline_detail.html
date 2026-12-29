@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static display_tags %}
 {% block breadcrumbs %}
     <li>
         <a href="{% url 'aist:start_pipeline' %}">AIST Pipelines</a>
@@ -22,6 +22,10 @@
 
     {# --- Status specific UI --- #}
     {% include "aist/_pipeline_status_container.html" %}
+    {# The panel above gains its findings when the pipeline ends, so its re-test controls are always served. #}
+    <div id="aist-retest" data-preview-url="{% url 'aist_admin_api:findings_retest_preview' %}"
+         data-start-url="{% url 'aist_admin_api:findings_retest' %}" data-pipelines-url="{% url 'aist:pipeline_list' %}"></div>
+    <script src="{% static 'aist/js/retest.js' %}?v={% static_v 'aist/js/retest.js' %}" defer></script>
 
     <hr/>
 
@@ -617,7 +621,8 @@
 
             // ---------- Status SSE ----------
             // The stream says when the status changes; the panel then refreshes itself through htmx.
-            const srcStatus = new EventSource("{% url 'aist:pipeline_status_stream' pipeline.id %}");
+            const srcStatus = new EventSource("{% url 'aist:pipeline_status_stream' pipeline.id %}?shown={{ pipeline_state_key|urlencode }}");
+            let statusChanged = false;
             let statusPollTimer = null;
             const statusPollIntervalMs = 5000;
 
@@ -659,23 +664,28 @@
                 runHydrator(panel);
             });
 
+            // The stream names what this page shows, so whatever it missed arrives as its next event.
+            srcStatus.onopen = stopStatusPolling;
+
             srcStatus.onmessage = (evt) => {
                 if (evt?.data) setStatusText(evt.data);
             };
 
             srcStatus.addEventListener("status", (evt) => {
+                statusChanged = true;
                 if (evt?.data) setStatusText(evt.data);
                 stopStatusPolling();
                 refreshStatusPanel();
             });
 
             srcStatus.addEventListener("done", (evt) => {
+                stopStatusPolling();
+                srcStatus.close();
+                if (!statusChanged) return;
                 setStatusText(evt?.data || "FINISHED");
                 refreshStatusPanel();
                 setTimeout(refreshStatusPanel, 1500);
                 setTimeout(refreshStatusPanel, 4000);
-                stopStatusPolling();
-                srcStatus.close();
             });
 
             srcStatus.onerror = () => {

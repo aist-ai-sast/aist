@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from aist.models import RetestOutcome
+from aist.execution.dast import DAST_CONCURRENT_RUNS, dast_resource_key
+from aist.execution.leases import taken_slots
+from aist.models import AISTPipeline, PipelineLaunchRequest, PipelineLaunchRequestState, RetestOutcome
 from aist.parser_overrides import DAST_SCAN_TYPE
 from aist.pipeline_args import PipelineArguments
 from aist.retest_contracts import RetestAnswer, RetestRequest
@@ -30,16 +32,38 @@ class DastRetestSource(RetestSource):
 
     def request(self, choices: Iterable[RetestChoice], *, tier: str = "", stand: str = "") -> RetestRequest:
         """One subject per affected instance, unless a choice names one."""
+        chosen = self.chosen(choices)
+        runs = self._runs_that_found([candidate.finding.pk for _choice, candidate in chosen])
         subjects = {
             (choice.finding, found_at): candidate.subject(
-                found_at=found_at, address=choice.address, note=choice.note)
-            for choice, candidate in self.chosen(choices)
+                found_at=found_at, address=choice.address, note=choice.note,
+                source_run=runs.get(choice.finding) or "")
+            for choice, candidate in chosen
             for found_at in self._instances(choice, candidate)
         }
-        metadata = getattr(self.pipeline, "dast_run_metadata", None)
-        return RetestRequest(
-            source_pipeline=self.pipeline.pk, source_run=metadata.run_id if metadata else "",
-            subjects=tuple(subjects.values()), tier=tier, stand=stand,
+        return RetestRequest(subjects=tuple(subjects.values()), tier=tier, stand=stand)
+
+    def pipelines(self) -> QuerySet[AISTPipeline]:
+        """Those of the same target binding: a run prepares and tests one target."""
+        return AISTPipeline.objects.filter(dast_binding=self.pipeline.dast_binding_id)
+
+    def _runs_that_found(self, findings: list[int]) -> dict[int, str]:
+        """The latest run that reported each finding."""
+        return dict(
+            self.pipelines().filter(tests__finding__in=findings).order_by("created")
+            .values_list("tests__finding", "dast_run_metadata__run_id"))
+
+    def queue_notice(self) -> str:
+        integration = self.pipeline.dast_binding.target.integration_id
+        waiting = PipelineLaunchRequest.objects.filter(
+            dast_binding__target__integration=integration, state=PipelineLaunchRequestState.PENDING).count()
+        running = taken_slots(dast_resource_key(integration))
+        if not waiting and running < DAST_CONCURRENT_RUNS:
+            return ""
+        ahead = f" {waiting} more {'launch is' if waiting == 1 else 'launches are'} already waiting." if waiting else ""
+        return (
+            f"This organization's DAST is busy and takes {DAST_CONCURRENT_RUNS} run at a time.{ahead} "
+            "The re-test will wait in the queue."
         )
 
     @staticmethod

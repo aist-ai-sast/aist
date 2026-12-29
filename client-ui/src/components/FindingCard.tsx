@@ -8,6 +8,7 @@ import { getFindingStatusBadges, isDastFinding } from "../lib/findingStatus";
 import { PROVIDER_ICON_PATHS } from "../lib/providerIcons";
 import AiVerdictBadge from "./AiVerdictBadge";
 import { CodeEvidenceIcon, GlobeIcon, LineIcon } from "./findingIcons";
+import RetestBadge from "./retest/RetestBadge";
 import FindingSnippetPreview from "./FindingSnippetPreview";
 
 function EndpointsPreview({ endpoints }: { endpoints: string[] }) {
@@ -137,6 +138,7 @@ export default function FindingCard({
               {status}
             </span>
           ))}
+          {finding.retest ? <RetestBadge stage={finding.retest} /> : null}
         </div>
         <span
           className={[

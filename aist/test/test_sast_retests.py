@@ -280,7 +280,7 @@ class SastRetestLaunchTests(SastRetestTestCase):
         self.imported(self.source, SEMGREP, line=20)
 
         response = self.browser.post(
-            reverse("aist_admin_api:pipeline_retests", args=[self.source.pk]),
+            reverse("aist_admin_api:findings_retest"),
             {"findings": [{"finding": found.pk}], "trigger_project_version": self.fixed.pk},
             content_type="application/json")
 
@@ -292,6 +292,19 @@ class SastRetestLaunchTests(SastRetestTestCase):
         self.assertEqual(
             [row.finding for row in PipelineLaunchData(launch.initial_launch_data_snapshot).retest.subjects],
             [found.pk])
+
+    def test_defects_of_different_versions_are_not_checked_on_one_of_them(self):
+        old = self.imported(self.source, SEMGREP, line=10)
+        later = self.pipeline("later-scan", {
+            "project_version": self.fixed.pk, "analyzers": ["semgrep"], "selected_languages": ["python"],
+        }, version=self.fixed)
+        new = self.imported(later, SEMGREP, line=30)
+        source = retest_source(later)
+
+        with self.assertRaises(RetestRequestError):
+            source.arguments(source.request([RetestChoice(old.pk), RetestChoice(new.pk)]))
+
+        self.assertEqual(source.source_version(source.request([RetestChoice(new.pk)])), FIXED_IN)
 
     def test_an_address_means_nothing_in_the_source(self):
         found = self.imported(self.source, SEMGREP, line=10)

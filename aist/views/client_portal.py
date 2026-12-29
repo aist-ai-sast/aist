@@ -155,6 +155,8 @@ def build_routes() -> dict[str, Any]:
             "TASKID",
             "task_id",
         ),
+        "findings_retest_url": reverse("aist_admin_api:findings_retest"),
+        "findings_retest_preview_url": reverse("aist_admin_api:findings_retest_preview"),
         "dast_integration_import_url": _replace_int_placeholder(
             reverse("aist_admin_api:organization_dast_integration_import", kwargs={"org_id": 0}),
             "org_id",

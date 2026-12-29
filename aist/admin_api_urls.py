@@ -29,8 +29,9 @@ from aist.api.dast_targets import (
 )
 from aist.api.finding_retests import (
     FindingRetestAPI,
+    FindingsRetestAPI,
+    FindingsRetestPreviewAPI,
     PipelineRetestAPI,
-    PipelineRetestPreviewAPI,
 )
 from aist.api.gerrit_integration import ImportProjectFromGerritAPI
 from aist.api.gitea_integration import ImportProjectFromGiteaAPI
@@ -187,8 +188,8 @@ urlpatterns = [
     path("pipelines/<str:pipeline_id>/dast-queue/command/<str:request_id>/", PipelineDastQueueCommandOutcomeAPI.as_view(),
          name="pipeline_dast_queue_command_outcome"),
     path("pipelines/<str:pipeline_id>/retests/", PipelineRetestAPI.as_view(), name="pipeline_retests"),
-    path("pipelines/<str:pipeline_id>/retests/preview/", PipelineRetestPreviewAPI.as_view(),
-         name="pipeline_retest_preview"),
+    path("findings/retests/", FindingsRetestAPI.as_view(), name="findings_retest"),
+    path("findings/retests/preview/", FindingsRetestPreviewAPI.as_view(), name="findings_retest_preview"),
     path("findings/<int:finding_id>/retests/", FindingRetestAPI.as_view(), name="finding_retests"),
     path("projects/<int:project_id>/dast-onboarding/", ProjectDastOnboardingAPI.as_view(),
          name="project_dast_target_onboarding"),

@@ -8,14 +8,7 @@ import { QueueNotices } from "./QueueNotices.jsx";
 import QueueWorkbench from "./QueueWorkbench.jsx";
 import { useQueueCommand } from "./useQueueCommand.js";
 import { useRunQueue } from "./useRunQueue.js";
-
-/** `crypto.randomUUID` exists only on a secure origin; the admin may be served over plain HTTP. */
-const newRequestId = () =>
-  crypto.randomUUID?.() ??
-  "aist-" +
-    Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) =>
-      value.toString(16).padStart(2, "0"),
-    ).join("");
+import { newRequestId } from "../../lib/requestId";
 
 /** One DAST run's queue: it keeps itself current and sends the operator's commands. */
 export default function RunQueue({

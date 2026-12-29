@@ -6,6 +6,7 @@ import { type FindingCloseReason, useExportFinding } from "../lib/mutations";
 import { useToast } from "./ToastProvider";
 import FindingStatusActions from "./FindingStatusActions";
 import FindingSeverityControl from "./FindingSeverityControl";
+import RetestButton from "./retest/RetestButton";
 import { Link } from "react-router-dom";
 import { getRoute } from "../lib/routes";
 
@@ -24,6 +25,8 @@ type DetailPanelProps = {
   onReopened?: (findingId: number) => void;
   onSeverityChanged?: (findingId: number, severity: "Critical" | "High" | "Medium" | "Low" | "Info") => void;
   isStatusEditLocked?: boolean;
+  /** Present only for a platform administrator on an open finding. */
+  onRetest?: () => void;
 };
 
 export default function DetailPanel({
@@ -39,6 +42,7 @@ export default function DetailPanel({
   onReopened,
   onSeverityChanged,
   isStatusEditLocked = false,
+  onRetest,
 }: DetailPanelProps) {
   const exportFinding = useExportFinding();
   const toast = useToast();
@@ -53,6 +57,8 @@ export default function DetailPanel({
 
   const exportDisabled = !finding?.id;
   const headerAction = (
+    <div className="flex items-center gap-2">
+    {onRetest ? <RetestButton finding={finding} onRetest={onRetest} /> : null}
     <button
       className="aist-icon-button h-10 disabled:opacity-50"
       onClick={() => {
@@ -84,6 +90,7 @@ export default function DetailPanel({
       </svg>
       Export
     </button>
+    </div>
   );
 
   const content = (

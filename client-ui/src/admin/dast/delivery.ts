@@ -4,6 +4,7 @@ import { ApiError, fetchJson, postFormData, toUserMessage } from "../../lib/api"
 import {
   DELETE_ACTION, onboardingErrorText, type OnboardingAction, type OnboardingDecision, type OnboardingDocument, type OnboardingReceipt,
 } from "../../lib/dastOnboarding";
+import { newRequestId } from "../../lib/requestId";
 
 const RECEIPT_INTERVAL_MS = 2_000;
 
@@ -86,7 +87,7 @@ export function useDelivery({ taskUrl, receiptUrl, active, onSettled }: {
       file,
       state: "sending",
       decision: structuredClone({
-        request_id: crypto.randomUUID(),
+        request_id: newRequestId(),
         action: action.id,
         values,
         context: action.context ?? {},

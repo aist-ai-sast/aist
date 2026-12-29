@@ -1,7 +1,7 @@
-import type { FindingFilters, RiskState, Severity } from "../types";
+import type { FindingFilters, RetestFilter, RiskState, Severity } from "../types";
+import { SEVERITY_ORDER } from "./badgeStyles";
 import { EMPTY_TAG_FILTER, normalizeTagFilter, type TagFilterValue } from "./tagFilter";
 
-const SEVERITY_ORDER: Severity[] = ["Critical", "High", "Medium", "Low", "Info"];
 const RISK_ORDER: RiskState[] = ["risk_accepted", "under_review", "mitigated"];
 
 export type FindingsFilterUrlState = {
@@ -25,6 +25,7 @@ export type FindingsFilterUrlState = {
   risk: RiskState[];
   aiStatus: string;
   workItemStatus: "all" | "none" | "any" | "OPEN" | "IN_PROGRESS" | "DONE" | "CANCELLED" | "UNKNOWN";
+  retest: "all" | RetestFilter;
 };
 
 export type FindingStatusFilter = FindingsFilterUrlState["status"];
@@ -50,6 +51,7 @@ export const DEFAULT_FINDINGS_FILTERS: FindingsFilterUrlState = {
   risk: [],
   aiStatus: "All",
   workItemStatus: "all",
+  retest: "all",
 };
 
 const FINDING_STATUS_VALUES = new Set<FindingStatusFilter>(["All", "Active", "Non-Active"]);
@@ -90,6 +92,10 @@ function _parseWorkItemStatus(params: URLSearchParams): FindingsFilterUrlState["
   if (legacy === "yes" || legacy === "true") return "any";
   if (legacy === "no" || legacy === "false") return "none";
   return "all";
+}
+
+function parseRetest(raw: string | null): FindingsFilterUrlState["retest"] {
+  return raw === "in_progress" || raw === "done" ? raw : "all";
 }
 
 // `tags` (any of) and `tags__and` (all of) mirror the API one to one; a link
@@ -163,6 +169,7 @@ export function parseFindingsFiltersFromSearch(params: URLSearchParams): Finding
     risk: orderByPriority(riskRaw, RISK_ORDER),
     aiStatus: params.get("ai_status") || "All",
     workItemStatus: _parseWorkItemStatus(params),
+    retest: parseRetest(params.get("retest")),
   };
 }
 
@@ -193,6 +200,7 @@ export function buildFindingsFilterSearch(state: FindingsFilterUrlState): URLSea
   if (state.risk.includes("mitigated")) params.set("is_mitigated", "true");
   if (state.aiStatus && state.aiStatus !== "All") params.set("ai_status", state.aiStatus);
   if (state.workItemStatus && state.workItemStatus !== "all") params.set("work_item_status", state.workItemStatus);
+  if (state.retest !== "all") params.set("retest", state.retest);
   return params;
 }
 
@@ -221,6 +229,7 @@ export function toFindingsApiFilters(
         ? undefined
         : (state.aiStatus as "has_ai" | "no_ai" | "ai_tp" | "ai_fp" | "ai_u"),
     workItemStatus: state.workItemStatus !== "all" ? state.workItemStatus : undefined,
+    retest: state.retest !== "all" ? state.retest : undefined,
     severities: state.severities.length ? state.severities : undefined,
     status: state.status === "Active" ? "enabled" : state.status === "Non-Active" ? "disabled" : undefined,
     riskStates: state.risk.length ? state.risk : undefined,

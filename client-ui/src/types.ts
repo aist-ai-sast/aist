@@ -34,6 +34,9 @@ export type WorkItemLink = {
   provider: number | null;
 };
 
+/** The values of the API's `retest` filter. */
+export type RetestFilter = "in_progress" | "done";
+
 export type FindingFilters = {
   projectId?: number;
   pipelineId?: string;
@@ -60,6 +63,7 @@ export type FindingFilters = {
   tagMatchMode?: "any" | "all";
   excludedTags?: string[];
   workItemStatus?: string;
+  retest?: RetestFilter;
   limit?: number;
   offset?: number;
   ordering?: string;
@@ -100,6 +104,8 @@ export type Finding = {
   sourceFileLink?: string;
   lastStatusUpdate?: string;
   isRegression?: boolean;
+  /** How far the re-test it is in has got; absent when no re-test covers it. */
+  retest?: "queued" | "running";
   workItems?: WorkItemLink[];
   dynamicFinding?: boolean;
   affectedEndpoints?: string[];

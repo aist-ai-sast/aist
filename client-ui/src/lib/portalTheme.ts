@@ -52,6 +52,11 @@ export const portalTheme: ThemeConfig = {
       fontWeight: 500,
     },
     Modal: { boxShadow: `0 0 0 1px ${night[500]}, ${boxShadow.panel}` },
+    Select: {
+      optionSelectedBg: night[600],
+      optionActiveBg: night[700],
+      optionSelectedColor: "#ffffff",
+    },
     Table: {
       colorBgContainer: night[700],
       headerBg: night[600],

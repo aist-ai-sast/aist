@@ -1,5 +1,7 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { useIsPlatformAdmin } from "../lib/permissions";
+import { canRetest } from "../lib/findingStatus";
 import BulkEditBar, { type BulkAction } from "../components/BulkEditBar";
 import FilterPanel from "../components/FilterPanel";
 import FilterToggleButton from "../components/FilterToggleButton";
@@ -24,6 +26,7 @@ import { useFindingsFilterState } from "../lib/useFindingsFilterState";
 import ActiveFiltersBar from "../components/ActiveFiltersBar";
 import PermissionGate from "../components/PermissionGate";
 
+const RetestDialog = lazy(() => import("../components/retest/PortalRetestDialog"));
 const DetailPanel = lazy(() => import("../components/DetailPanel"));
 
 export default function FindingsPage() {
@@ -31,13 +34,16 @@ export default function FindingsPage() {
   const [selectedSort, setSelectedSort] = useState<FindingsSortKey>("severity");
   const [selectedSortDirection, setSelectedSortDirection] = useState<"asc" | "desc">("desc");
   const [findingOverrides, setFindingOverrides] = useState<Record<number, Partial<Finding>>>({});
-  const [selectedFindingIds, setSelectedFindingIds] = useState<number[]>([]);
+  const [selectedFindings, setSelectedFindings] = useState<Finding[]>([]);
+  const selectedFindingIds = useMemo(() => selectedFindings.map((finding) => finding.id), [selectedFindings]);
   const [bulkEditMode, setBulkEditMode] = useState<boolean>(false);
   const [bulkAction, setBulkAction] = useState<BulkAction>("close");
   const [bulkCloseReason, setBulkCloseReason] = useState<FindingCloseReason>("mitigated");
   const [bulkReasonNote, setBulkReasonNote] = useState<string>("");
   const [bulkLockedFindingIds, setBulkLockedFindingIds] = useState<number[]>([]);
   const toast = useToast();
+  const isPlatformAdmin = useIsPlatformAdmin();
+  const [retesting, setRetesting] = useState<number[] | null>(null);
   const searchParams = useMemo(
     () => new URLSearchParams(location.search),
     [location.search],
@@ -117,12 +123,12 @@ export default function FindingsPage() {
     });
   }, [findingsQuery.data, projectsById, aiVerdictMap, findingOverrides]);
 
-  const editableFindingIds = useMemo(() => {
+  const acceptsBulkAction = useCallback((finding: Finding) => {
     const action = bulkAction === "risk_accept" ? "risk_accept" : "finding_edit";
-    return new Set(findings.filter((finding) =>
-      projectsById.get(finding.projectId ?? 0)?.allowedActions.includes(action),
-    ).map((finding) => finding.id));
-  }, [bulkAction, findings, projectsById]);
+    return (bulkAction !== "retest" || canRetest(finding)) &&
+      Boolean(projectsById.get(finding.projectId ?? 0)?.allowedActions.includes(action));
+  }, [bulkAction, projectsById]);
+  const editableFindings = useMemo(() => findings.filter(acceptsBulkAction), [acceptsBulkAction, findings]);
   const { open: filterPanelOpen, toggle: toggleFilterPanel } = useFilterPanelOpen({
     page: "findings",
     hasFilters: filters.chips.length > 0,
@@ -143,9 +149,13 @@ export default function FindingsPage() {
   }, [findings, expandedIds.length]);
 
   useEffect(() => {
-    if (!selectedFindingIds.length) return;
-    setSelectedFindingIds((current) => current.filter((id) => editableFindingIds.has(id)));
-  }, [editableFindingIds, selectedFindingIds.length]);
+    // A selected finding on another page keeps the state it was selected in.
+    const shown = new Map(findings.map((finding) => [finding.id, finding]));
+    setSelectedFindings((current) => {
+      const next = current.map((finding) => shown.get(finding.id) ?? finding).filter(acceptsBulkAction);
+      return next.length === current.length && next.every((finding, index) => finding === current[index]) ? current : next;
+    });
+  }, [acceptsBulkAction, findings]);
 
   const filterSearchKey = buildFindingsFilterSearch(filters.debounced).toString();
   useEffect(() => {
@@ -206,35 +216,35 @@ export default function FindingsPage() {
   const selectedFindingsCount = selectedFindingIds.length;
   const selectedFindingIdsSet = useMemo(() => new Set(selectedFindingIds), [selectedFindingIds]);
   const bulkLockedFindingIdsSet = useMemo(() => new Set(bulkLockedFindingIds), [bulkLockedFindingIds]);
-  const selectableVisibleFindingIds = useMemo(
-    () => [...editableFindingIds].filter((id) => !bulkLockedFindingIdsSet.has(id)),
-    [bulkLockedFindingIdsSet, editableFindingIds],
+  const selectableVisibleFindings = useMemo(
+    () => editableFindings.filter((finding) => !bulkLockedFindingIdsSet.has(finding.id)),
+    [bulkLockedFindingIdsSet, editableFindings],
   );
   const allVisibleSelected = useMemo(
-    () => selectableVisibleFindingIds.length > 0
-      && selectableVisibleFindingIds.every((id) => selectedFindingIdsSet.has(id)),
-    [selectableVisibleFindingIds, selectedFindingIdsSet],
+    () => selectableVisibleFindings.length > 0
+      && selectableVisibleFindings.every((finding) => selectedFindingIdsSet.has(finding.id)),
+    [selectableVisibleFindings, selectedFindingIdsSet],
   );
-  const bulkRiskAcceptEnabled = findings.every((finding) =>
-    !selectedFindingIdsSet.has(finding.id) || projectsById.get(finding.projectId ?? 0)?.fullRiskAcceptance,
+  const bulkRiskAcceptEnabled = selectedFindings.every((finding) =>
+    projectsById.get(finding.projectId ?? 0)?.fullRiskAcceptance,
   );
-  const canRunBulkAction =
+  const retestRefusal = new Set(selectedFindings.map((finding) => finding.projectId)).size > 1
+    ? "Select findings of one project: one pipeline checks them all." : "";
+  const canRunBulkAction = bulkAction === "retest" ? selectedFindingsCount > 0 && !retestRefusal :
     selectedFindingsCount > 0 &&
-    selectedFindingIds.every((id) => editableFindingIds.has(id)) &&
+    selectedFindings.every(acceptsBulkAction) &&
     bulkReasonNote.trim().length > 0 &&
     !bulkStatusMutation.isPending &&
     (bulkAction !== "risk_accept" || bulkRiskAcceptEnabled);
   const toggleBulkFindingSelection = (findingId: number, checked: boolean) => {
-    setSelectedFindingIds((current) => {
-      if (checked) {
-        return current.includes(findingId) ? current : [...current, findingId];
-      }
-      return current.filter((id) => id !== findingId);
-    });
+    setSelectedFindings((current) => [
+      ...current.filter((finding) => finding.id !== findingId),
+      ...(checked ? findings.filter((finding) => finding.id === findingId) : []),
+    ]);
   };
   const toggleBulkEditMode = () => {
     if (bulkEditMode) {
-      setSelectedFindingIds([]);
+      setSelectedFindings([]);
       setBulkReasonNote("");
       setBulkLockedFindingIds([]);
       setBulkAction("close");
@@ -242,18 +252,16 @@ export default function FindingsPage() {
     setBulkEditMode(!bulkEditMode);
   };
   const toggleSelectAllVisible = (checked: boolean) => {
-    setSelectedFindingIds((current) => {
-      const next = new Set(current);
-      for (const findingId of selectableVisibleFindingIds) {
-        if (checked) next.add(findingId);
-        else next.delete(findingId);
-      }
-      return [...next];
-    });
+    const visible = new Set(selectableVisibleFindings.map((finding) => finding.id));
+    setSelectedFindings((current) => [
+      ...current.filter((finding) => !visible.has(finding.id)),
+      ...(checked ? selectableVisibleFindings : []),
+    ]);
   };
 
   const applyBulkStatus = () => {
     if (!canRunBulkAction) return;
+    if (bulkAction === "retest") { setRetesting([...selectedFindingIds]); return; }
     const findingIds = [...selectedFindingIds];
     const reason = bulkReasonNote.trim();
     // Capture mutable state values at call-time so async callbacks are not
@@ -321,7 +329,7 @@ export default function FindingsPage() {
               return next;
             });
           }
-          setSelectedFindingIds([]);
+          setSelectedFindings([]);
           setBulkReasonNote("");
           toast.push(`Updated ${result.updated_count} findings.`, "success");
         },
@@ -420,7 +428,7 @@ export default function FindingsPage() {
           <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:items-end">
             <PermissionGate
               action="finding_edit"
-              decision={bulkEditMode || editableFindingIds.size > 0}
+              decision={bulkEditMode || editableFindings.length > 0}
             >
               <button
                 className="aist-icon-button h-10 w-full sm:w-auto text-xs font-semibold uppercase tracking-[0.14em]"
@@ -480,11 +488,13 @@ export default function FindingsPage() {
             reasonNote={bulkReasonNote}
             onReasonNoteChange={setBulkReasonNote}
             riskAcceptEnabled={bulkRiskAcceptEnabled}
+            retestAllowed={isPlatformAdmin}
+            retestRefusal={retestRefusal}
             selectedCount={selectedFindingsCount}
-            visibleSelectableCount={selectableVisibleFindingIds.length}
+            visibleSelectableCount={selectableVisibleFindings.length}
             allVisibleSelected={allVisibleSelected}
             onToggleSelectVisible={() => toggleSelectAllVisible(!allVisibleSelected)}
-            onClearSelection={() => setSelectedFindingIds([])}
+            onClearSelection={() => setSelectedFindings([])}
             onExit={toggleBulkEditMode}
             onApply={applyBulkStatus}
             canApply={canRunBulkAction}
@@ -524,7 +534,7 @@ export default function FindingsPage() {
                     <div key={finding.id} className="space-y-3">
                       <FindingCard
                         finding={finding}
-                        showBulkSelection={bulkEditMode && editableFindingIds.has(finding.id)}
+                        showBulkSelection={bulkEditMode && acceptsBulkAction(finding)}
                         selectedForBulk={selectedFindingIdsSet.has(finding.id)}
                         onToggleBulkSelection={toggleBulkFindingSelection}
                         bulkLocked={bulkLockedFindingIdsSet.has(finding.id)}
@@ -544,6 +554,7 @@ export default function FindingsPage() {
                               )}
                             >
                               <DetailPanel
+                                onRetest={() => setRetesting([finding.id])}
                                 finding={finding}
                                 projectActions={projectsById.get(finding.projectId ?? 0)?.allowedActions}
                                 aiResponse={aiResponse}
@@ -593,7 +604,11 @@ export default function FindingsPage() {
           ) : null}
         </div>
       </div>
-
+      {retesting ? (
+        <Suspense fallback={null}>
+          <RetestDialog findings={retesting} onClose={() => setRetesting(null)} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

@@ -12,6 +12,17 @@
 @source "./static/aist/js/**/*.js";
 
 /*
+ * An Ant Design field shows its focus once.
+ *
+ * The platform's Tailwind forms plugin rings every focused <input>. Ant Design draws the focus
+ * itself, often on the frame around the <input>, so a second rectangle appeared inside the field.
+ * In the base layer this drops only the plugin's ring: Ant Design's own styles are unlayered.
+ */
+@layer base {
+  :is(input, textarea)[class*="ant-"]:focus { box-shadow: none; }
+}
+
+/*
  * A checkbox that is both checked and disabled must still read as checked.
  *
  * The start-pipeline form shows a project's required languages this way. The platform's

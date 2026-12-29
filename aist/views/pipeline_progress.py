@@ -23,7 +23,7 @@ def pipeline_status_stream(request, pipeline_id: str):
     if not get_authorized_aist_pipelines(Permissions.Product_View, user=request.user).filter(id=pipeline_id).exists():
         raise Http404(ERR_PIPELINE_NOT_FOUND)
 
-    return pipeline_status_stream_response(pipeline_id)
+    return pipeline_status_stream_response(pipeline_id, shown=request.GET.get("shown", ""))
 
 
 @login_required

@@ -66,6 +66,7 @@ export type FindingApi = {
   found_by?: number[];
   last_status_update?: string;
   is_regression?: boolean;
+  retest?: Finding["retest"] | null;
   finding_meta?: { name: string; value: string }[];
   work_items?: WorkItemLinkApi[];
   dynamic_finding?: boolean;
@@ -276,6 +277,7 @@ export function buildFindingsParams(
       : {}),
     ...(filters.ordering ? { ordering: filters.ordering } : {}),
     ...(filters.workItemStatus ? { work_item_status: filters.workItemStatus } : {}),
+    ...(filters.retest ? { retest: filters.retest } : {}),
   });
 }
 
@@ -313,6 +315,7 @@ function mapFindingApiToUi(item: FindingApi): Finding {
     testId: item.test ?? null,
     lastStatusUpdate: item.last_status_update ?? undefined,
     isRegression: item.is_regression ?? false,
+    retest: item.retest ?? undefined,
     workItems: item.work_items?.map((wi): WorkItemLink => ({
       id: wi.id,
       externalKey: wi.external_key,

@@ -33,6 +33,14 @@ const ADMIN_BUNDLES: Record<string, UserConfig> = {
     directory: "queue", entry: "index.jsx", name: "AistDastQueue", file: "dast-queue",
     licences: ["react/LICENSE", "antd/LICENSE", "echarts/LICENSE"],
   }),
+  "admin-select": adminBundle({
+    directory: "select", entry: "index.tsx", name: "AistSelect", file: "select-field",
+    licences: ["react/LICENSE", "antd/LICENSE"],
+  }),
+  "admin-retest": adminBundle({
+    directory: "retest", entry: "index.tsx", name: "AistRetest", file: "retest",
+    licences: ["react/LICENSE", "antd/LICENSE"],
+  }),
   "admin-dast": adminBundle({
     directory: "dast", entry: "index.tsx", name: "AistDast", file: "dast-admin",
     licences: ["@ant-design/x/LICENSE", "react/LICENSE", "antd/LICENSE", "@rjsf/core/LICENSE.md", "fast-json-patch/LICENSE.txt"],

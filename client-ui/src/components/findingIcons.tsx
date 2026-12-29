@@ -113,3 +113,10 @@ export const LinkIcon = icon(
 );
 
 export const LineIcon = icon(<path d="M9 4 7 20M17 4l-2 16M4 9h16M4 15h16" />);
+
+export const RetestIcon = icon(
+  <>
+    <path d="M20 11a8 8 0 0 0-14.3-4L3 9.5M3 4v5.5h5.5" />
+    <path d="M4 13a8 8 0 0 0 14.3 4l2.7-2.5M21 20v-5.5h-5.5" />
+  </>,
+);

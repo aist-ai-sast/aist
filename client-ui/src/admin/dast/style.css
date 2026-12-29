@@ -184,8 +184,6 @@
 .dast-steps li { margin-bottom: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dast-steps small { display: block; color: var(--color-text-muted); }
 .dast-reply.ant-sender { flex-shrink: 0; width: auto; margin: 0 12px 12px; overflow: hidden; }
-/* The admin page rings every focused field; here the whole reply field shows the focus. */
-.dast-reply .ant-sender-input:focus { box-shadow: none; }
 .dast-activity {
   display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 8px 6px 12px;
   font-size: 13px; background: var(--color-surface-2); border-bottom: 1px solid var(--color-border);

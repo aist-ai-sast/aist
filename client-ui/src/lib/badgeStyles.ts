@@ -18,6 +18,14 @@ const SEVERITY_BAR_CLASSES: Record<Severity, string> = {
   Info: "bg-slate-500",
 };
 
+/** The same scale as names of antd tag colours; `Info` keeps the neutral tag. */
+export const SEVERITY_TAG_COLORS: Partial<Record<Severity, string>> = {
+  Critical: "red",
+  High: "volcano",
+  Medium: "gold",
+  Low: "blue",
+};
+
 export function severityBadgeClass(severity: Severity) {
   return SEVERITY_BADGE_CLASSES[severity];
 }

@@ -15,6 +15,8 @@ from aist.services.retest_answers import apply_retest_answers
 from aist.services.sast_retests import SastRetestRun, SastRetestSource
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from dojo.models import Finding
 
 
@@ -28,11 +30,11 @@ def retest_source(pipeline: AISTPipeline) -> RetestSource:
     raise RetestRequestError(msg)
 
 
-def retest_source_of_finding(finding: Finding) -> RetestSource:
-    """The latest pipeline that reported the finding."""
-    pipeline = AISTPipeline.objects.filter(tests__finding=finding).order_by("-created").first()
+def retest_source_of(findings: Iterable[Finding]) -> RetestSource:
+    """The latest pipeline that reported any of the findings; whether it can take all of them is its own answer."""
+    pipeline = AISTPipeline.objects.filter(tests__finding__in=findings).order_by("-created").first()
     if pipeline is None:
-        msg = "No pipeline reported this finding."
+        msg = "No pipeline reported these findings."
         raise RetestRequestError(msg)
     return retest_source(pipeline)
 

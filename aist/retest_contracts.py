@@ -23,14 +23,16 @@ class RetestSubject:
     #: Where to re-test it: for DAST ``found_at`` or the instance the fix was rolled out on; for SAST ``file:line``.
     address: str
     note: str
+    #: The DAST run that reported it; blank for a SAST finding or a run nobody recorded.
+    source_run: str
     #: The finding's text as it was when the re-test was asked for.
     report: Mapping[str, Any]
 
-    def as_wire(self, source_run: str) -> dict[str, Any]:
+    def as_wire(self) -> dict[str, Any]:
         return {
             "finding_id": self.finding_id,
             "address": self.address,
-            "source_run": source_run,
+            "source_run": self.source_run,
             "note": self.note,
             "finding": dict(self.report),
         }
@@ -48,8 +50,6 @@ class RetestRequest:
 
     """The findings one launch re-tests, and the environment the requester sent it to."""
 
-    source_pipeline: str
-    source_run: str
     subjects: tuple[RetestSubject, ...]
     #: Naming an environment other than the target's default, such as production, permits testing there.
     tier: str = ""
@@ -65,7 +65,7 @@ class RetestRequest:
     def as_wire(self) -> dict[str, Any]:
         """The ``retest`` block of the DAST start and preview requests."""
         return {
-            "findings": [subject.as_wire(self.source_run) for subject in self.subjects],
+            "findings": [subject.as_wire() for subject in self.subjects],
             "tier": self.tier,
             "stand": self.stand,
         }
