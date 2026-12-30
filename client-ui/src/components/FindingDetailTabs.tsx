@@ -92,16 +92,21 @@ export default function FindingDetailTabs({
       {tab === "ai" ? <FindingAiAssessment aiResponse={aiResponse} /> : null}
 
       {tab === "code" ? (
-        <div className="mt-4">
-          {isDast ? (
-            <StepsToReproduce raw={finding.stepsToReproduce} />
-          ) : (
+        <div className="mt-4 space-y-4">
+          {isDast ? null : (
             <CodeSnippet
               filePath={finding.filePath}
               sourceFileLink={finding.sourceFileLink}
               line={finding.line}
             />
           )}
+          {isDast || finding.reproductionSteps?.length || finding.blockingPrecondition?.length ? (
+            <StepsToReproduce
+              steps={finding.reproductionSteps}
+              text={finding.stepsToReproduce}
+              missing={finding.blockingPrecondition}
+            />
+          ) : null}
         </div>
       ) : null}
 

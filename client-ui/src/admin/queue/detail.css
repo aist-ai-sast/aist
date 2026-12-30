@@ -61,31 +61,19 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.aist-queue-overlay .fact-strip {
-  display: flex;
-  gap: 20px;
-  padding: 12px 0 20px;
-  font-size: 13px;
-  flex-wrap: wrap;
+.aist-queue-overlay .card-section {
+  margin: 16px 0;
 }
-.aist-queue-overlay .result {
-  padding: 16px;
-  background: var(--color-ground);
-  border: 1px solid var(--color-border);
-  border-radius: 9px;
-  margin: 12px 0;
+.aist-queue-overlay .card-section h3 {
+  margin: 8px 0 4px;
+  overflow-wrap: anywhere;
 }
-.aist-queue-overlay .result .ant-descriptions {
-  margin-top: 16px;
+.aist-queue-overlay .card-section > .ant-collapse {
+  margin-top: 12px;
 }
 .aist-queue-overlay .row-link.ant-btn {
   padding: 0;
   text-align: start;
-}
-.aist-queue-overlay .objective {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.7;
 }
 .aist-queue-overlay .ant-descriptions-item-content {
   overflow-wrap: anywhere;

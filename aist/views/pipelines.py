@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING
 
@@ -248,10 +247,10 @@ RETEST_OUTCOME_BADGES = {
 
 def _retest_outcomes(pipeline: AISTPipeline) -> dict[int, RetestOutcome]:
     """What a pipeline that is a re-test answered about each finding."""
-    outcomes = defaultdict(list)
-    for finding, outcome in pipeline.finding_retests.values_list("finding", "outcome"):
-        outcomes[finding].append(outcome)
-    return {finding: RetestOutcome.together(answers) for finding, answers in outcomes.items()}
+    return {
+        finding: RetestOutcome(outcome)
+        for finding, outcome in pipeline.finding_retests.values_list("finding", "outcome")
+    }
 
 
 def _retestable_findings(pipeline: AISTPipeline) -> list[int]:

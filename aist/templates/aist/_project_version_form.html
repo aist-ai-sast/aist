@@ -25,7 +25,7 @@
     {% for e in form.source_archive.errors %}<div class="text-sm text-red-600 d-block">{{ e }}</div>{% endfor %}
     <small class="text-muted">Upload .zip/.tar.* with sources. sha256 becomes the version ID.</small>
 
-    <!-- Индикатор прогресса/хеширования -->
+    <!-- Upload and hashing progress -->
     <div id="file-progress" class="mt-2" style="display:none;">
       <div class="fa-solid fa-spinner fa-spin text-sm" role="status" aria-hidden="true"></div>
       <span class="ms-2" id="file-progress-label">Computing hash...</span>

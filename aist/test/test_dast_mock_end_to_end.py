@@ -401,15 +401,15 @@ class DastMockEndToEndTests(_DastContractGatewayFixture):
 
         asked = self.client.post(
             reverse("aist_admin_api:findings_retest"),
-            {"findings": [{"finding": finding.pk, "note": "Fixed in 2.4"}]}, format="json")
+            {"findings": [{"finding": finding.pk, "note": "Fixed in 2.4", "addresses": ["https://qa.example.test"]}]},
+            format="json")
         self.assertEqual(asked.status_code, 202, asked.content)
         retest = PipelineLaunchRequest.objects.get(pk=asked.json()["id"])
         self.assertEqual(self._plan_and_publish(retest).status, LaunchPlanningStatus.READY)
 
         [subject] = dast_execution._prepare_dast_runtime(retest.pipeline_id).command.to_wire()["retest"]["findings"]
-        self.assertEqual(
-            (subject["finding_id"], subject["address"], subject["source_run"], subject["note"]),
-            ("dast-bola-1", "https://admin.example.test", "run-admin-api", "Fixed in 2.4"))
+        self.assertEqual(subject, {
+            "finding_id": "dast-bola-1", "addresses": ["https://qa.example.test"], "note": "Fixed in 2.4"})
 
     def test_onboarding_capacity_clean_findings_and_cancel_follow_one_generic_execution_path(self):
         clean_request = self._enqueue(self.bindings["payments-api"], "Clean target")

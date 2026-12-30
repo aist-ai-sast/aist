@@ -1,6 +1,5 @@
 import { counted } from "../lib/counted";
 import type { Finding } from "../types";
-import { countReproductionSteps } from "../lib/dastNarrative";
 import { formatDateForUI } from "../lib/dateDisplay";
 import { formatProjectVersionText } from "../lib/projectVersion";
 import { findingStatusBadgeClass, severityBadgeClass } from "../lib/badgeStyles";
@@ -59,7 +58,7 @@ export default function FindingCard({
   const createdLabel = formatDateForUI(finding.createdAt) ?? formatDateForUI(finding.date);
   const isDast = isDastFinding(finding);
   const endpointCount = finding.affectedEndpoints?.length ?? 0;
-  const stepCount = isDast ? countReproductionSteps(finding.stepsToReproduce) : 0;
+  const stepCount = finding.reproductionSteps?.length ?? 0;
   return (
     <article
       className={[
@@ -168,10 +167,12 @@ export default function FindingCard({
               <GlobeIcon />
               {counted(endpointCount, "endpoint")}
             </span>
-            <span className="inline-flex items-center gap-1">
-              <CodeEvidenceIcon />
-              {counted(stepCount, "step")}
-            </span>
+            {stepCount ? (
+              <span className="inline-flex items-center gap-1">
+                <CodeEvidenceIcon />
+                {counted(stepCount, "step")}
+              </span>
+            ) : null}
           </>
         ) : (
           <>

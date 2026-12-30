@@ -9,25 +9,42 @@ const present = (v) =>
 const label = (k) =>
   k.replaceAll("_", " ").replace(/^./, (s) => s.toUpperCase());
 
-/** A record's filled values under their own names, as DAST sent them. */
-export function Fields({ value }) {
+function shown(value) {
+  if (React.isValidElement(value)) return value;
+  if (Array.isArray(value) && value.every((v) => typeof v !== "object"))
+    return value.join(", ");
+  if (typeof value === "object")
+    return <pre>{JSON.stringify(value, null, 2)}</pre>;
+  return String(value);
+}
+
+/** Labelled values, those that say something. */
+export function FieldList({ items }) {
+  const filled = items.filter(({ value }) => present(value));
+  if (!filled.length) return null;
   return (
     <Descriptions
       size="small"
       column={1}
       bordered
-      items={Object.entries(value)
-        .filter(([, v]) => present(v))
-        .map(([key, v]) => ({
-          key,
-          label: label(key),
-          children:
-            typeof v === "object" ? (
-              <pre>{JSON.stringify(v, null, 2)}</pre>
-            ) : (
-              String(v)
-            ),
-        }))}
+      items={filled.map(({ key, label, value }) => ({
+        key,
+        label,
+        children: shown(value),
+      }))}
+    />
+  );
+}
+
+/** A record's filled values under their own names, as DAST sent them. */
+export function Fields({ value }) {
+  return (
+    <FieldList
+      items={Object.entries(value).map(([key, value]) => ({
+        key,
+        label: label(key),
+        value,
+      }))}
     />
   );
 }

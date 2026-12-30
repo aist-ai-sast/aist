@@ -4,10 +4,11 @@ import json
 import logging
 import re
 import textwrap
+from typing import TYPE_CHECKING
 
+from django.core.files.base import ContentFile
 from dojo.tools import factory
 from dojo.tools.bearer_cli.parser import BearerCLIParser
-from dojo.tools.generic.json_parser import GenericJSONParser
 from dojo.tools.generic.parser import GenericParser
 from dojo.tools.horusec.parser import HorusecParser
 from dojo.tools.sarif.parser import SarifParser
@@ -22,6 +23,10 @@ from aist.dedupe.canonical import (
     normalize_file_path,
     normalize_rule_key,
 )
+from aist.reproduction import FindingReproduction
+
+if TYPE_CHECKING:
+    from dojo.tools.parser_test import ParserTest
 
 logger = logging.getLogger(__name__)
 
@@ -306,8 +311,10 @@ class _SubtypedGenericParserBase(GenericParser):
     Findings Import" bucket — which canonical dedupe's SUPPORTED_SCAN_TYPES
     allowlist (aist/dedupe/custom.py) does not cover at all.
 
-    Inherits the actual JSON/CSV reading logic from ``GenericParser``; only
-    identity (``ID``) and the resulting test's naming differ. Subclasses that
+    Inherits the actual JSON/CSV reading logic from ``GenericParser``. Its own are
+    the identity (``ID``), the resulting test's naming and, in a JSON report, what
+    AIST keeps of a finding beyond the platform's fields: see ``_read_report``.
+    Subclasses that
     also need to stabilize findings (e.g. Claude's paraphrased-title/drifting-
     line-anchor problem) add that in their own ``get_findings``/``get_tests``
     override on top of this base's.
@@ -325,7 +332,10 @@ class _SubtypedGenericParserBase(GenericParser):
         return f"Generic Findings Import emitted by the {self.ID} analyzer."
 
     def get_tests(self, scan_type, filename):  # type: ignore[no-untyped-def]
-        tests = super().get_tests(scan_type, filename)
+        if filename.name.lower().endswith(".csv"):
+            tests = super().get_tests(scan_type, filename)
+        else:
+            tests = [self._read_report(json.load(filename))]
         for parser_test in tests:
             # GenericJSONParser defaults ParserTest.type to its own ID
             # ("Generic Findings Import"). Reassign so consolidate_dynamic_tests
@@ -333,6 +343,27 @@ class _SubtypedGenericParserBase(GenericParser):
             # (otherwise it produces "Generic Findings Import Scan (X)").
             parser_test.type = scan_type
         return tests
+
+    def _read_report(self, data: dict) -> ParserTest:
+        """
+        Parse a report's findings, each carrying its ``FindingReproduction`` as ``unsaved_reproduction``.
+
+        The generic parser and the ``Finding`` constructor stay the one contract for every other field, so an
+        unsupported one fails the import instead of disappearing.
+        """
+        findings = data.get("findings") or []
+        reproductions = [FindingReproduction.of(finding) for finding in findings]
+        platform_report = json.dumps({
+            **data,
+            "findings": [
+                reproduction.platform_fields(finding)
+                for reproduction, finding in zip(reproductions, findings, strict=True)
+            ],
+        })
+        [parsed] = GenericParser().get_tests(self.ID, ContentFile(platform_report, name="report.json"))
+        for finding, reproduction in zip(parsed.findings, reproductions, strict=True):
+            finding.unsaved_reproduction = reproduction
+        return parsed
 
 
 class _ClaudeGenericParserBase(_SubtypedGenericParserBase):
@@ -397,26 +428,9 @@ class DastReportParser(_SubtypedGenericParserBase):
         if not isinstance(data, dict):
             msg = "DAST report root must be a JSON object."
             raise TypeError(msg)
-        test_internal = GenericJSONParser()._get_test_json(self._readable_report(data))
+        test_internal = self._read_report(data)
         test_internal.type = scan_type
         return [test_internal]
-
-    @classmethod
-    def _readable_report(cls, data: dict) -> dict:
-        """
-        Copy finding mappings because the generic parser consumes pseudo-fields with ``pop``.
-
-        The DAST override adds no second allowed-field list and drops nothing. The existing generic
-        parser and actual ``Finding`` constructor remain the one import contract, so an unsupported
-        producer field fails explicitly instead of disappearing from the imported business finding.
-        """
-        findings = data.get("findings")
-        if not isinstance(findings, list):
-            return data
-        readable = [dict(finding) if isinstance(finding, dict) else finding for finding in findings]
-        # A shallow copy is enough and keeps the caller's report object untouched — the generic
-        # parser mutates the findings it is handed (it pops endpoints/tags off them).
-        return {**data, "findings": readable}
 
     def extract_source_commits(self, filename) -> dict[str, str]:
         """Return ``dast_run_metadata.source_commits`` as ``{repo_name: commit_sha}``."""

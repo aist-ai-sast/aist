@@ -14,6 +14,7 @@ import type {
   ProductSummary,
   Project,
   ProjectVersionType,
+  ReproductionStep,
   Severity,
   TicketCreation,
   WorkItemLink,
@@ -71,6 +72,8 @@ export type FindingApi = {
   work_items?: WorkItemLinkApi[];
   dynamic_finding?: boolean;
   affected_endpoints?: string[];
+  reproduction_steps?: ReproductionStep[];
+  blocking_precondition?: string[];
   steps_to_reproduce?: string | null;
   impact?: string | null;
   mitigation?: string | null;
@@ -333,6 +336,8 @@ function mapFindingApiToUi(item: FindingApi): Finding {
     ].filter(Boolean) as Finding["riskStates"],
     dynamicFinding: item.dynamic_finding ?? false,
     affectedEndpoints: item.affected_endpoints ?? [],
+    reproductionSteps: item.reproduction_steps ?? [],
+    blockingPrecondition: item.blocking_precondition ?? [],
     stepsToReproduce: item.steps_to_reproduce ?? undefined,
     impact: item.impact ?? undefined,
     mitigation: item.mitigation ?? undefined,

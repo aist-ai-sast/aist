@@ -26,10 +26,21 @@ const typedByHand = new Marked(message, {
 /** Formatting a longer message can take the page seconds, in which nothing on it responds. */
 const LONGEST_FORMATTED = 20_000;
 
-function unformatted(value: string): string {
-  const text = document.createElement("p");
-  text.append(...value.split("\n").flatMap((line, index) => index ? [document.createElement("br"), line] : [line]));
-  return text.outerHTML;
+function literal(value: string): string {
+  const text = document.createElement("span");
+  text.textContent = value;
+  return text.innerHTML;
+}
+
+/** Sanitized HTML that loads nothing; undefined for text too long or too deeply nested to format. */
+function formatted(value: string, render: (value: string) => string): string | undefined {
+  if (value.length > LONGEST_FORMATTED) return undefined;
+  try {
+    return DOMPurify.sanitize(render(value), { FORBID_TAGS: ["img"] });
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    throw error;
+  }
 }
 
 /**
@@ -38,14 +49,10 @@ function unformatted(value: string): string {
  * is shown whole as plain text.
  */
 export function renderMarkdownMessage(value: string, { typed = false } = {}): string {
-  if (value.length > LONGEST_FORMATTED) return unformatted(value);
+  const html = formatted(value, (text) => (typed ? typedByHand : written).parse(text) as string);
+  if (html === undefined) return `<p>${value.split("\n").map(literal).join("<br>")}</p>`;
   const body = document.createElement("div");
-  try {
-    body.innerHTML = DOMPurify.sanitize((typed ? typedByHand : written).parse(value) as string, { FORBID_TAGS: ["img"] });
-  } catch (error) {
-    if (error instanceof RangeError) return unformatted(value);
-    throw error;
-  }
+  body.innerHTML = html;
   body.querySelectorAll("a").forEach((link) => {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
@@ -65,7 +72,10 @@ export function renderMarkdownBlock(value: string, headingOffset = 0): string {
   return DOMPurify.sanitize(marked.parser(tokens));
 }
 
-/** Renders a single line of markdown (inline code, emphasis) with no wrapping <p>. */
+/**
+ * Renders a single line of markdown (inline code, emphasis) with no wrapping <p>. Like a message, it shows no HTML of
+ * its own, loads nothing, and is plain text when it cannot be formatted.
+ */
 export function renderMarkdownInline(value: string): string {
-  return DOMPurify.sanitize(marked.parseInline(value) as string);
+  return formatted(value, (text) => written.parseInline(text) as string) ?? literal(value);
 }

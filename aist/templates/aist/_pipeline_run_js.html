@@ -65,7 +65,7 @@
             var scopeKind = scopeRoot.getAttribute("data-aist-scope") || "start";
 
             function qsNameEnds(root, selector, suffix) {
-                // selector пример: 'select', 'input[type="checkbox"]', 'input[type="radio"]'
+                // selector, for example: 'select', 'input[type="checkbox"]', 'input[type="radio"]'
                 return root.querySelector(selector + '[name$="' + suffix + '"]');
             }
 
@@ -743,24 +743,18 @@
             if (window.jQuery && modalEl && parentModal) {
                 var $ = window.jQuery;
 
-                // Важно: обработчик должен быть один (off/on)
                 modalEl.addEventListener("close", function () {
-                    // Показываем родителя обратно
+                    // Show the parent modal again
                     (function (onShown) { parentModal.showModal(); onShown(); })(function () {
-                        // Bootstrap иногда теряет modal-open при nested сценариях
+                        // Bootstrap can lose modal-open with nested modals
                         document.body.classList.add("modal-open");
 
-                        // если backdrop исчез — вернем (только если его нет)
+                        // restore the backdrop when it is gone
                         if (!$(".modal-backdrop").length) {
                             $("<div class='modal-backdrop fade show'></div>").appendTo(document.body);
                         }
 
-                        // пересчитать геометрию модалки (помогает вернуть скролл)
-                        try {
-                        } catch (e) {
-                        }
-
-                        // восстановить overflow/scroll только когда родитель УЖЕ shown
+                        // restore overflow and scroll only once the parent is shown
                         restoreParentScroll();
                     });
 

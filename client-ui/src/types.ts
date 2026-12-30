@@ -69,6 +69,14 @@ export type FindingFilters = {
   ordering?: string;
 };
 
+/** One step that repeats a finding, alike for every scanner. */
+export type ReproductionStep = {
+  action: string;
+  request: string;
+  response: string;
+  meaning: string;
+};
+
 export type Finding = {
   id: number;
   title: string;
@@ -109,6 +117,10 @@ export type Finding = {
   workItems?: WorkItemLink[];
   dynamicFinding?: boolean;
   affectedEndpoints?: string[];
+  /** The steps that repeat the finding; empty when its report gave them as plain text. */
+  reproductionSteps?: ReproductionStep[];
+  /** What was missing to verify the finding in full. */
+  blockingPrecondition?: string[];
   stepsToReproduce?: string;
   impact?: string;
   mitigation?: string;

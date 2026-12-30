@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { QueuePermission } from "./QueueActions.jsx";
 import QueueWorkbench from "./QueueWorkbench.jsx";
 import { finishedRun, measure } from "./testRun.js";
 import { installMatchMediaStub, installPopoverTestEnv } from "../../lib/testPopoverEnv";
@@ -85,8 +86,25 @@ it("lists the work a finished run left unfinished", () => {
   expect(jobTitles()).toEqual(["job-upload"]);
 });
 
+const heading = (id, label) => ({ id, label, help: "", icon: "check", severity: "good" });
+
+/** The place of a card where DAST puts how the job ran, and the row's fields it declares for it. */
+const ATTEMPTS_SECTION = {
+  title: "",
+  groups: [{ heading: heading("attempts", "How it ran"), total: 1, display: "open", row_fields: "attempts", entries: [] }],
+};
+const ATTEMPTS_FIELDS = {
+  attempts: [
+    { name: "session_count", label: "Sessions so far", kind: "text", vocabulary: "" },
+    { name: "sessions", label: "Attempts", kind: "sessions", vocabulary: "" },
+  ],
+};
+
 it("shows how each of a job's attempts ended in its details", () => {
-  show();
+  const run = finishedRun();
+  run.page.items[0].presentation.sections = [ATTEMPTS_SECTION];
+  run.descriptor.card_fields = ATTEMPTS_FIELDS;
+  show("", run);
   fireEvent.click(screen.getByRole("button", { name: "Probe the login form" }));
   const attempts = screen.getByRole("region", { name: "Attempts" });
   const [first, second] = attempts.querySelectorAll("[data-attempt]");
@@ -108,7 +126,62 @@ const showSections = (...sections) => {
   openJob("job-headers", "Check security headers");
 };
 
-const heading = (id, label) => ({ id, label, help: "", icon: "check", severity: "good" });
+it("shows a card as DAST lays it out: the note first, the rest folded, the row's fields where it names them", () => {
+  const run = finishedRun();
+  run.page.items[1].presentation.sections = [
+    {
+      title: "Header check",
+      subtitle: "https://app.example.test",
+      tags: [heading("inconclusive", "Inconclusive")],
+      groups: [
+        {
+          heading: { ...heading("missing", "Missing for full verification"), severity: "attention" },
+          display: "note",
+          entries: [{ id: "m", title: "", facts: [{ label: "", text: "VPN access: every page answers 403.", links: [] }] }],
+        },
+        {
+          heading: heading("conclusion", "Full conclusion"),
+          display: "closed",
+          entries: [{ id: "c", title: "", facts: [{ label: "", text: "Nothing answered.", links: [] }] }],
+        },
+      ],
+    },
+    ATTEMPTS_SECTION,
+  ];
+  run.descriptor.card_fields = ATTEMPTS_FIELDS;
+  run.page.items[1].session_count = 1;
+  show("", run);
+  openJob("job-headers", "Check security headers");
+
+  const note = screen.getByRole("note", { name: "Missing for full verification" });
+  expect(note).toHaveClass("ant-alert-warning");
+  expect(note).toHaveTextContent("VPN access: every page answers 403.");
+  expect(screen.queryByText("Nothing answered.")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Full conclusion"));
+  expect(screen.getByText("Nothing answered.")).toBeInTheDocument();
+  expect(drawerSection("Attempts").getByText("Attempt 1")).toBeInTheDocument();
+  expect(screen.getByText("Sessions so far")).toBeInTheDocument();
+});
+
+it("offers an action DAST keeps to the card there and not in the list", () => {
+  const run = finishedRun();
+  run.descriptor.action_catalog = {
+    rerun: { title: "Run again", verb: "Run this check again", icon: "refresh", in_list: false },
+    cancel: { title: "Cancel", verb: "Cancel this work", icon: "ban" },
+  };
+  run.page.items[1].actions = ["rerun", "cancel"].map((name) => ({ name, method: "POST", href: `runs/r/queue/job-headers/${name}`, fields: [] }));
+  view.rerender(
+    <QueuePermission.Provider value={true}>
+      <QueueWorkbench run={run} ordering="" onOrderingChange={orderingChanged} onCommand={vi.fn()} />
+    </QueuePermission.Provider>,
+  );
+
+  const row = within(container.querySelector('[data-job-id="job-headers"]'));
+  expect(row.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  expect(row.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
+  openJob("job-headers", "Check security headers");
+  expect(screen.getByRole("button", { name: "Run again" })).toBeInTheDocument();
+});
 
 it("lays out the card sections DAST describes and opens the rows they name", () => {
   showSections({
@@ -117,6 +190,7 @@ it("lays out the card sections DAST describes and opens the rows they name", () 
       {
         heading: heading("kept", "Kept"),
         total: 7,
+        display: "open",
         entries: [
           {
             id: "q1",
@@ -160,8 +234,8 @@ it("keeps the groups in DAST's order and shows an untitled entry without a click
   showSections({
     title: "Why this check",
     groups: [
-      { heading: heading("added", "Added"), entries: [entry("a", "first text", "First")] },
-      { heading: heading("waiting", "Waiting"), entries: [entry("b", "second text", "Second")] },
+      { heading: heading("added", "Added"), display: "open", entries: [entry("a", "first text", "First")] },
+      { heading: heading("waiting", "Waiting"), display: "closed", entries: [entry("b", "second text", "Second")] },
       { heading: null, entries: [entry("c", "A closing note.")] },
     ],
   });

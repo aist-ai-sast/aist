@@ -6,22 +6,22 @@ import type { Severity } from "../types";
 import type { TaskStatus } from "./useTaskStatus";
 import { useTaskOutcome } from "./useTaskOutcome";
 
-/** What the requester chose for one finding on one affected address; a blank or absent field keeps it as found. */
-export type RetestChoice = { finding: number; found_at?: string; address?: string; note?: string };
+/** What the requester said about one finding; without addresses it is checked where it was found. */
+export type RetestChoice = { finding: number; addresses?: string[]; note?: string };
 export type RetestPlace = { tier: string; stand: string };
-export type RetestEnvironment = RetestPlace & { label: string; production: boolean };
+export type RetestEnvironment = RetestPlace & { label: string };
 export type RetestRow = {
   finding: number;
   title: string;
   severity: Severity;
-  found_at: string;
-  address: string;
-  /** Where else the target serves the same asset. */
-  places: (RetestPlace & { address: string })[];
-  /** Why it cannot be re-tested at `address`; blank when it can. */
+  /** Where it was found. */
+  addresses: string[];
+  /** Where the target serves the same asset, to choose from. */
+  places: string[];
+  /** Why it cannot be re-tested; blank when it can. */
   refusal: string;
 };
-export type RetestPreview = RetestPlace & {
+export type RetestPreview = {
   project: string;
   /** The source version that would be scanned; blank for findings re-tested against a running system. */
   version: string;
@@ -40,8 +40,8 @@ type PlannedApi = {
   findings: Omit<RetestRow, "places" | "refusal">[];
   outcome_url: string | null;
 };
-type ReceiptApi = RetestPlace & {
-  findings: Pick<RetestRow, "address" | "places" | "refusal">[];
+type ReceiptApi = {
+  findings: { places: { address: string }[]; refusal: string }[];
   environments: RetestEnvironment[];
   refusal: string;
 };
@@ -56,16 +56,13 @@ function previewOf(planned: PlannedApi, receipt: ReceiptApi | null): RetestPrevi
     project: planned.project,
     version: planned.version,
     queueNotice: planned.queue_notice,
-    tier: receipt?.tier ?? "",
-    stand: receipt?.stand ?? "",
     environments: receipt?.environments ?? null,
     refusal: receipt?.refusal ?? "",
     rows: planned.findings.map((row, index) => {
       const answered = receipt?.findings[index];
       return {
         ...row,
-        address: answered?.address || row.address,
-        places: answered?.places ?? [],
+        places: [...new Set(answered?.places.map(({ address }) => address))],
         refusal: answered?.refusal ?? "",
       };
     }),

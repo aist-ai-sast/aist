@@ -37,16 +37,13 @@ _FINDING_POLICY = ResourcePolicy(
 
 class RetestChoiceSerializer(serializers.Serializer):
     finding = serializers.IntegerField(min_value=1)
-    found_at = serializers.CharField(
-        required=False, allow_blank=True, default="", max_length=500,
-        help_text="The affected instance to re-test; blank takes every instance the finding is still open on.",
-    )
-    address = serializers.CharField(
-        required=False, allow_blank=True, default="", max_length=2048,
-        help_text="Where to re-test it when the fix is on another instance; blank keeps `found_at`.",
+    addresses = serializers.ListField(
+        child=serializers.CharField(max_length=2048), required=False, default=list, max_length=50,
+        help_text="Where to check it, for example where the fix was deployed; empty checks it where it was found.",
     )
     note = serializers.CharField(
-        required=False, allow_blank=True, default="", max_length=4096, help_text="What is known about the fix.",
+        required=False, allow_blank=True, default="", max_length=4096,
+        help_text="What is known about the fix, or what to leave out, such as production.",
     )
 
 
@@ -54,7 +51,7 @@ class RetestQuestionSerializer(serializers.Serializer):
     findings = RetestChoiceSerializer(many=True, allow_empty=False)
     tier = serializers.CharField(
         required=False, allow_blank=True, default="", max_length=64,
-        help_text="The environment to re-test on. Naming production is the permission to test there.",
+        help_text="The environment to prepare; blank leaves the choice to DAST.",
     )
     stand = serializers.CharField(required=False, allow_blank=True, default="", max_length=255)
 
@@ -82,22 +79,20 @@ class RetestCandidateSerializer(serializers.Serializer):
 
 class FindingRetestSerializer(serializers.ModelSerializer):
     finding_title = serializers.CharField(source="finding.title")
-    explanation = serializers.CharField(source="note.entry", default="")
+    explanation = serializers.ReadOnlyField()
     created = serializers.DateTimeField(source="pipeline.created")
 
     class Meta:
         model = FindingRetest
-        fields = ("pipeline", "finding", "finding_title", "address", "outcome", "explanation", "created")
+        fields = ("pipeline", "finding", "finding_title", "addresses", "outcome", "explanation", "created")
 
 
 class RetestPreviewRowSerializer(serializers.Serializer):
     finding = serializers.IntegerField()
     title = serializers.CharField()
     severity = serializers.CharField()
-    #: The affected address; blank for a finding with none.
-    found_at = serializers.CharField(allow_blank=True)
-    #: Where it would be checked: an address, or the file and line of a finding in the source.
-    address = serializers.CharField(allow_blank=True)
+    #: Where it was found: the addresses it is open on, or the file and line of a finding in the source.
+    addresses = serializers.ListField(child=serializers.CharField())
 
 
 class RetestPreviewSerializer(serializers.Serializer):
@@ -248,7 +243,7 @@ class FindingsRetestPreviewAPI(_RetestRequestView):
         summary="Preview a re-test",
         description=(
             "Lists what would be checked and whether the launch would wait for its turn. For DAST findings a worker "
-            "also asks DAST where each one can be checked, which environments the target declares and what would be "
+            "also asks DAST which addresses and environments the target declares and what would be "
             "refused; `outcome_url` returns that answer as a DAST queue command's outcome, its `receipt` holding "
             "one row per row of `findings`, in the same order. It is null for findings re-tested in the source."
         ),
@@ -266,16 +261,16 @@ class FindingsRetestPreviewAPI(_RetestRequestView):
         asked = isinstance(source, DastRetestSource)
         if asked:
             self._ask_dast(source, retest, body.validated_data["request_id"])
-        findings = Finding.objects.in_bulk({subject.finding for subject in retest.subjects})
+        findings = Finding.objects.prefetch_related("status_finding__endpoint").in_bulk(
+            {subject.finding for subject in retest.subjects})
         return Response(RetestPreviewSerializer({
             "project": source.pipeline.project.product.name,
             "version": version,
             "queue_notice": source.queue_notice(),
             "findings": [{
-                "finding": subject.finding, "title": findings[subject.finding].title,
-                "severity": findings[subject.finding].severity,
-                "found_at": subject.found_at, "address": subject.address,
-            } for subject in retest.subjects],
+                "finding": finding.pk, "title": finding.title, "severity": finding.severity,
+                "addresses": source.found_at(finding),
+            } for finding in (findings[subject.finding] for subject in retest.subjects)],
             "outcome_url": reverse("aist_admin_api:pipeline_dast_queue_command_outcome", kwargs={
                 "pipeline_id": source.pipeline.pk, "request_id": body.validated_data["request_id"],
             }) if asked else None,

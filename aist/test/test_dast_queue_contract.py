@@ -242,7 +242,10 @@ class AdditiveChangeTests(SimpleTestCase):
         fact = {"label": "Reason", "text": "asked twice", "links": [{"item_id": "job-2", "label": "The other"}]}
         entry = {"id": "q1", "title": "Is it throttled?", "facts": [fact]}
         heading = {"id": "kept", "label": "Kept", "help": "", "icon": "check", "severity": "good", "group": ""}
-        section = {"title": "Outcome", "groups": [{"heading": heading, "total": 7, "entries": [entry], "note": "new"}]}
+        section = {"title": "Outcome", "subtitle": "app.example.test", "tags": [heading], "groups": [
+            {"heading": heading, "total": 7, "entries": [entry], "row_fields": "attempts", "display": "closed",
+             "note": "new"},
+        ]}
         page["items"][0]["presentation"] = {"sections": [section, None, {"title": "Damaged", "groups": [
             None, {"heading": "text", "entries": []}, {"heading": None, "entries": [None, {"id": "q2", "facts": [
                 {"label": "Unreadable", "text": {}}, {"label": "Kept", "links": [None, {"item_id": "", "label": "x"}]},
@@ -259,6 +262,14 @@ class AdditiveChangeTests(SimpleTestCase):
             page["items"][0]["presentation"] = unreadable
             (item,) = [row for row in normalise_page(page)["items"] if row["item_id"] == page["items"][0]["item_id"]]
             self.assertEqual(item["presentation"].get("sections", []), [])
+
+    def test_the_fields_a_card_shows_travel_with_the_descriptor(self):
+        descriptor = _descriptor()
+        field = {"name": "session_count", "label": "Sessions", "kind": "text", "vocabulary": ""}
+        descriptor["card_fields"] = {"attempts": [field]}
+        self.assertEqual(normalise_descriptor(descriptor)["card_fields"], {"attempts": [field]})
+        del descriptor["card_fields"]
+        self.assertEqual(normalise_descriptor(descriptor)["card_fields"], {})
 
     def test_an_empty_label_or_an_unreadable_count_costs_only_itself(self):
         page = _page()

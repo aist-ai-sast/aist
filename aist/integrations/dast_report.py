@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import cache
@@ -14,9 +14,13 @@ from django.db import models as django_models
 from dojo.models import Finding, Test
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
+from pydantic import ValidationError as PydanticValidationError
 
+from aist.models import RetestOutcome
 from aist.parser_overrides import DAST_SCAN_TYPE
-from aist.retest_contracts import RetestAnswer
+from aist.reproduction import FindingReproduction
+from aist.retest_contracts import AddressAnswer, RetestAnswer
+from aist.utils.storable import NUL, is_storable
 
 DAST_RESULT_MAX_BYTES = 16 * 1024 * 1024
 # A provider string longer than the column that stores it fails inside the database, in the
@@ -112,11 +116,11 @@ _EXCLUDED_FINDING_CODES = {
 
 
 _SECTION_PROPERTIES = {
-    "repository": {"type": "string", "pattern": r"\S", "not": {"pattern": "\x00"}},
+    "repository": {"type": "string", "pattern": r"\S", "not": {"pattern": NUL}},
     "version": {"type": ["string", "null"]},
     "findings": {"type": "array"},
 }
-_STORABLE_TEXT = {"type": "string", "not": {"pattern": "\x00"}}
+_STORABLE_TEXT = {"type": "string", "not": {"pattern": NUL}}
 _REPORT_CONTENT_VALIDATOR = Draft202012Validator({
     "type": "object",
     "properties": {
@@ -128,11 +132,17 @@ _REPORT_CONTENT_VALIDATOR = Draft202012Validator({
                 "properties": {
                     "finding_id": {**_STORABLE_TEXT, "pattern": r"\S"},
                     "status": {**_STORABLE_TEXT, "pattern": r"\S"},
-                    "address": _STORABLE_TEXT,
+                    "addresses": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"address": _STORABLE_TEXT, "status": _STORABLE_TEXT},
+                            "required": ["address", "status"],
+                        },
+                    },
                     "reasoning": _STORABLE_TEXT,
-                    "awaits_production": {"type": "boolean"},
                 },
-                "required": ["finding_id", "status", "address", "reasoning", "awaits_production"],
+                "required": ["finding_id", "status", "addresses", "reasoning"],
             },
         },
         "findings": _SECTION_PROPERTIES["findings"],
@@ -436,9 +446,7 @@ def _unstorable(where: str, value: str, limit: int | None) -> str | None:
     """Say why the platform cannot store this value, or None when it can."""
     if limit is not None and len(value) > limit:
         return f"{where} is {len(value)} characters, and at most {limit} are stored"
-    if "\x00" in value:
-        # PostgreSQL stores no NUL in a text column of any width, so this aborts the import
-        # exactly like an over-long value, unbounded column or not.
+    if not is_storable(value):
         return f"{where} contains a NUL character, which no column stores"
     return None
 
@@ -460,6 +468,13 @@ def _validate_storable_values(report: dict[str, Any], findings: list[Any], *, pr
         if not isinstance(finding, dict):
             msg = "DAST report findings must be objects."
             raise _error(msg)
+        try:
+            FindingReproduction.of(finding)
+        except PydanticValidationError as exc:
+            fault = exc.errors(include_input=False, include_url=False)[0]
+            location = ".".join(str(part) for part in fault["loc"])
+            msg = f"{prefix}finding {position} ({_finding_label(finding)}): {location}: {fault['msg']}."
+            raise _error(msg) from exc
         violations.extend(
             violation
             for field_name, value in finding.items()
@@ -839,8 +854,13 @@ def _report_sections(report: dict[str, Any]) -> tuple[DastReportSection, ...]:
 
 def _retest_answers(report: dict[str, Any]) -> tuple[RetestAnswer, ...]:
     """The answers of a re-test run whose shape :func:`_report_sections` has checked."""
-    names = [field.name for field in fields(RetestAnswer)]
-    return tuple(RetestAnswer(**{name: row[name] for name in names}) for row in report.get("retests", []))
+    return tuple(
+        RetestAnswer(
+            finding_id=row["finding_id"], status=RetestOutcome.of(row["status"]), reasoning=row["reasoning"],
+            addresses=tuple(AddressAnswer(place["address"], RetestOutcome.of(place["status"])) for place in row["addresses"]),
+        )
+        for row in report.get("retests", [])
+    )
 
 
 def validate_dast_report_bytes(

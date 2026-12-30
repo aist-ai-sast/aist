@@ -12,6 +12,7 @@ from dojo.tools.snyk_code.parser import SnykCodeParser
 
 from aist.parser_overrides import (
     DAST_SCAN_TYPE,
+    ClaudeFullSecurityParser,
     DastReportParser,
     HumanizedBearerParser,
     HumanizedHorusecParser,
@@ -244,12 +245,43 @@ class DastReportParserFindingFieldsTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             self._tests([{"title": "no severity or description"}])
 
-    def test_the_callers_report_object_is_not_mutated(self):
-        payload = {
-            "name": "DAST",
-            "type": DAST_SCAN_TYPE,
-            "findings": [{"title": "t", "severity": "High", "description": "d", "tags": ["dast"]}],
-        }
-        DastReportParser()._readable_report(payload)
+    def test_structured_steps_are_kept_and_leave_a_text_for_tickets(self):
+        steps = [
+            {"action": "Set your address.", "request": "BASE=https://api.example.com"},
+            {
+                "action": "Read another tenant's invoice.",
+                "request": 'curl -s "$BASE/invoices/7"',
+                "response": '{"tenant": "B",\n "total": 40}',
+                "meaning": "The invoice belongs to tenant B.",
+            },
+        ]
 
-        self.assertEqual(payload["findings"][0]["tags"], ["dast"])
+        finding = self._tests([{
+            "title": "t", "severity": "High", "description": "d",
+            "steps_to_reproduce": steps, "blocking_precondition": ["A production account"],
+        }])[0].findings[0]
+
+        stated = finding.unsaved_reproduction.model_dump(exclude_defaults=True)
+        self.assertEqual(stated, {"steps": steps, "blocking_precondition": ["A production account"]})
+        for part in ("1. Set your address.", steps[1]["request"], steps[1]["response"], steps[1]["meaning"]):
+            self.assertIn(part, finding.steps_to_reproduce)
+
+    def test_a_code_analyzer_may_state_its_steps_the_same_way(self):
+        steps = [{"action": "Run the parser on a crafted file.", "request": "./parse crafted.bin"}]
+        report = io.BytesIO(json.dumps({"findings": [{
+            "title": "t", "severity": "High", "description": "d", "file_path": "src/parse.c", "line": 7,
+            "steps_to_reproduce": steps,
+        }]}).encode())
+        report.name = "report.json"
+
+        [finding] = ClaudeFullSecurityParser().get_tests(ClaudeFullSecurityParser.ID, report)[0].findings
+
+        self.assertEqual(finding.unsaved_reproduction.model_dump(exclude_defaults=True), {"steps": steps})
+        self.assertIn("./parse crafted.bin", finding.steps_to_reproduce)
+
+    def test_steps_of_a_shape_aist_does_not_know_fail_the_report(self):
+        with self.assertRaisesRegex(ValueError, "screenshot"):
+            self._tests([{
+                "title": "t", "severity": "High", "description": "d",
+                "steps_to_reproduce": [{"action": "Look.", "screenshot": "x.png"}],
+            }])

@@ -23,7 +23,6 @@ export function SessionAttempts({ run, row }) {
   )?.metrics;
   return (
     <section className="wb-attempts" aria-label="Attempts">
-      <h3>Attempts</h3>
       {row.sessions.map((session) => {
         const key = `${session.session_id}:${session.agent_id || ""}`;
         const expanded = open === key;

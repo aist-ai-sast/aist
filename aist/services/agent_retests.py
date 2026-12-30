@@ -11,8 +11,9 @@ from django.conf import settings
 from dojo.models import Finding
 
 from aist.models import RetestOutcome
-from aist.retest_contracts import RetestAnswer
+from aist.retest_contracts import AddressAnswer, RetestAnswer
 from aist.utils.bridge_client_factory import format_extra_args, prepare_bridge_output_dir
+from aist.utils.storable import is_storable
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -74,9 +75,10 @@ class AgentRetest:
         ]
 
     @staticmethod
-    def _answer(subject: RetestSubject, status: str, reasoning: str) -> RetestAnswer:
+    def _answer(subject: RetestSubject, status: RetestOutcome, reasoning: str) -> RetestAnswer:
         return RetestAnswer(
-            finding_id=subject.finding_id, address=subject.address, status=status, reasoning=reasoning)
+            finding_id=subject.finding_id, status=status, reasoning=reasoning,
+            addresses=tuple(AddressAnswer(address, status) for address in subject.addresses))
 
     @staticmethod
     def _questions(subjects: Sequence[RetestSubject]) -> list[dict]:
@@ -101,9 +103,9 @@ class AgentRetest:
             match row:
                 case {"finding": int(finding), "status": str(status), "explanation": str(explanation)} if (
                     finding in asked and status in RetestOutcome.values
-                    and explanation.strip() and "\x00" not in explanation
+                    and explanation.strip() and is_storable(explanation)
                 ):
-                    given[finding] = self._answer(asked[finding], status, explanation)
+                    given[finding] = self._answer(asked[finding], RetestOutcome(status), explanation)
                 case _:
                     self.logger.warning("The re-test session wrote an unusable answer at %s", path)
         return given

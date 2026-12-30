@@ -22,6 +22,29 @@ _BARE_TOKEN_PATTERN = re.compile(
 )
 
 
+# A value ends before the next field of a form body (``&name=``), so masking one field keeps the rest.
+_KV_VALUE = r"(?P<value>(?:(?!&[\w.%\[\]-]+=)\S)+)"
+
+
+class SourceRedactedText(str):  # noqa: FURB189 - the JSON encoder writes only a real str
+
+    """Text whose source already removed the secrets it holds; it is shown as received."""
+
+    __slots__ = ()
+
+
+def as_source_redacted(representation: Mapping) -> dict:
+    """``representation`` with its own texts marked as redacted by their source; what it nests is left as it is."""
+    def marked(value):
+        if isinstance(value, str):
+            return SourceRedactedText(value)
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            return [SourceRedactedText(item) for item in value]
+        return value
+
+    return {key: marked(value) for key, value in representation.items()}
+
+
 def _is_sensitive_key(key: str) -> bool:
     if key.lower() in _ALWAYS_SENSITIVE_KEYS:
         return True
@@ -56,17 +79,18 @@ def _mask_kv_line(text: str, separator: str) -> str:
         return text
 
     if separator == ":":
-        pattern = re.compile(r"(?P<key>\b[A-Za-z0-9_.-]+\b)\s*:\s*(?P<value>\S+)")
+        pattern = re.compile(
+            r"(?P<key>\b[A-Za-z0-9_.-]+\b)\s*:\s*(?P<scheme>(?:Bearer|Basic|Token)\s+)?" + _KV_VALUE, re.IGNORECASE)
 
         def replace_colon(match: re.Match[str]) -> str:
             key = match.group("key")
             if not _is_sensitive_key(key):
                 return match.group(0)
-            return f"{key}: {MASKED_VALUE}"
+            return f"{key}: {match.group('scheme') or ''}{MASKED_VALUE}"
 
         return pattern.sub(replace_colon, text)
 
-    pattern = re.compile(r"(?P<key>\b[A-Za-z0-9_.-]+\b)=(?P<value>\S+)")
+    pattern = re.compile(r"(?P<key>\b[A-Za-z0-9_.-]+\b)=" + _KV_VALUE)
 
     def replace_equals(match: re.Match[str]) -> str:
         key = match.group("key")
@@ -179,8 +203,8 @@ _DATA_KEYED_MAPPINGS: frozenset[str] = frozenset({"counts"})
 
 
 def mask_sensitive_data(value: dict | list | tuple | str | None) -> dict | list | tuple | str | None:
-    if value is None:
-        return None
+    if value is None or isinstance(value, SourceRedactedText):
+        return value
     if isinstance(value, str):
         return mask_sensitive_text(value)
     if isinstance(value, Mapping):

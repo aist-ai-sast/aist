@@ -17,6 +17,7 @@ from dojo.models import (
 )
 from dojo.user.models import DEDUPLICATION_EXECUTION_MODE_ASYNC
 
+from aist.models import AISTFindingReproduction
 from aist.profile import ProjectProfile
 from aist.utils.pipeline_imports import _import_sast_pipeline_package
 
@@ -155,7 +156,7 @@ class ScanCheckoutImporter(DefaultImporter):
 
     """
     DefaultImporter that, before any finding is saved, stores each parsed finding's path relative to `checkout`
-    and leaves out the findings its profile excludes.
+    and leaves out the findings its profile excludes. It saves how a finding is repeated together with the finding.
     """
 
     def __init__(self, *, checkout: ScanCheckout, **kwargs):
@@ -170,6 +171,15 @@ class ScanCheckoutImporter(DefaultImporter):
             if not self.checkout.excludes(finding.file_path or "", self.sanitize_severity(finding).severity):
                 kept.append(finding)
         return super().process_findings(kept, **kwargs)
+
+    def persist_new_findings(self, prepared_findings: list[Finding]) -> list[Finding]:
+        saved = super().persist_new_findings(prepared_findings)
+        AISTFindingReproduction.objects.bulk_create(
+            AISTFindingReproduction.of(finding, reproduction)
+            for finding in saved
+            if (reproduction := getattr(finding, "unsaved_reproduction", None)) and reproduction.is_stated
+        )
+        return saved
 
 
 def import_scan_via_default_importer(

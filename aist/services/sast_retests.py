@@ -14,7 +14,7 @@ from aist.launch_data import PipelineLaunchData
 from aist.models import AISTPipeline, PipelineExecutionType, PipelineLaunchRequest, RetestOutcome
 from aist.pipeline_args import PipelineArguments
 from aist.profile import ProjectProfile
-from aist.retest_contracts import RetestAnswer, RetestRequest, RetestSubject
+from aist.retest_contracts import AddressAnswer, RetestAnswer, RetestRequest, RetestSubject
 from aist.services.finding_history import repeats_reported_by
 from aist.services.finding_retests import RetestRequestError, RetestSource
 from aist.services.pipeline_lifecycle import lock_existing_pipeline
@@ -59,15 +59,18 @@ class SastRetestSource(RetestSource):
 
     def request(self, choices: Iterable[RetestChoice], *, tier: str = "", stand: str = "") -> RetestRequest:
         chosen = self.chosen(choices)
-        if tier or stand or any(choice.address or choice.found_at for choice, _candidate in chosen):
+        if tier or stand or any(choice.addresses for choice, _candidate in chosen):
             msg = "A SAST finding is re-tested in the source; it has no address or environment."
             raise RetestRequestError(msg)
         return RetestRequest(
             subjects=tuple(RetestSubject(
-                finding=candidate.finding.pk, finding_id=str(candidate.finding.pk), found_at="",
-                address=_location(candidate.finding), note=choice.note, source_run="", report={},
+                finding=candidate.finding.pk, finding_id=str(candidate.finding.pk),
+                addresses=self.found_at(candidate.finding), note=choice.note,
             ) for choice, candidate in chosen),
         )
+
+    def found_at(self, finding: Finding) -> tuple[str, ...]:
+        return (_location(finding),)
 
     def source_version(self, request: RetestRequest) -> str:
         """The version every one of these findings was last found on; a scan of another could not tell them fixed."""
@@ -160,6 +163,7 @@ class SastRetestRun(RetestRun):
         analyzer = self._analyzers.get(finding.test.title)
         name = analyzer.analyzer_name if analyzer else finding.test.title
         rule = f", rule `{finding.vuln_id_from_tool}`" if finding.vuln_id_from_tool else ""
+        [address] = subject.addresses
         repeat = self._reports.repeat_of(finding)
         if repeat is not None:
             outcome = RetestOutcome.STILL_OPEN
@@ -168,20 +172,20 @@ class SastRetestRun(RetestRun):
         elif obstacle := self._obstacle(finding, analyzer, name):
             outcome = RetestOutcome.INCONCLUSIVE
             why = obstacle
-            place, found = subject.address, "not established by this re-test."
+            place, found = address, "not established by this re-test."
         elif similar := self._reports.possible_repeat_of(finding):
             outcome = RetestOutcome.INCONCLUSIVE
             why = (
-                f"`{name}` no longer reports the defect at `{subject.address}`, but reports the same rule at "
+                f"`{name}` no longer reports the defect at `{address}`, but reports the same rule at "
                 f"`{_location(similar)}`. This may be the same defect after its code was edited and moved."
             )
             place, found = _location(similar), f"`{name}` reports the same rule here."
         else:
             outcome = RetestOutcome.FIXED
             why = f"`{name}` ran on this version and no longer reports the defect in this file."
-            place, found = subject.address, f"`{name}` reports nothing here. **Fixed.**"
+            place, found = address, f"`{name}` reports nothing here. **Fixed.**"
         return RetestAnswer(
-            finding_id=subject.finding_id, address=subject.address, status=outcome,
+            finding_id=subject.finding_id, status=outcome, addresses=(AddressAnswer(address, outcome),),
             reasoning=(
                 f"{why}\n\n"
                 "**Steps to verify:**\n"

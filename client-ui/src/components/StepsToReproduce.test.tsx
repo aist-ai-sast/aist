@@ -1,58 +1,59 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { ReproductionStep } from "../types";
 import StepsToReproduce from "./StepsToReproduce";
 
 afterEach(() => {
   cleanup();
 });
 
-const REAL_STEPS = `1. Confirm the access token is live
-   Request: \`curl -sk -o /dev/null -w '%{http_code}\\n' https://qa.cloud.hdw.mx/cdb/account/self -H 'Authorization: Bearer <access_token>'\`
-   Expected: HTTP 200 — token grants full account access.
-2. Log the user out (server-side closeAllUserSessions)
-   Request: \`curl -sk -X DELETE https://qa.cloud.hdw.mx/cdb/oauth2/user/self -H 'Authorization: Bearer <access_token>'\`
-   Expected: HTTP 200 {"resultCode":"ok"}. The refresh token is now dead.`;
+const COMMAND = "for id in 1 2; do\n  curl -s \"$BASE/api/invoices/$id\"\ndone";
+const STEPS: ReproductionStep[] = [
+  { action: "Open the site as a customer.", request: "", response: "", meaning: "" },
+  {
+    action: "Read another customer's invoice.",
+    request: COMMAND,
+    response: '{"owner": "B"}\nExpected: 1. not a label',
+    meaning: "The invoice belongs to customer B.",
+  },
+];
 
 describe("StepsToReproduce", () => {
-  it("renders each step as a separate card with its own number, not one number per line", () => {
-    render(<StepsToReproduce raw={REAL_STEPS} />);
+  it("shows every part a step states, and none it leaves blank", () => {
+    render(<StepsToReproduce steps={STEPS} text="unused" />);
 
-    // Two steps, not the 6 raw non-empty lines the old naive split would have produced.
-    expect(screen.getByText("1")).toBeInTheDocument();
-    expect(screen.getByText("2")).toBeInTheDocument();
-    expect(screen.queryByText("3")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    for (const label of ["Request", "Response", "What this means"]) expect(screen.getAllByText(label)).toHaveLength(1);
+    expect(screen.getByText("The invoice belongs to customer B.")).toBeInTheDocument();
+    expect(screen.getByText((_, node) => node?.tagName === "PRE" && node.textContent === STEPS[1].response)).toBeInTheDocument();
   });
 
-  it("shows the request command in a distinct block, stripped of wrapping backticks", () => {
-    render(<StepsToReproduce raw={REAL_STEPS} />);
+  it("copies the command exactly as it is to be run", () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<StepsToReproduce steps={STEPS} />);
 
-    expect(
-      screen.getByText((_, node) => node?.tagName === "CODE" && node.textContent === "curl -sk -X DELETE https://qa.cloud.hdw.mx/cdb/oauth2/user/self -H 'Authorization: Bearer <access_token>'"),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText("Request")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+
+    expect(writeText).toHaveBeenCalledWith(COMMAND);
   });
 
-  it("shows the expected result as its own labeled callout", () => {
-    render(<StepsToReproduce raw={REAL_STEPS} />);
+  it("names what was missing to verify the finding, also beside plain text", () => {
+    render(<StepsToReproduce text="Sign in, then open the invoice." missing={["An administrator account"]} />);
 
-    expect(screen.getByText(/token grants full account access/)).toBeInTheDocument();
-    expect(screen.getAllByText("Expected")).toHaveLength(2);
+    expect(screen.getByText(/Sign in, then open/)).toBeInTheDocument();
+    expect(screen.getByText("Missing for full verification")).toBeInTheDocument();
+    expect(screen.getByText("An administrator account")).toBeInTheDocument();
   });
 
-  it("falls back to safe prose rendering instead of hiding data it can't parse", () => {
-    render(<StepsToReproduce raw="Authenticate as tenant A, then request tenant B's resource." />);
-
-    expect(screen.getByText(/Authenticate as tenant A/)).toBeInTheDocument();
-    expect(screen.queryByText("Request")).not.toBeInTheDocument();
-  });
-
-  it("shows a placeholder for missing data instead of an empty block", () => {
-    render(<StepsToReproduce raw={undefined} />);
+  it("says so when no steps were reported", () => {
+    render(<StepsToReproduce />);
 
     expect(screen.getByText("No steps to reproduce were reported.")).toBeInTheDocument();
+    expect(screen.queryByText("Missing for full verification")).not.toBeInTheDocument();
   });
 });

@@ -1,116 +1,80 @@
-import { BugOutlined, DownOutlined, EditOutlined, GlobalOutlined, RightOutlined, ToolOutlined, UndoOutlined } from "@ant-design/icons";
-import { AutoComplete, Button, Input, Space, Table, Tag, Typography, theme } from "antd";
-import { useState } from "react";
+import { PlusOutlined, ToolOutlined, UndoOutlined } from "@ant-design/icons";
+import { Button, Input, Select, Table, Tag, Typography } from "antd";
 
 import { SEVERITY_TAG_COLORS } from "../../lib/badgeStyles";
-import { counted } from "../../lib/counted";
-import type { OwnChoice, RetestEdits, RetestGroup, RetestLine } from "./retestPlan";
+import type { RetestRow } from "../../lib/retestPreview";
+import type { OwnChoice, RetestEdits } from "./retestPlan";
 
-/** Longer selections open folded, so that every address is seen first. */
-const OPEN_UP_TO = 10;
-
-const asOptions = (addresses: string[]) => addresses.map((value) => ({ value }));
-
-type Entry = { key: string; group: RetestGroup; line?: RetestLine; children?: Entry[] };
 type Props = {
-  groups: RetestGroup[];
+  rows: RetestRow[];
   /** False for findings re-tested in the source: they are checked where they were found. */
   addressable: boolean;
+  edits: RetestEdits;
   onEdit: (change: (edits: RetestEdits) => RetestEdits) => void;
 };
 
-function LineAddress({ line, addressable, onEdit }: Omit<Props, "groups"> & { line: RetestLine }) {
-  const { token } = theme.useToken();
-  const { key, row, own } = line;
-  const setOwn = (change: OwnChoice) =>
-    onEdit((edits) => ({ ...edits, byFinding: { ...edits.byFinding, [key]: { ...edits.byFinding[key], ...change } } }));
-  const dropOwn = () =>
-    onEdit(({ byFinding: { [key]: _dropped, ...byFinding }, ...edits }) => ({ ...edits, byFinding }));
+/** The field for where to check one finding; empty leaves it to be checked where it was found. */
+export function RetestAddresses({ row, value = [], onChange }: { row: RetestRow; value?: string[]; onChange: (addresses: string[]) => void }) {
   return (
-    <div style={{ display: "grid", gap: 8 }}>
-      {addressable ? null : <Typography.Text style={{ overflowWrap: "anywhere" }}>{line.address}</Typography.Text>}
-      {own ? (
-        <>
-          {addressable ? (
-            <AutoComplete aria-label={`Address for ${row.title}`} value={line.address} options={asOptions(line.options)}
-              onChange={(address) => setOwn({ address })} />
-          ) : null}
-          <Input aria-label={`What was fixed for ${row.title}`} prefix={<ToolOutlined />}
-            placeholder="What was fixed, optional" value={own.note ?? ""}
-            onChange={(event) => setOwn({ note: event.target.value })} />
-          <Button type="link" size="small" style={{ padding: 0, justifySelf: "start" }} icon={<UndoOutlined />} onClick={dropOwn}>
-            Same as the others
-          </Button>
-        </>
-      ) : (
-        <Button type="text" size="small" icon={<EditOutlined />} onClick={() => setOwn({})}
-          style={{ marginInlineStart: -8, justifySelf: "start", color: token.colorTextSecondary }}
-          aria-label={`${addressable ? "Change address or add a note" : "Add a note"} for ${row.title}`}>
-          {addressable ? "Change" : "Add a note"}
-        </Button>
-      )}
-      {line.refusal ? <Typography.Text type="danger">{line.refusal}</Typography.Text> : null}
+    <Select mode="tags" aria-label={`Where to check ${row.title}`} placeholder="Where it was found" suffixIcon={null}
+      style={{ width: "100%" }} tokenSeparators={[",", " "]} notFoundContent={null} value={value}
+      options={row.places.map((address) => ({ value: address }))}
+      onChange={(addresses: string[]) => onChange(addresses.map((address) => address.trim()).filter(Boolean))} />
+  );
+}
+
+export function RetestFinding({ row }: { row: RetestRow }) {
+  return (
+    <div style={{ display: "flex", gap: 10, alignItems: "baseline", minWidth: 0 }}>
+      <Tag color={SEVERITY_TAG_COLORS[row.severity]} style={{ width: 64, flexShrink: 0, textAlign: "center", margin: 0 }}>
+        {row.severity}
+      </Tag>
+      <div style={{ minWidth: 0 }}>
+        <div>{row.title}</div>
+        <Typography.Text type="secondary" style={{ overflowWrap: "anywhere" }}>{row.addresses.join(", ")}</Typography.Text>
+        {row.refusal ? <div><Typography.Text type="danger">{row.refusal}</Typography.Text></div> : null}
+      </div>
     </div>
   );
 }
 
-/** The findings under the service each was found on, with where it will be checked. */
-export default function RetestTable({ groups, addressable, onEdit }: Props) {
-  const { token } = theme.useToken();
-  const [toggled, setToggled] = useState<Record<string, boolean>>({});
-  const startsOpen = groups.reduce((sum, group) => sum + group.lines.length, 0) <= OPEN_UP_TO || groups.length === 1;
-  const isOpen = (key: string) => toggled[key] ?? startsOpen;
-  const entries = groups.map<Entry>((group) => ({
-    key: group.key, group, children: group.lines.map((line) => ({ key: line.key, group, line })),
-  }));
+/** The findings to re-test; one that differs from the others opens for its own address and note. */
+export default function RetestTable({ rows, addressable, edits, onEdit }: Props) {
+  const own = (row: RetestRow): OwnChoice | undefined => edits.byFinding[row.finding];
+  const setOwn = (row: RetestRow, change: OwnChoice) =>
+    onEdit((now) => ({ ...now, byFinding: { ...now.byFinding, [row.finding]: { ...now.byFinding[row.finding], ...change } } }));
+  const dropOwn = (row: RetestRow) =>
+    onEdit(({ byFinding: { [row.finding]: _dropped, ...byFinding }, ...now }) => ({ ...now, byFinding }));
 
-  const service = ({ key, foundAt, lines }: RetestGroup) => (
-    <div>
-      <Typography.Text strong style={{ overflowWrap: "anywhere" }}>
-        {foundAt || (addressable ? "No address" : "Source code")}
-      </Typography.Text>
-      <div>
-        <Button type="link" size="small" style={{ padding: 0 }} aria-expanded={isOpen(key)}
-          icon={isOpen(key) ? <DownOutlined /> : <RightOutlined />}
-          onClick={() => setToggled((now) => ({ ...now, [key]: !isOpen(key) }))}>
-          {counted(lines.length, "finding")}
-        </Button>
-      </div>
+  const details = (row: RetestRow) => (
+    <div style={{ display: "grid", gap: 8 }}>
+      {addressable ? (
+        <RetestAddresses row={row} value={own(row)?.addresses} onChange={(addresses) => setOwn(row, { addresses })} />
+      ) : null}
+      <Input aria-label={`Note for ${row.title}`} prefix={<ToolOutlined />} placeholder="Note for this finding"
+        value={own(row)?.note ?? ""} onChange={(event) => setOwn(row, { note: event.target.value })} />
     </div>
-  );
-  const finding = ({ row }: RetestLine) => (
-    <div style={{ display: "flex", gap: 10, alignItems: "baseline" }}>
-      <Tag color={SEVERITY_TAG_COLORS[row.severity]} style={{ width: 64, flexShrink: 0, textAlign: "center", margin: 0 }}>
-        {row.severity}
-      </Tag>
-      <span>{row.title}</span>
-    </div>
-  );
-  const serviceAddress = ({ foundAt, address, options }: RetestGroup) => (
-    <AutoComplete aria-label={`Address for ${foundAt || "findings with no address"}`} style={{ width: "100%" }}
-      placeholder="Enter the address to check" status={address ? undefined : "error"} value={address}
-      options={asOptions(options)}
-      onChange={(value) => onEdit((edits) => ({ ...edits, byService: { ...edits.byService, [foundAt]: value } }))} />
   );
 
   return (
-    <Table<Entry> size="small" pagination={false} dataSource={entries} scroll={{ y: "36vh" }}
-      onRow={({ line }) => ({ style: line ? undefined : { background: token.colorBgLayout } })}
+    <Table<RetestRow> size="small" pagination={false} showHeader={false} rowKey="finding" dataSource={rows}
+      scroll={{ y: "44vh" }}
       expandable={{
-        indentSize: 0, expandIcon: () => null, expandedRowKeys: groups.map(({ key }) => key).filter(isOpen),
+        showExpandColumn: false, expandedRowKeys: rows.filter(own).map(({ finding }) => finding), expandedRowRender: details,
       }}
-      columns={[
-        {
-          title: <Space size={6}><BugOutlined />Finding</Space>,
-          render: (_, { group, line }) => (line ? finding(line) : service(group)),
-        },
-        {
-          title: <Space size={6}><GlobalOutlined />Check at</Space>, width: 360,
-          render: (_, { group, line }) => {
-            if (line) return <LineAddress line={line} addressable={addressable} onEdit={onEdit} />;
-            return addressable ? serviceAddress(group) : null;
-          },
-        },
-      ]} />
+      columns={[{
+        render: (_, row) => (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "space-between" }}>
+            <div style={{ flex: "1 1 240px", minWidth: 0 }}><RetestFinding row={row} /></div>
+            {own(row) ? (
+              <Button type="text" size="small" icon={<UndoOutlined />} aria-label={`Remove details for ${row.title}`}
+                onClick={() => dropOwn(row)}>Remove details</Button>
+            ) : (
+              <Button type="text" size="small" icon={<PlusOutlined />} aria-label={`Add details for ${row.title}`}
+                onClick={() => setOwn(row, {})}>Add details</Button>
+            )}
+          </div>
+        ),
+      }]} />
   );
 }

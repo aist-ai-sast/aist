@@ -1,12 +1,28 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { renderMarkdownMessage } from "./markdown";
+import { renderMarkdownInline, renderMarkdownMessage } from "./markdown";
 
 function shown(message: string, typed = false): HTMLElement {
   const node = document.createElement("div");
   node.innerHTML = renderMarkdownMessage(message, { typed });
   return node;
 }
+
+describe("renderMarkdownInline", () => {
+  it("keeps a placeholder as it is written and loads nothing", () => {
+    const node = document.createElement("div");
+    node.innerHTML = renderMarkdownInline("Send `id=1` with <your-token> ![x](https://example.test/x.png)");
+    expect(node.textContent).toBe("Send id=1 with <your-token> x");
+    expect(node.querySelector("img")).toBeNull();
+  });
+
+  it("shows a line it cannot format whole, as plain text", () => {
+    const line = `${"*".repeat(5_000)}<b>a</b>${"*".repeat(5_000)}`;
+    const node = document.createElement("div");
+    node.innerHTML = renderMarkdownInline(line);
+    expect(node.textContent).toBe(line);
+  });
+});
 
 describe("renderMarkdownMessage", () => {
   it("formats the message and opens its links in another tab", () => {

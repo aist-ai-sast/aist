@@ -9,9 +9,9 @@ from aist.execution.leases import taken_slots
 from aist.models import AISTPipeline, PipelineLaunchRequest, PipelineLaunchRequestState, RetestOutcome
 from aist.parser_overrides import DAST_SCAN_TYPE
 from aist.pipeline_args import PipelineArguments
-from aist.retest_contracts import RetestAnswer, RetestRequest
+from aist.retest_contracts import RetestAnswer, RetestRequest, RetestSubject
 from aist.services.dast_outcomes import RecordedDastOutcome
-from aist.services.finding_retests import RetestCandidate, RetestChoice, RetestRequestError, RetestSource
+from aist.services.finding_retests import RetestSource, open_addresses
 from aist.services.retest_answers import RetestRun
 
 if TYPE_CHECKING:
@@ -21,37 +21,32 @@ if TYPE_CHECKING:
     from dojo.models import Finding
 
     from aist.models import AISTProjectVersion
+    from aist.services.finding_retests import RetestChoice
 
 
 class DastRetestSource(RetestSource):
 
-    """A DAST pipeline, whose findings are re-tested on the instances they affect or where the fix was rolled out."""
+    """A DAST pipeline, whose findings are re-tested on the running system by the DAST that found them."""
 
     def supported(self, findings: QuerySet[Finding]) -> QuerySet[Finding]:
         return findings.filter(test__test_type__name=DAST_SCAN_TYPE)
 
     def request(self, choices: Iterable[RetestChoice], *, tier: str = "", stand: str = "") -> RetestRequest:
-        """One subject per affected instance, unless a choice names one."""
-        chosen = self.chosen(choices)
-        runs = self._runs_that_found([candidate.finding.pk for _choice, candidate in chosen])
-        subjects = {
-            (choice.finding, found_at): candidate.subject(
-                found_at=found_at, address=choice.address, note=choice.note,
-                source_run=runs.get(choice.finding) or "")
-            for choice, candidate in chosen
-            for found_at in self._instances(choice, candidate)
-        }
-        return RetestRequest(subjects=tuple(subjects.values()), tier=tier, stand=stand)
+        return RetestRequest(tier=tier, stand=stand, subjects=tuple(
+            RetestSubject(
+                finding=finding.pk,
+                finding_id=finding.unique_id_from_tool or finding.vuln_id_from_tool or str(finding.pk),
+                addresses=tuple(choice.addresses), note=choice.note,
+            )
+            for choice, finding in ((choice, candidate.finding) for choice, candidate in self.chosen(choices))
+        ))
+
+    def found_at(self, finding: Finding) -> tuple[str, ...]:
+        return open_addresses(finding)
 
     def pipelines(self) -> QuerySet[AISTPipeline]:
         """Those of the same target binding: a run prepares and tests one target."""
         return AISTPipeline.objects.filter(dast_binding=self.pipeline.dast_binding_id)
-
-    def _runs_that_found(self, findings: list[int]) -> dict[int, str]:
-        """The latest run that reported each finding."""
-        return dict(
-            self.pipelines().filter(tests__finding__in=findings).order_by("created")
-            .values_list("tests__finding", "dast_run_metadata__run_id"))
 
     def queue_notice(self) -> str:
         integration = self.pipeline.dast_binding.target.integration_id
@@ -65,23 +60,6 @@ class DastRetestSource(RetestSource):
             f"This organization's DAST is busy and takes {DAST_CONCURRENT_RUNS} run at a time.{ahead} "
             "The re-test will wait in the queue."
         )
-
-    @staticmethod
-    def _instances(choice: RetestChoice, candidate: RetestCandidate) -> tuple[str, ...]:
-        """The affected instances a choice is about; blank for a finding that names none."""
-        affected = candidate.addresses
-        if choice.found_at:
-            if choice.found_at not in affected:
-                msg = f"Finding {choice.finding} is not open on {choice.found_at}."
-                raise RetestRequestError(msg)
-            return (choice.found_at,)
-        if choice.address and len(affected) > 1:
-            msg = (
-                f"Finding {choice.finding} is open on {', '.join(affected)}. Name in `found_at` which of them "
-                f"{choice.address} is checked for."
-            )
-            raise RetestRequestError(msg)
-        return affected or ("",)
 
     def parameters(self) -> dict:
         """The parameters the findings were found with."""
@@ -112,7 +90,7 @@ class DastRetestRun(RetestRun):
         )
         return [
             RetestAnswer(
-                finding_id=subject.finding_id, address=subject.address, status=RetestOutcome.INCONCLUSIVE,
+                finding_id=subject.finding_id, status=RetestOutcome.INCONCLUSIVE,
                 reasoning=f"{said}\n\n**Needed:** {needed}. Re-test pipeline: {self.pipeline.pk}.",
             )
             for subject in self.unanswered()

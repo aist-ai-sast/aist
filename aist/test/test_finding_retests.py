@@ -32,7 +32,7 @@ from aist.models import (
 from aist.services.dast_finalization import finalize_dast_report
 from aist.services.dast_outcomes import record_dast_pipeline_outcome
 from aist.services.dast_retests import DastRetestSource
-from aist.services.finding_retests import RetestChoice, RetestRequestError
+from aist.services.finding_retests import RetestChoice, RetestRequestError, open_addresses
 from aist.tasks.dast_retests import preview_dast_retest
 from aist.tasks.finding_retests import answer_retest
 from aist.test.test_dast_finalization import DastFinalizationCase, _validated_report
@@ -42,6 +42,7 @@ LOGGER = logging.getLogger(__name__)
 STAGE = "https://api.example.test"
 SECOND = "https://api-2.example.test"
 PROD = "https://api.example.com"
+NOWHERE = {"": ""}
 
 
 def _found(title="Cross-tenant object access", *, uid="dast-1", hosts=(STAGE,)):
@@ -109,13 +110,12 @@ class RetestTestCase(DastFinalizationCase):
         return pipeline
 
     def answered(self, request, *answers, run_id="retest-1", tier="qa"):
-        """Finish a re-test pipeline of ``request`` with these answers, one per subject."""
+        """Finish a re-test pipeline of ``request`` with these answers, one per finding; fixed at STAGE by default."""
         pipeline = self.launched(request, f"pipeline-{run_id}")
         DastExecutionState.objects.create(pipeline=pipeline, run_id=run_id)
         rows = [{
-            "finding_id": subject.finding_id, "address": subject.address, "status": "fixed",
-            "reasoning": "The owner is checked now.", "fixed_part": "", "awaits_production": False,
-            **answer,
+            "finding_id": subject.finding_id, "status": "fixed", "reasoning": "The owner is checked now.",
+            "fixed_part": "", **answer, "addresses": _seen(answer),
         } for subject, answer in zip(request.subjects, answers, strict=True)]
         report = _retest_report(rows, run_id=run_id, tier=tier)
         for _delivery in range(2):
@@ -123,6 +123,14 @@ class RetestTestCase(DastFinalizationCase):
                 finalize_dast_report(
                     pipeline_id=pipeline.id, report=report, binding=self.binding, logger=LOGGER, lead=self.lead)
         return pipeline
+
+
+def _seen(answer):
+    """What the answer saw at each address: at those of ``at``, else at STAGE what it says of the finding."""
+    seen = answer.get("at") or {STAGE: answer.get("status", "fixed")}
+    if seen is NOWHERE:
+        return []
+    return [{"address": address, "status": status} for address, status in seen.items()]
 
 
 def _retest_report(rows, *, run_id, tier):
@@ -146,7 +154,9 @@ class RetestAnswerTests(RetestTestCase):
         for part in (STAGE, "qa", "a" * 40, "The owner is checked now."):
             self.assertIn(part, note.entry)
         [record] = FindingRetest.objects.filter(pipeline=pipeline)
-        self.assertEqual((record.finding, record.address, record.outcome, record.note), (finding, STAGE, "fixed", note))
+        self.assertEqual(
+            (record.finding, record.addresses, record.outcome, record.note),
+            (finding, [{"address": STAGE, "status": "fixed"}], "fixed", note))
 
     def test_a_partly_fixed_finding_stays_open_with_a_tag_the_next_full_fix_removes(self):
         [finding] = self.found(_found())
@@ -185,7 +195,7 @@ class RetestAnswerTests(RetestTestCase):
 
         self.assertTrue(finding.active)
         note = finding.notes.get().entry
-        self.assertTrue(note.startswith(f"**Re-test: could not be checked on {STAGE}.**"), note)
+        self.assertTrue(note.startswith("**Re-test: could not be checked.**"), note)
         self.assertIn("name the address to re-test it at", note)
         self.assertEqual(finding.aist_retests.get().outcome, "inconclusive")
 
@@ -207,7 +217,7 @@ class RetestAnswerTests(RetestTestCase):
         for finding in findings:
             with self.subTest(finding=finding.title):
                 request = self.request(RetestChoice(finding.pk))
-                pipeline = self.answered(request, {"address": STAGE}, run_id=f"answered-{finding.pk}")
+                pipeline = self.answered(request, {}, run_id=f"answered-{finding.pk}")
                 answer_retest(pipeline.pk)
                 self.assertEqual((finding.notes.count(), finding.aist_retests.count()), (1, 1))
 
@@ -224,19 +234,20 @@ class RetestAnswerTests(RetestTestCase):
     def test_a_finding_on_two_instances_closes_only_when_both_are_fixed(self):
         [finding] = self.found(_found(hosts=(STAGE, SECOND)))
 
-        self.answered(self.request(RetestChoice(finding.pk, found_at=STAGE)), {})
+        self.answered(self.request(RetestChoice(finding.pk, addresses=[STAGE])), {})
 
         finding.refresh_from_db()
         self.assertTrue(finding.active)
+        note = finding.notes.get().entry
+        self.assertTrue(note.startswith("**Re-test: partly fixed (qa"), note)
+        self.assertIn(f"- {STAGE}: fixed\n- {SECOND}: not checked", note)
         self.assertEqual(
             dict(finding.status_finding.values_list("endpoint__host", "mitigated")),
             {"api.example.test": True, "api-2.example.test": False})
 
         self.assertIn("aist:partially-fixed", finding.tags.get_tag_list())
 
-        remaining = self.request(RetestChoice(finding.pk))
-        self.assertEqual([subject.found_at for subject in remaining.subjects], [SECOND])
-        self.answered(remaining, {}, run_id="retest-2")
+        self.answered(self.request(RetestChoice(finding.pk)), {"at": {SECOND: "fixed"}}, run_id="retest-2")
 
         finding.refresh_from_db()
         self.assertFalse(finding.active)
@@ -249,13 +260,11 @@ class RetestAnswerTests(RetestTestCase):
 
         self.assertEqual(finding.tags.get_tag_list(), [])
 
-    def test_an_instance_a_person_dismissed_neither_is_asked_about_nor_keeps_the_finding_open(self):
+    def test_an_instance_a_person_dismissed_does_not_keep_the_finding_open(self):
         [finding] = self.found(_found(hosts=(STAGE, SECOND)))
         finding.status_finding.filter(endpoint__host="api-2.example.test").update(false_positive=True)
 
-        request = self.request(RetestChoice(finding.pk))
-        self.assertEqual([subject.found_at for subject in request.subjects], [STAGE])
-        self.answered(request, {})
+        self.answered(self.request(RetestChoice(finding.pk)), {})
 
         finding.refresh_from_db()
         self.assertFalse(finding.active)
@@ -263,34 +272,61 @@ class RetestAnswerTests(RetestTestCase):
     def test_one_open_instance_among_the_answers_keeps_the_finding_open(self):
         [finding] = self.found(_found(hosts=(STAGE, SECOND)))
 
-        self.answered(self.request(RetestChoice(finding.pk)), {}, {"status": "open"})
+        self.answered(
+            self.request(RetestChoice(finding.pk)), {"status": "open", "at": {STAGE: "fixed", SECOND: "open"}})
 
         finding.refresh_from_db()
         self.assertTrue(finding.active)
+        self.assertEqual(finding.aist_retests.get().outcome, "partly-fixed")
 
-    def test_a_fix_confirmed_on_another_instance_closes_the_finding(self):
+    def test_a_fix_does_not_close_a_finding_still_open_on_an_instance_it_was_not_reported_on(self):
         [finding] = self.found(_found())
 
-        self.answered(self.request(RetestChoice(finding.pk, address=SECOND)), {})
-
-        finding.refresh_from_db()
-        self.assertFalse(finding.active)
-        self.assertIn(SECOND, finding.notes.get().entry)
-
-    def test_a_production_finding_fixed_only_on_a_stand_stays_open_until_production_is_checked(self):
-        [finding] = self.found(_found(hosts=(PROD,)))
-
-        self.answered(self.request(RetestChoice(finding.pk, address=STAGE)), {"awaits_production": True})
+        self.answered(self.request(RetestChoice(finding.pk)), {"at": {STAGE: "fixed", SECOND: "open"}})
 
         finding.refresh_from_db()
         self.assertTrue(finding.active)
-        self.assertIn("aist:fixed-not-on-production", finding.tags.get_tag_list())
+        self.assertEqual(finding.aist_retests.get().outcome, "partly-fixed")
 
-        self.answered(self.request(RetestChoice(finding.pk), tier="prod"), {}, run_id="retest-2", tier="prod")
+    def test_an_instance_is_recognised_however_its_address_is_written(self):
+        written = ("HTTPS://API.Example.test:443/v2?id=1", f"{STAGE}/%c0%ae/?q=%ff")
+        findings = self.found(*(_found(f"Finding {n}", uid=f"dast-{n}") for n in range(len(written))))
 
-        finding = Finding.objects.get(pk=finding.pk)
-        self.assertFalse(finding.active)
-        self.assertNotIn("aist:fixed-not-on-production", finding.tags.get_tag_list())
+        for number, (finding, address) in enumerate(zip(findings, written, strict=True)):
+            with self.subTest(address=address):
+                self.answered(self.request(RetestChoice(finding.pk)), {"at": {address: "fixed"}},
+                              run_id=f"retest-{number}")
+                finding.refresh_from_db()
+                self.assertFalse(finding.active)
+
+    def test_a_partial_fix_names_the_open_instances_even_when_it_says_not_where_it_looked(self):
+        [finding] = self.found(_found())
+
+        self.answered(self.request(RetestChoice(finding.pk)), {"status": "partly-fixed", "at": NOWHERE})
+
+        self.assertIn(f"- {STAGE}: not checked", finding.notes.get().entry)
+
+    def test_an_instance_is_fixed_only_when_every_route_checked_on_it_is(self):
+        [finding] = self.found(_found())
+
+        self.answered(
+            self.request(RetestChoice(finding.pk)),
+            {"status": "open", "at": {f"{STAGE}/": "fixed", f"{STAGE}/v2/objects/42": "open"}})
+
+        finding.refresh_from_db()
+        self.assertTrue(finding.active)
+        self.assertEqual(open_addresses(finding), (STAGE,))
+        self.assertEqual(finding.aist_retests.get().outcome, "open")
+
+    def test_a_fix_seen_only_on_another_instance_leaves_the_finding_open_where_it_was_found(self):
+        [finding] = self.found(_found())
+
+        self.answered(self.request(RetestChoice(finding.pk, addresses=[SECOND])), {"at": {SECOND: "fixed"}})
+
+        finding.refresh_from_db()
+        self.assertTrue(finding.active)
+        self.assertIn("aist:partially-fixed", finding.tags.get_tag_list())
+        self.assertIn(f"- {SECOND}: fixed\n- {STAGE}: not checked", finding.notes.get().entry)
 
     def test_a_decision_a_person_made_meanwhile_is_kept_and_the_answer_is_still_noted(self):
         [finding] = self.found(_found())
@@ -304,10 +340,10 @@ class RetestAnswerTests(RetestTestCase):
         self.assertEqual(finding.notes.count(), 1)
 
     def test_an_unreadable_answer_refuses_the_report(self):
-        for damage in ({"finding_id": ""}, {"status": None}, {"awaits_production": "no"}, {"reasoning": 7}):
+        for damage in ({"finding_id": ""}, {"status": None}, {"addresses": [STAGE]}, {"reasoning": 7}):
             with self.subTest(damage=damage), self.assertRaises(DastReportValidationError):
-                _retest_report([{"finding_id": "f", "address": STAGE, "status": "fixed", "reasoning": "r",
-                                 "fixed_part": "", "awaits_production": False, **damage}], run_id="r", tier="qa")
+                _retest_report([{"finding_id": "f", "addresses": [], "status": "fixed", "reasoning": "r",
+                                 "fixed_part": "", **damage}], run_id="r", tier="qa")
 
 
 class RetestRequestTests(RetestTestCase):
@@ -321,25 +357,22 @@ class RetestRequestTests(RetestTestCase):
         with self.assertRaisesRegex(RetestRequestError, "not an open finding"):
             self.request(RetestChoice(findings[1].pk))
 
-    def test_one_replacement_address_cannot_answer_for_several_instances(self):
-        [finding] = self.found(_found(hosts=(STAGE, SECOND)))
-
-        with self.assertRaisesRegex(RetestRequestError, "found_at"):
-            self.request(RetestChoice(finding.pk, address=PROD))
-        [subject] = self.request(RetestChoice(finding.pk, address=PROD, found_at=SECOND)).subjects
-        self.assertEqual((subject.found_at, subject.address), (SECOND, PROD))
-
-    def test_the_request_carries_the_text_run_and_instance_dast_needs(self):
+    def test_a_finding_chosen_twice_is_refused_rather_than_losing_what_was_said_of_it(self):
         [finding] = self.found(_found())
 
-        wire = self.request(RetestChoice(finding.pk, address=SECOND, note="Fixed in 2.4"), tier="prod").as_wire()
+        with self.assertRaisesRegex(RetestRequestError, "chosen twice"):
+            self.request(RetestChoice(finding.pk, note="Fixed in 2.4"), RetestChoice(finding.pk, addresses=[PROD]))
 
-        self.assertEqual(wire["tier"], "prod")
-        [row] = wire["findings"]
-        self.assertEqual(
-            (row["finding_id"], row["address"], row["source_run"], row["note"]),
-            ("dast-1", SECOND, "run-123", "Fixed in 2.4"))
-        self.assertEqual((row["finding"]["title"], row["finding"]["endpoints"]), (finding.title, [STAGE]))
+    def test_dast_is_told_which_finding_and_what_the_requester_said_about_it(self):
+        [finding] = self.found(_found(hosts=(STAGE, SECOND)))
+
+        said = self.request(RetestChoice(finding.pk, addresses=[PROD], note="Fixed in 2.4"), tier="prod").as_wire()
+        nothing = self.request(RetestChoice(finding.pk)).as_wire()
+
+        self.assertEqual(said, {
+            "findings": [{"finding_id": "dast-1", "addresses": [PROD], "note": "Fixed in 2.4"}],
+            "tier": "prod", "stand": ""})
+        self.assertEqual(nothing["findings"], [{"finding_id": "dast-1", "addresses": [], "note": ""}])
 
 
 class RetestApiTests(RetestTestCase):
@@ -408,8 +441,7 @@ class RetestApiTests(RetestTestCase):
         self.assertEqual(answer.status_code, 202, answer.content)
         launch = PipelineLaunchRequest.objects.get(pk=answer.json()["id"])
         rows = PipelineLaunchData(launch.initial_launch_data_snapshot).retest.as_wire()["findings"]
-        self.assertEqual(
-            {row["finding_id"]: row["source_run"] for row in rows}, {"dast-1": "run-123", "dast-2": "run-later"})
+        self.assertEqual({row["finding_id"] for row in rows}, {"dast-1", "dast-2"})
 
     def test_everyone_who_reads_a_finding_sees_that_it_is_being_re_tested(self):
         waiting, running, answered = self.found(*(_found(f"Finding {n}", uid=f"dast-{n}") for n in range(3)))
@@ -443,7 +475,8 @@ class RetestApiTests(RetestTestCase):
     def test_the_page_of_a_re_test_shows_its_findings_with_their_answers(self):
         first, second = self.found(_found("First", uid="dast-1", hosts=(STAGE, SECOND)), _found("Second", uid="dast-2"))
         pipeline = self.answered(
-            self.request(RetestChoice(first.pk), RetestChoice(second.pk)), {}, {"status": "open"}, {"status": "open"})
+            self.request(RetestChoice(first.pk), RetestChoice(second.pk)),
+            {"status": "open", "at": {STAGE: "fixed", SECOND: "open"}}, {"status": "open"})
         AISTPipeline.objects.filter(pk=pipeline.pk).update(status=AISTStatus.FINISHED)
 
         shown = self.client.get(reverse("aist:pipeline_detail", args=[pipeline.pk]))
@@ -480,14 +513,16 @@ class RetestApiTests(RetestTestCase):
 
     def test_the_page_reads_candidates_and_a_findings_history(self):
         [finding] = self.found(_found())
-        self.answered(self.request(RetestChoice(finding.pk)), {"status": "open"})
+        self.answered(self.request(RetestChoice(finding.pk)), {"status": "open", "reasoning": "curl -d 'password=<yours>'"})
 
         [candidate] = self.client.get(self.url()).json()["candidates"]
         history = self.client.get(reverse("aist_admin_api:finding_retests", args=[finding.pk])).json()
 
         self.assertEqual((candidate["finding"], candidate["addresses"]), (finding.pk, [STAGE]))
         self.assertTrue(history["available"])
-        self.assertEqual([(row["outcome"], row["address"]) for row in history["history"]], [("open", STAGE)])
+        self.assertEqual([(row["outcome"], row["addresses"]) for row in history["history"]],
+                         [("open", [{"address": STAGE, "status": "open"}])])
+        self.assertIn("curl -d 'password=<yours>'", history["history"][0]["explanation"])
 
     def test_a_finding_reopened_after_its_fix_can_be_re_tested_where_it_was(self):
         [finding] = self.found(_found())
@@ -506,7 +541,7 @@ class RetestApiTests(RetestTestCase):
 
     def test_reopening_an_open_finding_keeps_the_instance_it_was_fixed_on(self):
         [finding] = self.found(_found(hosts=(STAGE, SECOND)))
-        self.answered(self.request(RetestChoice(finding.pk, found_at=STAGE)), {})
+        self.answered(self.request(RetestChoice(finding.pk)), {})
 
         self.reopen_in_bulk(finding)
 
@@ -554,7 +589,7 @@ class RetestApiTests(RetestTestCase):
             preview_dast_retest(*delayed.call_args.args, **delayed.call_args.kwargs)
 
         self.assertEqual(sent.status_code, 202)
-        self.assertEqual([(row["finding"], row["found_at"]) for row in sent.json()["findings"]], [(finding.pk, STAGE)])
+        self.assertEqual([(row["finding"], row["addresses"]) for row in sent.json()["findings"]], [(finding.pk, [STAGE])])
         self.assertEqual(ask.call_args.kwargs["target_id"], "cloud-app")
         collected = self.client.get(sent.json()["outcome_url"]).json()
         self.assertEqual((collected["done"], collected["accepted"], collected["receipt"]), (True, True, preview))

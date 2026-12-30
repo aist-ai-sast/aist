@@ -460,6 +460,16 @@ class ActionCatalogEntrySerializer(ProviderDocumentSerializer):
     effect = _text(8192)
 
 
+class CardFieldSerializer(ProviderDocumentSerializer):
+
+    """One of a row's own fields as a card shows it."""
+
+    name = _text(MAX_ID)
+    label = _text(512)
+    kind = _text(MAX_ID)
+    vocabulary = _text(MAX_ID)
+
+
 class QueueDescriptorSerializer(ProviderDocumentSerializer):
 
     """The run's description of its own queue."""
@@ -479,6 +489,7 @@ class QueueDescriptorSerializer(ProviderDocumentSerializer):
     enums = serializers.DictField(child=EnumValueSerializer(many=True), required=False, default=dict)
     run_actions = AffordanceSerializer(many=True, required=False, default=list)
     action_catalog = serializers.DictField(child=ActionCatalogEntrySerializer(), required=False, default=dict)
+    card_fields = serializers.DictField(child=CardFieldSerializer(many=True), required=False, default=dict)
 
     def validate_vocabulary(self, value: dict[str, Any]) -> dict[str, Any]:
         for dimension, entries in value.items():
@@ -534,6 +545,8 @@ class CardGroupSerializer(ProviderDocumentSerializer):
     heading = VocabularyEntrySerializer(required=False, allow_null=True, default=None)
     total = serializers.JSONField(required=False, allow_null=True, default=None)
     entries = CardListField(CardEntrySerializer, "card entry", "id")
+    #: The place whose fields the descriptor's `card_fields` lists; blank where the group shows none.
+    row_fields = _text(MAX_ID)
 
     def validate_total(self, value: Any) -> int | None:
         return value if type(value) is int else None
@@ -544,6 +557,7 @@ class CardSectionSerializer(ProviderDocumentSerializer):
     """One block of a row's card. What it is about is the gateway's to say; only its shape is declared."""
 
     title = _text(512)
+    tags = CardListField(VocabularyEntrySerializer, "card tag", default=serializers.empty)
     groups = CardListField(CardGroupSerializer, "card group")
 
 

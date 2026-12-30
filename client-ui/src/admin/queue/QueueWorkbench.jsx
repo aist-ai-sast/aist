@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Alert, Button, Empty, Space } from "antd";
-import { QueueAction } from "./QueueActions.jsx";
+import { QueueAction, listedActions } from "./QueueActions.jsx";
 import { ItemDrawer } from "./ItemDrawer.jsx";
 import { Icon, Status } from "./terms.jsx";
 import {
@@ -105,7 +105,7 @@ export default function QueueWorkbench({
                 <Button onClick={() => inspect(row)}>
                   <Status run={run} row={row} />
                 </Button>
-                {row.actions.map((action) => (
+                {listedActions(run, row).map((action) => (
                   <QueueAction
                     key={row.item_id + action.name}
                     run={run}

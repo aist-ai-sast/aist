@@ -20,11 +20,13 @@ open findings can be chosen: one that is closed, a false positive, out of
 scope, a duplicate, or risk accepted is not checked again. A finding that is
 already being re-tested is refused until its answer arrives.
 
-A window then shows where each finding will be checked. For DAST findings it
-offers the target's environments and the addresses each declares; an address
-can be changed for all findings of one service or for one finding. A note may
-say what was fixed. A request through the API may also name the version that
-carries the fix.
+A window then lists the chosen findings with where each was found. Everything
+else in it is optional. By default DAST checks a finding as it was reported,
+production included. The requester can name other addresses, for example where
+the fix was deployed first, and write a note: what was fixed, or what to leave
+out, such as production. Both reach the checking agent as context. The
+environment DAST prepares can be chosen too. A request through the API may also
+name the version that carries the fix.
 
 The re-test is a pipeline of its own and enters the same launch queue as any
 other, with the same limits on what may run at once. When the organization's
@@ -41,12 +43,11 @@ now, or those a re-test has answered about.
 | A SAST analyzer | The project's pipeline with only the analyzers that found the chosen findings | Whether deduplication matched a result of this run to the finding |
 | An agent analyzer | The same pipeline prepares the source, and the agent is asked about each finding; its search for new defects does not run | The agent's answer for each finding |
 
-A DAST finding is checked on the instance it was found on unless the request
-names another address, for example where the fix was deployed first. A finding
-open on several instances is checked on each of them; one replacement address
-is accepted for one named instance only. All addresses of a request must belong
-to one environment. Otherwise DAST refuses the request, and each environment
-needs its own re-test. Before launching, a preview shows where DAST would check each finding and what it would refuse.
+DAST is sent the id it exported the finding under and reads the finding from its
+own records. A finding it has no record of is refused, and so is an address the
+target excludes from testing. The window shows such a refusal before anything is
+launched. Each finding is checked once and gets one answer, which lists the
+addresses that were checked and what was seen at each.
 
 An agent is asked about at most `AIST_LOCAL_TRIAGE_BATCH_SIZE` findings per
 session. A session that fails leaves only its own findings unanswered.
@@ -65,16 +66,16 @@ could not fully analyse the file. Other analyzers do not say so.
 
 | Answer | Effect on the finding |
 |---|---|
-| Fixed | Closed as mitigated once every affected instance is fixed |
+| Fixed | Closed as mitigated once no address is left open, whether the finding was reported there or not |
 | Partly fixed, or fixed on some of the affected instances only | Stays open with the tag `aist:partially-fixed` |
 | Not fixed | Stays open |
 | Could not check | Stays as it was, tags included; the comment says what was missing |
 
-Without a named environment DAST uses the target's default one, which may be
-production. Any other environment must be named, and naming production is the
-permission to test there. When a finding DAST knows to be on production is found
-fixed elsewhere, it stays open with the tag `aist:fixed-not-on-production`. DAST
-knows this only for a target that declares its production environment.
+The answer marks as fixed the affected addresses where everything checked was
+fixed. The finding closes when the answer is "fixed", no affected address is
+left open and the re-test saw the defect at no other address. A fix seen only on another address, such as a test stand the finding
+was not reported on, therefore leaves the finding open; the comment lists the
+addresses that were not checked.
 
 A re-test pipeline that ends without an answer, for example because it failed,
 answers "could not check" for each finding it left open and names the reason.
@@ -83,7 +84,7 @@ If a reviewer settles a finding while its re-test runs, the reviewer's decision
 stands and the answer is only recorded.
 
 Every answer adds a comment to the finding. When nothing was checked, it gives
-only the reason. Otherwise it states the result, the place and version checked,
+the reason, and for a partial fix also the addresses still open. Otherwise it states the result, the place and version checked,
 and numbered steps: what to do, what a fixed and an unfixed
 system show, and what the re-test saw. A reader can repeat the check from the
 comment alone. For a SAST analyzer the steps name the file and rule but not how

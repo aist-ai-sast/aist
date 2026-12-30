@@ -78,7 +78,7 @@ class SastRetestTestCase(AISTApiBase):
             initial_launch_data_snapshot=launch_data.as_dict())
         return pipeline
 
-    def imported(self, pipeline, title, *, line=None, deduplicated=True, rule="sql-injection"):
+    def imported(self, pipeline, title, *, line=None, deduplicated=True, rule="sql-injection", path="src/orders.py"):
         """The Test an analyzer's report was imported into, with one finding on ``line``."""
         engagement = self.product.engagement_set.first() or self.product.engagement_set.create(
             name="SAST", target_start=timezone.now(), target_end=timezone.now())
@@ -89,7 +89,7 @@ class SastRetestTestCase(AISTApiBase):
         pipeline.tests.add(test)
         return None if line is None else Finding.objects.create(
             test=test, title="SQL injection", severity="High", reporter=self.user, active=True,
-            file_path="src/orders.py", line=line, vuln_id_from_tool=rule)
+            file_path=path, line=line, vuln_id_from_tool=rule)
 
     def retest(self, *findings, pipeline_id="retest"):
         source = retest_source(self.source)
@@ -143,6 +143,20 @@ class SastRetestAnswerTests(SastRetestTestCase):
         self.assertEqual((finding.active, finding.is_mitigated, outcome), (False, True, "fixed"))
         self.assertIn("src/orders.py:10", note)
         self.assertTrue(Finding.objects.get(pk=new.pk).active)
+
+    def test_a_defect_in_any_file_name_is_answered_where_it_was_found(self):
+        paths = ("setup_env.py", "my file.py", "[id].tsx", "Main.java")
+        found = [self.imported(self.source, SEMGREP, line=3, path=path) for path in paths]
+        run = self.retest(*found)
+        self.imported(run, SEMGREP)
+
+        self.deduplicated(run)
+
+        for path, defect in zip(paths, found, strict=True):
+            with self.subTest(path=path):
+                _finding, outcome, note = self.settled(defect)
+                self.assertEqual(outcome, "fixed")
+                self.assertIn(f" on {path}:3 ", note)
 
     def test_the_same_rule_elsewhere_in_the_file_leaves_the_defect_open_and_is_named(self):
         found = self.imported(self.source, SEMGREP, line=10)
@@ -309,7 +323,7 @@ class SastRetestLaunchTests(SastRetestTestCase):
     def test_an_address_means_nothing_in_the_source(self):
         found = self.imported(self.source, SEMGREP, line=10)
         with self.assertRaisesRegex(RetestRequestError, "no address"):
-            retest_source(self.source).request([RetestChoice(found.pk, address="https://a.example.test")])
+            retest_source(self.source).request([RetestChoice(found.pk, addresses=["https://a.example.test"])])
 
 
 class _FakeAgent:

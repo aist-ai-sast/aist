@@ -70,6 +70,15 @@ class DastReportValidationTests(SimpleTestCase):
         self.assertFalse(parsed.static_tool)
         self.assertEqual([finding.title for finding in parsed.findings], ["API"])
 
+    def test_a_step_no_column_stores_is_refused_with_its_place_named(self):
+        payload = _report(findings=[{
+            "title": "API", "severity": "High", "description": "d",
+            "steps_to_reproduce": [{"action": "Send it.", "request": "curl \x00"}],
+        }])
+
+        with self.assertRaisesRegex(DastReportValidationError, r"finding 1 .*steps\.0\.request.*NUL"):
+            _validate(payload)
+
     def test_sections_are_validated_counted_and_opened_individually(self):
         payload = _report()
         del payload["findings"]

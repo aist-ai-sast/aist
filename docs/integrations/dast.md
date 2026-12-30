@@ -591,13 +591,13 @@ to cost the smallest thing it can.
 AIST can start a DAST run that checks known findings instead of searching for new
 ones; [Finding re-test](../product/finding-retest.md) describes what a person
 sees. The start command then carries, for each finding, the identifier DAST
-published it under, the address to check, the requester's note, and the
-finding's own text. DAST resolves the finding in its history by that identifier
-and falls back to the text.
+published it under, the addresses the requester named, if any, and the
+requester's note. DAST reads the finding from its own records by that
+identifier and refuses one it does not hold.
 
 The report of such a run answers in a `retests` list beside `findings`: an
-answer has the finding's identifier, address, status, explanation, and whether
-production is still unchecked. AIST refuses a report whose answers cannot be
+answer has the finding's identifier, a status, an explanation, and what was seen
+at each address that was checked. AIST refuses a report whose answers cannot be
 read. It applies the answers in the transaction that finalizes the import, so an
 answer is recorded once. DAST knows nothing about AIST's statuses, tags, or
 comments.

@@ -1,19 +1,17 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
-import { parseStepsToReproduce, type StepPart } from "../lib/dastNarrative";
 import { renderMarkdownInline } from "../lib/markdown";
+import type { ReproductionStep } from "../types";
 import DescriptionBlock from "./DescriptionBlock";
+import { MeaningIcon, MissingIcon, RequestIcon, ResponseIcon, type FindingIcon } from "./findingIcons";
 
 type StepsToReproduceProps = {
-  raw?: string | null;
+  steps?: ReproductionStep[];
+  /** The steps as their report wrote them, shown when it gave no structured ones. */
+  text?: string | null;
+  /** What was missing to verify the finding in full. */
+  missing?: string[];
 };
-
-function stripWrappingBackticks(text: string): string {
-  const trimmed = text.trim();
-  return trimmed.startsWith("`") && trimmed.endsWith("`") && trimmed.length > 1
-    ? trimmed.slice(1, -1)
-    : trimmed;
-}
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -33,98 +31,81 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function CalloutIcon({ label }: { label: StepPart["label"] }) {
-  if (label === "Request") {
-    return (
-      <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <polyline points="4 17 10 11 4 5" />
-        <line x1="12" y1="19" x2="20" y2="19" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <line x1="12" y1="8" x2="12" y2="13" />
-      <line x1="12" y1="16" x2="12.01" y2="16" />
-    </svg>
-  );
-}
-
-function StepPartBlock({ part }: { part: StepPart }) {
-  if (part.label === "action") {
-    return (
-      <div
-        className="text-sm text-slate-100"
-        dangerouslySetInnerHTML={{ __html: renderMarkdownInline(part.text) }}
-      />
-    );
-  }
-  if (part.label === "Request") {
-    const command = stripWrappingBackticks(part.text);
-    return (
-      <div>
-        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-400">
-          <CalloutIcon label={part.label} />
-          Request
-        </div>
-        <div className="relative rounded-lg border border-night-500 bg-black/30 px-3 py-2 pr-16">
-          <code className="block whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-brand-100">
-            {command}
-          </code>
-          <CopyButton text={command} />
-        </div>
-      </div>
-    );
-  }
+function Labeled({ label, Icon, tone, children }: { label: string; Icon: FindingIcon; tone: string; children: ReactNode }) {
   return (
     <div>
-      <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-400">
-        <CalloutIcon label={part.label} />
-        {part.label}
+      <div className={`mb-1 flex items-center gap-1.5 text-xs font-semibold ${tone}`}>
+        <Icon />
+        {label}
       </div>
-      <div
-        className="rounded-lg border border-brand-600/25 bg-brand-500/[0.06] px-3 py-2 text-sm text-slate-200"
-        dangerouslySetInnerHTML={{ __html: renderMarkdownInline(part.text) }}
-      />
+      {children}
     </div>
   );
 }
 
-export default function StepsToReproduce({ raw }: StepsToReproduceProps) {
-  if (!raw || !raw.trim()) {
-    return (
-      <div className="rounded-xl border border-night-500 bg-night-900 px-4 py-3 text-sm text-slate-400">
-        No steps to reproduce were reported.
+function Prose({ text, className }: { text: string; className: string }) {
+  return <div className={`text-sm ${className}`} dangerouslySetInnerHTML={{ __html: renderMarkdownInline(text) }} />;
+}
+
+function Step({ step, number }: { step: ReproductionStep; number: number }) {
+  return (
+    <li className="flex gap-3 rounded-xl border border-night-500 bg-night-900 p-3">
+      <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-600 font-mono text-xs font-bold text-night-900">
+        {number}
       </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <Prose text={step.action} className="text-slate-100" />
+        {step.request ? (
+          <Labeled label="Request" Icon={RequestIcon} tone="text-slate-400">
+            <div className="relative rounded-lg border border-night-500 bg-black/30 px-3 py-2 pr-16">
+              <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-slate-100">{step.request}</pre>
+              <CopyButton text={step.request} />
+            </div>
+          </Labeled>
+        ) : null}
+        {step.response ? (
+          <Labeled label="Response" Icon={ResponseIcon} tone="text-emerald-400">
+            <pre className="whitespace-pre-wrap break-words rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 font-mono text-xs leading-relaxed text-slate-200">{step.response}</pre>
+          </Labeled>
+        ) : null}
+        {step.meaning ? (
+          <Labeled label="What this means" Icon={MeaningIcon} tone="text-brand-500">
+            <Prose text={step.meaning} className="text-slate-200" />
+          </Labeled>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+function Steps({ steps, text }: Pick<StepsToReproduceProps, "steps" | "text">) {
+  if (steps?.length) {
+    return (
+      <ol className="flex flex-col gap-2">
+        {steps.map((step, index) => <Step key={index} step={step} number={index + 1} />)}
+      </ol>
     );
   }
+  return (
+    <div className="rounded-xl border border-night-500 bg-night-900 px-4 py-3 text-sm text-slate-400">
+      {text?.trim() ? <DescriptionBlock value={text} /> : "No steps to reproduce were reported."}
+    </div>
+  );
+}
 
-  const steps = parseStepsToReproduce(raw);
-  if (!steps) {
-    // Not the numbered-step convention this parser recognizes — never hide the
-    // data, just fall back to the same safe markdown rendering used for descriptions.
-    return (
-      <div className="rounded-xl border border-night-500 bg-night-900 px-4 py-3">
-        <DescriptionBlock value={raw} />
-      </div>
-    );
-  }
-
+export default function StepsToReproduce({ steps, text, missing }: StepsToReproduceProps) {
   return (
     <div className="flex flex-col gap-2">
-      {steps.map((step, index) => (
-        <div key={index} className="flex gap-3 rounded-xl border border-night-500 bg-night-900 p-3">
-          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-600 font-mono text-xs font-bold text-night-900">
-            {index + 1}
-          </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            {step.parts.map((part, partIndex) => (
-              <StepPartBlock key={partIndex} part={part} />
-            ))}
-          </div>
+      <Steps steps={steps} text={text} />
+      {missing?.length ? (
+        <div className="rounded-xl border border-amber-400/30 bg-amber-400/[0.06] p-3">
+          <Labeled label="Missing for full verification" Icon={MissingIcon} tone="text-amber-400">
+            <ul className="space-y-1">
+              {missing.map((line, index) => <li key={index}><Prose text={line} className="text-slate-200" /></li>)}
+            </ul>
+          </Labeled>
         </div>
-      ))}
+      ) : null}
     </div>
   );
 }

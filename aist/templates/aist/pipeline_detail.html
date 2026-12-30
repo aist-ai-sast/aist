@@ -105,26 +105,26 @@
             // ====== FINISHED hydrator (JSON) ======
 
             function jsonSyntaxHighlight(s) {
-                // экранируем спецсимволы
+                // escape special characters
                 const esc = s.replace(/&/g, '&amp;')
                     .replace(/</g, '&lt;')
                     .replace(/>/g, '&gt;');
 
-                // inline-цвета вместо bootstrap-классов
+                // inline colours instead of Bootstrap classes
                 return esc.replace(
                     /("(\\u[\da-fA-F]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
                     (m) => {
                         if (/^"/.test(m)) {
-                            // ключи "key":
+                            // keys, "key":
                             if (/:$/.test(m)) return '<span style="color:#6c757d">' + m + '</span>'; // secondary
-                            // строковые значения
+                            // string values
                             return '<span style="color:#0d6efd">' + m + '</span>'; // primary
                         } else if (/true|false/.test(m)) {
                             return '<span style="color:#198754">' + m + '</span>'; // success
                         } else if (/null/.test(m)) {
                             return '<span style="color:#6c757d">' + m + '</span>'; // muted
                         }
-                        // числа
+                        // numbers
                         return '<span style="color:#0dcaf0">' + m + '</span>'; // info
                     }
                 );
@@ -134,7 +134,7 @@
                 const views = root.querySelectorAll ? root.querySelectorAll('[id^="aist-json-view-"]') : [];
                 views.forEach(view => {
                     const id = view.id.replace('aist-json-view-', '');
-                    // размер "по контенту"
+                    // sized to the content
                     view.style.display = 'inline-block';
                     view.style.whiteSpace = 'pre';
                     view.style.maxWidth = '100%';
@@ -399,7 +399,7 @@
                         body: JSON.stringify(payload || {})
                     }).then(r => {
                         if (!r.ok) {
-                            // Для отладки полезно увидеть текст ответа с причиной CSRF
+                            // The response text names the CSRF reason, which helps debugging
                             return r.text().then(t => {
                                 throw new Error(`HTTP ${r.status} ${r.statusText}${t ? ` — ${t}` : ''}`);
                             });
@@ -527,7 +527,7 @@
                     boxList.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.checked = false);
                 });
 
-                // Первая инициализация
+                // First initialisation
                 (async () => {
                     await loadAnalyzers();
                     await refreshPreview();

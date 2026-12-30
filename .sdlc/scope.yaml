@@ -151,6 +151,7 @@ rules:
       - client-ui/e2e/**
       - client-ui/src/*.test.ts
       - client-ui/src/*.test.tsx
+      - client-ui/src/*.test.jsx
 
   # ---- tenant boundary
 

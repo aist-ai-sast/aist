@@ -32,6 +32,7 @@ from aist.api.finding_event_stream import FindingEventStream
 from aist.api.schema import AISTApiTag
 from aist.api.work_items import WorkItemLinkInlineSerializer
 from aist.authz import Action, AISTAPIView, ResourcePolicy, queryset_for_action
+from aist.dedupe.canonical import is_dast_finding
 from aist.findings_bulk_lock import (
     acquire_bulk_locks,
     get_locked_finding_ids,
@@ -39,9 +40,11 @@ from aist.findings_bulk_lock import (
     release_bulk_locks,
 )
 from aist.models import AISTAIFindingResponse, AISTPipeline, VersionType
+from aist.reproduction import ReproductionStep
 from aist.services.finding_reopen import reopen_finding
 from aist.services.open_retests import RetestFilter, RetestStage, filter_by_retest, open_retests
 from aist.utils.ai_response import ai_answered_finding_ids
+from aist.utils.secrets import as_source_redacted
 from aist.work_items.finding_state import (
     LINKED_AT_FIELD,
     NO_WORK_ITEM,
@@ -135,8 +138,20 @@ class AISTFindingListItemSerializer(dojo_serializers.FindingSerializer):
     affected_endpoints = serializers.SerializerMethodField()
     # Null for a finding no re-test covers now.
     retest = serializers.SerializerMethodField()
+    # Empty for a finding whose report gave its steps as plain text: ``steps_to_reproduce`` holds them then.
+    reproduction_steps = serializers.SerializerMethodField()
+    # What was missing to verify the finding in full.
+    blocking_precondition = serializers.SerializerMethodField()
     # The subset of ``tags`` inherited from the project. Vendor's serializer excludes it.
     project_tags = serializers.SerializerMethodField()
+
+    def to_representation(self, instance):
+        # DAST redacts its report before sending it; masking it again cuts requests a reader has to repeat.
+        shown = super().to_representation(instance)
+        if not is_dast_finding(instance):
+            return shown
+        shown["reproduction_steps"] = [as_source_redacted(step) for step in shown["reproduction_steps"]]
+        return as_source_redacted(shown)
 
     @cached_property
     def _open_retests(self) -> dict[int, RetestStage]:
@@ -154,6 +169,16 @@ class AISTFindingListItemSerializer(dojo_serializers.FindingSerializer):
     def get_is_regression(self, obj) -> bool:
         annotation = getattr(obj, "aist_annotation", None)
         return bool(annotation and annotation.is_regression)
+
+    @extend_schema_field({"type": "array", "items": ReproductionStep.model_json_schema()})
+    def get_reproduction_steps(self, obj) -> list[dict[str, str]]:
+        reproduction = getattr(obj, "aist_reproduction", None)
+        return reproduction.steps if reproduction else []
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_blocking_precondition(self, obj) -> list[str]:
+        reproduction = getattr(obj, "aist_reproduction", None)
+        return reproduction.blocking_precondition if reproduction else []
 
     @extend_schema_field(serializers.ListField(child=serializers.CharField()))
     def get_affected_endpoints(self, obj) -> list[str]:
@@ -471,7 +496,7 @@ class AISTFindingListAPI(AISTAPIView):
         queryset = (
             self.authorized_queryset()
             .select_related("test__engagement")
-            .prefetch_related("tags", "inherited_tags", "aist_project_versions", "aist_annotation", "endpoints")
+            .prefetch_related("tags", "inherited_tags", "aist_project_versions", "aist_annotation", "aist_reproduction", "endpoints")
         )
         filterset = AISTFindingFilter(data=request.query_params, queryset=queryset, request=request)
         if not filterset.is_valid():
@@ -597,8 +622,11 @@ class AISTFindingNotesAPI(AISTAPIView):
     def get(self, request, finding_id: int):
         finding = self.resolve(id=finding_id)
         notes = finding.notes.select_related("author").all().order_by("-date")
-        out = AISTFindingNoteSerializer(notes, many=True)
-        return Response(out.data, status=status.HTTP_200_OK)
+        shown = AISTFindingNoteSerializer(notes, many=True).data
+        by_retest = {row.note_id: row.explanation for row in finding.aist_retests.select_related("note", "pipeline")}
+        for note in shown:
+            note["entry"] = by_retest.get(note["id"], note["entry"])
+        return Response(shown, status=status.HTTP_200_OK)
 
     @extend_schema(
         tags=[AISTApiTag.FINDINGS.value],

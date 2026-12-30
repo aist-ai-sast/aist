@@ -42,6 +42,13 @@ class SecretsMaskingUtilsTests(AISTApiBase):
         self.assertIn(f"api_key={MASKED_VALUE}", masked)
         self.assertIn(f"password={MASKED_VALUE}", masked)
 
+    def test_mask_sensitive_text_masks_one_field_and_the_token_after_its_scheme(self):
+        self.assertEqual(
+            mask_sensitive_text("_token=abc&roles[]=1&password=a&b"),
+            f"_token={MASKED_VALUE}&roles[]=1&password={MASKED_VALUE}")
+        self.assertEqual(
+            mask_sensitive_text("Authorization: Bearer abc.def"), f"Authorization: Bearer {MASKED_VALUE}")
+
     def test_mask_sensitive_text_masks_bare_tokens(self):
         text = "gitlab token glpat-abcdef12345678 and github token ghp_0123456789abcdef0123"
 

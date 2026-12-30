@@ -46,7 +46,9 @@ describe("FindingCard — DAST treatment", () => {
       filePath: "",
       line: null,
       affectedEndpoints: ["https://api.example.com/v1/subscriptions/123", "https://api.example.com/v1/orders/9"],
-      stepsToReproduce: "1. Authenticate as tenant A\n2. Request tenant B's resource",
+      reproductionSteps: ["Authenticate as tenant A", "Request tenant B's resource"].map((action) => (
+        { action, request: "", response: "", meaning: "" }
+      )),
     });
 
     render(<FindingCard finding={finding} onSelect={vi.fn()} />);
@@ -60,24 +62,6 @@ describe("FindingCard — DAST treatment", () => {
     expect(screen.queryByText(/^Line/)).not.toBeInTheDocument();
   });
 
-  it("counts logical steps, not raw lines, when each step spans multiple lines", () => {
-    // Real DAST reports write each step as action + "Request:" + "Expected:" —
-    // three lines per step. A naive line-count would have reported 9 steps here.
-    const finding = baseFinding({
-      dynamicFinding: true,
-      filePath: "",
-      line: null,
-      affectedEndpoints: ["https://api.example.com/v1/subscriptions/123"],
-      stepsToReproduce:
-        "1. Authenticate as tenant A\n   Request: `curl https://api.example.com/v1/login`\n   Expected: HTTP 200\n2. Request tenant B's resource\n   Request: `curl https://api.example.com/v1/subscriptions/456`\n   Expected: HTTP 200 with tenant B's data\n3. Confirm no authorization check is enforced\n   Request: `curl https://api.example.com/v1/subscriptions/789`\n   Expected: HTTP 200, cross-tenant read confirmed",
-    });
-
-    render(<FindingCard finding={finding} onSelect={vi.fn()} />);
-
-    expect(screen.getByText("1 endpoint")).toBeInTheDocument();
-    expect(screen.getByText("3 steps")).toBeInTheDocument();
-  });
-
   it("shows a placeholder when a dynamic finding has no endpoints", () => {
     const finding = baseFinding({ dynamicFinding: true, filePath: "", line: null, affectedEndpoints: [] });
 
@@ -85,7 +69,7 @@ describe("FindingCard — DAST treatment", () => {
 
     expect(screen.getByText("No endpoints reported.")).toBeInTheDocument();
     expect(screen.getByText("0 endpoints")).toBeInTheDocument();
-    expect(screen.getByText("0 steps")).toBeInTheDocument();
+    expect(screen.queryByText(/steps?$/)).not.toBeInTheDocument();
   });
 
   it("is unchanged for a normal SAST finding", () => {

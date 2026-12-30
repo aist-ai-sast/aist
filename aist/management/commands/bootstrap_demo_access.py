@@ -30,6 +30,7 @@ from aist.launch_data import AIMode, AITriageType
 from aist.models import (
     AISTAIFindingResponse,
     AISTAIResponse,
+    AISTFindingReproduction,
     AISTPipeline,
     AISTProject,
     AISTProjectLaunchConfig,
@@ -58,6 +59,7 @@ from aist.models import (
     VersionType,
 )
 from aist.profile import AiTriageConfig, ProjectProfile
+from aist.reproduction import FindingReproduction
 from aist.scm_import import seed_imported_project
 from aist.services.dast_outcomes import classify_terminal_run
 from aist.services.dast_queue_demo_run import DEMO_DAST_RUNS
@@ -1307,17 +1309,26 @@ class Command(BaseCommand):
                 "Enforce per-tenant authorization checks on the subscription lookup "
                 "instead of relying on the id alone."
             ),
-            "steps_to_reproduce": (
-                "1. Authenticate as a user in tenant A.\n"
-                "2. Request /v1/subscriptions/{tenant B's id}.\n"
-                "3. Observe tenant B's subscription data is returned."
-            ),
+            "steps_to_reproduce": [
+                {
+                    "action": "Set the address and the token of a user in tenant A.",
+                    "request": "BASE=https://api.example.com; TOKEN='<your token>'",
+                },
+                {
+                    "action": "Read a subscription of tenant B.",
+                    "request": 'curl -s -H "Authorization: Bearer $TOKEN" "$BASE/v1/subscriptions/123"',
+                    "response": '{"id": 123, "tenant": "tenant-b", "key": "demo-key"}',
+                    "meaning": "A user of tenant A reads tenant B's subscription key.",
+                },
+            ],
             "param": "subscription_id",
             "payload": "123",
             "cvssv3": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
             "cvssv3_score": 6.5,
             "references": "https://dast-triage.internal/demo/cross-tenant-bola.html",
         }
+        reproduction = FindingReproduction.of(desired)
+        desired = reproduction.platform_fields(desired)
         finding, _ = Finding.objects.get_or_create(
             test=dast_test,
             unique_id_from_tool=desired["unique_id_from_tool"],
@@ -1332,6 +1343,10 @@ class Command(BaseCommand):
                 updates.append(field)
         if updates:
             finding.save(update_fields=updates)
+        AISTFindingReproduction.objects.update_or_create(
+            finding=finding,
+            defaults=reproduction.model_dump(),
+        )
 
         endpoint, _ = endpoint_get_or_create(
             protocol="https",

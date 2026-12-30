@@ -31,6 +31,12 @@ export function QueueAction({ run, action, onClick, iconOnly = false }) {
   );
 }
 
+/** The actions a list offers on a row; DAST keeps the others to the row's card. */
+export const listedActions = (run, row) =>
+  (row.actions || []).filter(
+    ({ name }) => run.descriptor.action_catalog[name]?.in_list !== false,
+  );
+
 export function QueueItemActions({ run, row, onOpen, onCommand }) {
   return (
     <div className="wb-item-actions">
@@ -44,7 +50,7 @@ export function QueueItemActions({ run, row, onOpen, onCommand }) {
           onClick={() => onOpen(row)}
         />
       </Tooltip>
-      {row.actions.map((action) => (
+      {listedActions(run, row).map((action) => (
         <QueueAction
           key={action.name}
           run={run}

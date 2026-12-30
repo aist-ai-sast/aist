@@ -277,8 +277,15 @@ describe("FindingDetailTabs — DAST finding view", () => {
 
   it("relabels the Code tab to Steps to reproduce and shows structured steps to reproduce for a DAST finding", () => {
     const finding = buildDastFinding({
-      stepsToReproduce:
-        "1. Authenticate as tenant A\n   Request: `curl -sk https://api.example.com/v1/login`\n   Expected: HTTP 200 with a session token\n2. Request tenant B's resource\n   Request: `curl -sk https://api.example.com/v1/subscriptions/456`\n   Expected: HTTP 200 with tenant B's private data",
+      reproductionSteps: [
+        { action: "Authenticate as tenant A", request: "curl -sk https://api.example.com/v1/login", response: "", meaning: "" },
+        {
+          action: "Request tenant B's resource",
+          request: "curl -sk https://api.example.com/v1/subscriptions/456",
+          response: "HTTP 200",
+          meaning: "Tenant A reads tenant B's private data",
+        },
+      ],
     });
     render(<FindingDetailTabs finding={finding} />);
 
@@ -288,10 +295,10 @@ describe("FindingDetailTabs — DAST finding view", () => {
     expect(screen.getByText("Authenticate as tenant A")).toBeInTheDocument();
     expect(screen.getByText("Request tenant B's resource")).toBeInTheDocument();
     expect(screen.getByText("curl -sk https://api.example.com/v1/login")).toBeInTheDocument();
-    expect(screen.getByText(/HTTP 200 with tenant B's private data/)).toBeInTheDocument();
+    expect(screen.getByText("Tenant A reads tenant B's private data")).toBeInTheDocument();
   });
 
-  it("falls back to safe prose rendering when steps_to_reproduce isn't the numbered-step convention", () => {
+  it("shows steps a report gave as plain text as that text", () => {
     render(
       <FindingDetailTabs
         finding={buildDastFinding({ stepsToReproduce: "Authenticate as tenant A, then request tenant B's resource." })}

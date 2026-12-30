@@ -9,6 +9,7 @@ import {
   CloseCircleOutlined,
   DatabaseOutlined,
   EditOutlined,
+  ExclamationCircleOutlined,
   FileTextOutlined,
   FlagOutlined,
   ForwardOutlined,
@@ -37,6 +38,7 @@ const ICONS = {
   forward: ForwardOutlined,
   check: CheckCircleOutlined,
   x: CloseCircleOutlined,
+  exclamation: ExclamationCircleOutlined,
   pencil: EditOutlined,
   note: FileTextOutlined,
   refresh: ReloadOutlined,
@@ -58,6 +60,16 @@ const SEVERITY_COLORS = {
   info: "dd-interactive-700",
 };
 
+/** The antd alert a severity is shown as. */
+const ALERT_TYPES = {
+  bad: "error",
+  attention: "warning",
+  good: "success",
+  info: "info",
+};
+
+export const alertType = (t) => ALERT_TYPES[t.severity] || "info";
+
 export const Icon = ({ name, ...props }) =>
   React.createElement((Object.hasOwn(ICONS, name) && ICONS[name]) || InfoCircleOutlined, {
     "aria-hidden": true,
@@ -72,8 +84,6 @@ export const KIND = {
   phase: "phase",
   runState: "run_state",
   status: "status",
-  subjectRole: "subject_role",
-  verdictStatus: "verdict_status",
   wait: "wait",
 };
 

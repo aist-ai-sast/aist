@@ -82,6 +82,7 @@ from aist.models.projects import (
     ProjectIntegrationOverride,
     VersionType,
 )
+from aist.models.reproductions import AISTFindingReproduction
 from aist.models.retests import FindingRetest, RetestOutcome
 from aist.models.scm import (
     PullRequest,
@@ -118,6 +119,7 @@ __all__ = [
     "AISTAIResponse",
     "AISTApiToken",
     "AISTFindingAnnotation",
+    "AISTFindingReproduction",
     "AISTLaunchConfigAction",
     "AISTPipeline",
     "AISTProject",

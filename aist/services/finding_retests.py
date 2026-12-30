@@ -3,32 +3,26 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import hyperlink
-from dojo.models import Finding, Test
+from dojo.models import Endpoint, Finding, Test
 
-from aist.retest_contracts import RetestSubject
 from aist.services.ai_triage import pipeline_findings
 from aist.services.open_retests import open_retests
 from aist.work_items.finding_state import OPEN_FINDING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from django.db.models import QuerySet
-    from dojo.models import Endpoint, Endpoint_Status
+    from dojo.models import Endpoint_Status
 
     from aist.models import AISTPipeline, AISTProjectVersion
     from aist.pipeline_args import PipelineArguments
     from aist.retest_contracts import RetestRequest
-
-#: The parts of a finding DAST reads to repeat it.
-_REPORT_FIELDS = (
-    "title", "severity", "description", "impact", "steps_to_reproduce", "mitigation", "references", "cwe",
-    "param", "payload",
-)
 
 
 class RetestRequestError(ValueError):
@@ -37,10 +31,22 @@ class RetestRequestError(ValueError):
 
 
 def address_of(endpoint: Endpoint) -> str:
-    """The instance an endpoint is served by, without the route on it or a port its scheme implies."""
+    """The instance an endpoint is served by, one text however its host was written: no route, no implied port."""
+    host = endpoint.host.lower()
     if endpoint.protocol:
-        return hyperlink.URL(scheme=endpoint.protocol, host=endpoint.host, port=endpoint.port).to_text()
-    return f"{endpoint.host}:{endpoint.port}" if endpoint.port else endpoint.host
+        return hyperlink.URL(scheme=endpoint.protocol.lower(), host=host, port=endpoint.port).to_iri().to_text()
+    return f"{host}:{endpoint.port}" if endpoint.port else host
+
+
+def instance_at(address: str) -> str:
+    """The instance that serves ``address``, as :func:`address_of` writes it; text that is no URL stays as it is."""
+    try:
+        # Only the instance is read: a tested route may hold escapes that decode to no text.
+        served_by = hyperlink.URL.from_text(address).replace(userinfo="", path=(), query=(), fragment="")
+    except ValueError:
+        return address
+    endpoint = Endpoint.from_uri(served_by.to_text())
+    return address_of(endpoint) if endpoint.host else address
 
 
 def open_instances(finding: Finding) -> list[Endpoint_Status]:
@@ -52,39 +58,28 @@ def open_instances(finding: Finding) -> list[Endpoint_Status]:
     ]
 
 
+def open_addresses(finding: Finding) -> tuple[str, ...]:
+    """The instances the finding is still open on, each once."""
+    return tuple(dict.fromkeys(address_of(status.endpoint) for status in open_instances(finding)))
+
+
 @dataclass(frozen=True, slots=True)
 class RetestCandidate:
 
     """A finding that can be re-tested."""
 
     finding: Finding
-
-    @property
-    def addresses(self) -> tuple[str, ...]:
-        """The instances it is still open on."""
-        return tuple(dict.fromkeys(address_of(status.endpoint) for status in open_instances(self.finding)))
-
-    def subject(self, *, found_at: str, address: str, note: str, source_run: str) -> RetestSubject:
-        report = {name: value for name in _REPORT_FIELDS if (value := getattr(self.finding, name))}
-        return RetestSubject(
-            finding=self.finding.pk,
-            finding_id=self.finding.unique_id_from_tool or self.finding.vuln_id_from_tool or str(self.finding.pk),
-            found_at=found_at,
-            address=address or found_at,
-            note=note,
-            source_run=source_run,
-            report={**report, **({"endpoints": [found_at]} if found_at else {})},
-        )
+    #: Where it was found: see :meth:`RetestSource.found_at`.
+    addresses: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class RetestChoice:
 
-    """What the requester chose for one finding; a blank field leaves it as it was found."""
+    """What the requester said about one finding; blank fields leave it to be checked as it was found."""
 
     finding: int
-    found_at: str = ""
-    address: str = ""
+    addresses: Sequence[str] = ()
     note: str = ""
 
 
@@ -102,6 +97,10 @@ class RetestSource(ABC):
     @abstractmethod
     def pipelines(self) -> QuerySet[AISTPipeline]:
         """The pipelines whose findings one launch can re-test together."""
+
+    @abstractmethod
+    def found_at(self, finding: Finding) -> tuple[str, ...]:
+        """Where the finding is, for a requester to recognise it by."""
 
     def queue_notice(self) -> str:
         """Why the launch would wait for its turn, in words for the requester; blank when it would not."""
@@ -127,13 +126,17 @@ class RetestSource(ABC):
     def _offered(self, findings: QuerySet[Finding]) -> list[RetestCandidate]:
         findings = self.supported(findings.filter(OPEN_FINDING))
         return [
-            RetestCandidate(finding)
+            RetestCandidate(finding, self.found_at(finding))
             for finding in findings.prefetch_related("status_finding__endpoint").order_by("pk")
         ]
 
     def chosen(self, choices: Iterable[RetestChoice]) -> list[tuple[RetestChoice, RetestCandidate]]:
         """Each choice with the open finding it names."""
         choices = list(choices)
+        repeated = [finding for finding, count in Counter(choice.finding for choice in choices).items() if count > 1]
+        if repeated:
+            msg = f"Finding {repeated[0]} is chosen twice. State its addresses and note in one choice."
+            raise RetestRequestError(msg)
         named = Finding.objects.filter(
             pk__in=[choice.finding for choice in choices], test__in=Test.objects.filter(
                 aist_pipelines__in=self.pipelines()))
