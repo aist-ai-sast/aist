@@ -4,6 +4,7 @@ from urllib.parse import parse_qs, urlparse, urlsplit
 
 import jwt
 from django.apps import apps
+from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.hashers import MD5PasswordHasher
 from django.contrib.auth.tokens import default_token_generator
@@ -215,7 +216,7 @@ class GoogleLoginTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.url, reverse("client_dashboard"))
         self.assertEqual(int(self.client.session["_auth_user_id"]), user.pk)
-        self.assertLessEqual(self.client.session.get_expiry_age(), 28800)
+        self.assertLessEqual(self.client.session.get_expiry_age(), settings.AIST_GOOGLE_SESSION_AGE)
 
     def test_prepared_superuser_links_and_enters_admin(self):
         self.claims["aud"] = "test-google-client"

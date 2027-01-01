@@ -78,7 +78,7 @@ class AgentRetest:
     def _answer(subject: RetestSubject, status: RetestOutcome, reasoning: str) -> RetestAnswer:
         return RetestAnswer(
             finding_id=subject.finding_id, status=status, reasoning=reasoning,
-            addresses=tuple(AddressAnswer(address, status) for address in subject.addresses))
+            addresses=(AddressAnswer(subject.location, status),))
 
     @staticmethod
     def _questions(subjects: Sequence[RetestSubject]) -> list[dict]:

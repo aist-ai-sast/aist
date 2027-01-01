@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections import defaultdict
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
 from dojo.finding.helper import close_finding
-from dojo.importers.endpoint_manager import EndpointManager
 from dojo.models import Finding, Notes
 
 from aist.models import SOURCELESS_VERSION_TYPES, FindingRetest, RetestOutcome
-from aist.services.finding_retests import address_of, instance_at, open_addresses, open_instances
 from aist.work_items.finding_state import OPEN_FINDING
 
 if TYPE_CHECKING:
@@ -65,10 +62,7 @@ class _FindingAnswer:
 
     def apply(self, *, pipeline: AISTPipeline, environment: str, user: AbstractBaseUser) -> None:
         outcome = self.answer.status
-        if self.may_settle:
-            self._mark_fixed_instances(user)
-            outcome = self._over_every_instance(outcome)
-        note = Notes.objects.create(entry=self._comment(outcome, environment), author=user, private=False)
+        note = Notes.objects.create(entry=self._comment(environment), author=user, private=False)
         self.finding.notes.add(note)
         FindingRetest.objects.create(
             pipeline=pipeline, finding=self.finding, outcome=outcome, note=note,
@@ -83,50 +77,14 @@ class _FindingAnswer:
                 false_p=False, out_of_scope=False, duplicate=False,
             )
 
-    def _said_of_instances(self) -> dict[str, RetestOutcome]:
-        """The answer for each instance that was checked: fixed only when everything checked there is."""
-        said = defaultdict(set)
-        for row in self.answer.addresses:
-            said[instance_at(row.address)].add(row.status)
-        return {
-            instance: next(outcome for outcome in (
-                RetestOutcome.STILL_OPEN, RetestOutcome.PARTLY_FIXED, RetestOutcome.INCONCLUSIVE, RetestOutcome.FIXED,
-            ) if outcome in outcomes)
-            for instance, outcomes in said.items()
-        }
-
-    def _mark_fixed_instances(self, user: AbstractBaseUser) -> None:
-        said = self._said_of_instances()
-        endpoints = EndpointManager(self.finding.test.engagement.product)
-        endpoints.record_statuses_to_mitigate([
-            status for status in open_instances(self.finding)
-            if said.get(address_of(status.endpoint)) == RetestOutcome.FIXED
-        ], user)
-        endpoints.persist()
-
-    def _over_every_instance(self, outcome: RetestOutcome) -> RetestOutcome:
-        """The outcome for the finding: a fix on some instances is partial while it is open on another."""
-        said = set(self._said_of_instances().values())
-        still_somewhere = open_instances(self.finding) or said & {RetestOutcome.STILL_OPEN, RetestOutcome.PARTLY_FIXED}
-        if outcome == RetestOutcome.FIXED and not still_somewhere:
-            return outcome
-        fixed_somewhere = (
-            outcome == RetestOutcome.FIXED
-            or RetestOutcome.FIXED in said
-            or (outcome != RetestOutcome.INCONCLUSIVE and self.finding.status_finding.filter(mitigated=True).exists())
-        )
-        return RetestOutcome.PARTLY_FIXED if fixed_somewhere else outcome
-
-    def _comment(self, outcome: RetestOutcome, environment: str) -> str:
-        places = [(place, said.label.lower()) for place, said in self._said_of_instances().items()]
-        checked = {place for place, _said in places}
-        if checked or outcome == RetestOutcome.PARTLY_FIXED:
-            places += [(place, "not checked") for place in open_addresses(self.finding) if place not in checked]
-        only = places[0][0] if checked and len(places) == 1 else ""
+    def _comment(self, environment: str) -> str:
+        seen = [(row.address, row.status.label.lower()) for row in self.answer.addresses]
+        # One address is named in the headline only when it says what the headline says.
+        only = seen[0][0] if [said for _, said in seen] == [self.answer.status.label.lower()] else ""
         where = f"{f' on {only}' if only else ''}{f' ({environment})' if environment else ''}"
         return "\n\n".join(part for part in (
-            f"**Re-test: {outcome.label.lower()}{where}.**",
-            "" if only else "\n".join(f"- {place}: {said}" for place, said in places),
+            f"**Re-test: {self.answer.status.label.lower()}{where}.**",
+            "" if only else "\n".join(f"- {address}: {said}" for address, said in seen),
             self.answer.reasoning,
         ) if part)
 
@@ -154,5 +112,6 @@ def apply_retest_answers(
         # A finding deleted while its re-test ran has nothing left to answer for.
         if subject.finding_id in given and subject.finding in findings:
             _FindingAnswer(
-                findings[subject.finding], given[subject.finding_id], may_settle=subject.finding in unsettled,
+                findings[subject.finding], given[subject.finding_id],
+                may_settle=subject.finding in unsettled,
             ).apply(pipeline=pipeline, environment=environment, user=user)

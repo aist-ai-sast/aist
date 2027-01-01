@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import hyperlink
-from dojo.models import Endpoint, Finding, Test
+from dojo.models import Finding, Test
 
 from aist.services.ai_triage import pipeline_findings
 from aist.services.open_retests import open_retests
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
     from django.db.models import QuerySet
-    from dojo.models import Endpoint_Status
+    from dojo.models import Endpoint
 
     from aist.models import AISTPipeline, AISTProjectVersion
     from aist.pipeline_args import PipelineArguments
@@ -38,29 +38,13 @@ def address_of(endpoint: Endpoint) -> str:
     return f"{host}:{endpoint.port}" if endpoint.port else host
 
 
-def instance_at(address: str) -> str:
-    """The instance that serves ``address``, as :func:`address_of` writes it; text that is no URL stays as it is."""
-    try:
-        # Only the instance is read: a tested route may hold escapes that decode to no text.
-        served_by = hyperlink.URL.from_text(address).replace(userinfo="", path=(), query=(), fragment="")
-    except ValueError:
-        return address
-    endpoint = Endpoint.from_uri(served_by.to_text())
-    return address_of(endpoint) if endpoint.host else address
-
-
-def open_instances(finding: Finding) -> list[Endpoint_Status]:
-    """The hosts the finding still affects: neither fixed there nor dismissed there by a person."""
-    return [
-        status for status in finding.status_finding.all()
+def open_addresses(finding: Finding) -> tuple[str, ...]:
+    """Where the finding was seen, each instance once, without those a person settled."""
+    return tuple(dict.fromkeys(
+        address_of(status.endpoint) for status in finding.status_finding.all()
         if status.endpoint.host
         and not (status.mitigated or status.false_positive or status.out_of_scope or status.risk_accepted)
-    ]
-
-
-def open_addresses(finding: Finding) -> tuple[str, ...]:
-    """The instances the finding is still open on, each once."""
-    return tuple(dict.fromkeys(address_of(status.endpoint) for status in open_instances(finding)))
+    ))
 
 
 @dataclass(frozen=True, slots=True)

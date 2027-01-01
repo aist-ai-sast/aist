@@ -14,9 +14,9 @@ if TYPE_CHECKING:
 
 def reopen_finding(finding: Finding, *, user: AbstractBaseUser) -> None:
     """
-    Clear everything that settled the finding, on the instances it affects too, and save it.
+    Clear everything that settled the finding, on its addresses too, and save it.
 
-    One that is already open keeps the instances it was fixed on.
+    One that is already open keeps what a person settled at a single address.
     """
     was_open = finding.active
     risk_unaccept(user, finding, perform_save=False)
@@ -30,6 +30,6 @@ def reopen_finding(finding: Finding, *, user: AbstractBaseUser) -> None:
     finding.last_reviewed_by = user
     finding.save()
     if not was_open:
-        # Closing a finding closes its affected instances with it.
+        # Closing a finding closes its addresses with it.
         finding.status_finding.update(
             mitigated=False, mitigated_time=None, mitigated_by=None, last_modified=finding.last_reviewed)

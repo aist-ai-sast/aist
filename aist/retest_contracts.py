@@ -20,9 +20,11 @@ class RetestSubject:
     finding: int
     #: The id its answer carries: for DAST, the one DAST exported it under.
     finding_id: str
-    #: For DAST, where the requester wants it checked; empty leaves that to DAST. For SAST, its ``file:line``.
+    #: Where the requester wants it checked; empty leaves the choice to whoever re-tests it.
     addresses: tuple[str, ...]
     note: str
+    #: The ``file:line`` of a finding in source; blank for one on a running system.
+    location: str = ""
 
     def as_wire(self) -> dict[str, Any]:
         return {"finding_id": self.finding_id, "addresses": list(self.addresses), "note": self.note}

@@ -26,8 +26,8 @@ class FindingRetest(models.Model):
     """
     What one re-test answered about one finding.
 
-    Only the answer lives here. The explanation is the finding's own note, the state of each host its
-    ``Endpoint_Status``, what was asked the pipeline's launch data, and the environment its run metadata.
+    Only the answer lives here. The explanation is the finding's own note, whether it is fixed
+    the finding's own status, what was asked the pipeline's launch data, and the environment its run metadata.
     """
 
     pipeline = models.ForeignKey(AISTPipeline, on_delete=models.CASCADE, related_name="finding_retests")

@@ -65,7 +65,7 @@ class SastRetestSource(RetestSource):
         return RetestRequest(
             subjects=tuple(RetestSubject(
                 finding=candidate.finding.pk, finding_id=str(candidate.finding.pk),
-                addresses=self.found_at(candidate.finding), note=choice.note,
+                addresses=(), note=choice.note, location=_location(candidate.finding),
             ) for choice, candidate in chosen),
         )
 
@@ -163,7 +163,7 @@ class SastRetestRun(RetestRun):
         analyzer = self._analyzers.get(finding.test.title)
         name = analyzer.analyzer_name if analyzer else finding.test.title
         rule = f", rule `{finding.vuln_id_from_tool}`" if finding.vuln_id_from_tool else ""
-        [address] = subject.addresses
+        address = subject.location
         repeat = self._reports.repeat_of(finding)
         if repeat is not None:
             outcome = RetestOutcome.STILL_OPEN

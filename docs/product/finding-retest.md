@@ -24,7 +24,8 @@ A window then lists the chosen findings with where each was found. Everything
 else in it is optional. By default DAST checks a finding as it was reported,
 production included. The requester can name other addresses, for example where
 the fix was deployed first, and write a note: what was fixed, or what to leave
-out, such as production. Both reach the checking agent as context. The
+out, such as production. Both reach the checking agent as context. Production is
+checked beside the named addresses too, unless the note leaves it out. The
 environment DAST prepares can be chosen too. A request through the API may also
 name the version that carries the fix.
 
@@ -66,16 +67,21 @@ could not fully analyse the file. Other analyzers do not say so.
 
 | Answer | Effect on the finding |
 |---|---|
-| Fixed | Closed as mitigated once no address is left open, whether the finding was reported there or not |
-| Partly fixed, or fixed on some of the affected instances only | Stays open with the tag `aist:partially-fixed` |
+| Fixed | Closed as mitigated, with every address it was seen at |
+| Partly fixed | Stays open with the tag `aist:partially-fixed` |
 | Not fixed | Stays open |
 | Could not check | Stays as it was, tags included; the comment says what was missing |
 
-The answer marks as fixed the affected addresses where everything checked was
-fixed. The finding closes when the answer is "fixed", no affected address is
-left open and the re-test saw the defect at no other address. A fix seen only on another address, such as a test stand the finding
-was not reported on, therefore leaves the finding open; the comment lists the
-addresses that were not checked.
+A finding is about one part of the target. Its addresses say where the defect was
+seen, not what has to be fixed one by one: a stand made anew has another address,
+and some of them, such as a local address or a name made up for a probe, never
+belonged to the target. DAST checks the part where it is served now, and a finding
+of a test stand on production too, and gives one answer about the finding.
+
+Whoever re-tests the finding decides whether it can be closed: for DAST, the
+checking agent, from the report, the note and what it saw. AIST applies that
+answer as it is. When the agent left out a place that matters, such as
+production at the requester's wish, it answers "could not check" and names it.
 
 A re-test pipeline that ends without an answer, for example because it failed,
 answers "could not check" for each finding it left open and names the reason.
@@ -84,9 +90,9 @@ If a reviewer settles a finding while its re-test runs, the reviewer's decision
 stands and the answer is only recorded.
 
 Every answer adds a comment to the finding. When nothing was checked, it gives
-the reason, and for a partial fix also the addresses still open. Otherwise it states the result, the place and version checked,
-and numbered steps: what to do, what a fixed and an unfixed
-system show, and what the re-test saw. A reader can repeat the check from the
+the reason. Otherwise it states the result, the addresses and version checked, and
+numbered steps: what to do, what a fixed and an unfixed system show, and what the
+re-test saw. A reader can repeat the check from the
 comment alone. For a SAST analyzer the steps name the file and rule but not how
 the code was fixed, which an analyzer does not report.
 
